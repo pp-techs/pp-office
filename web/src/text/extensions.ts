@@ -16,6 +16,7 @@ import { CharacterCount, Placeholder } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
 import { FIELD, imageUrl, type TextSession } from "../textSync";
 import { DocFontFamily, DocTable, FormatKeys, PageBreak, ParagraphLayout, Subscript, Superscript } from "./format";
+import { Find } from "./find";
 import { DocKeys, TRAILING_NOT_NEEDED } from "./keys";
 
 declare module "@tiptap/core" {
@@ -106,6 +107,7 @@ export function extensions(session: TextSession, user: { name: string; color: st
     // Before hard breaks, which also want Mod-Enter.
     PageBreak.extend({ priority: 110 }),
     FormatKeys,
+    Find,
     Highlight.configure({ multicolor: true }),
     TextAlign.configure({ types: ["heading", "paragraph"] }),
     TaskList,

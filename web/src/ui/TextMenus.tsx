@@ -28,6 +28,12 @@ export interface DocActions {
   comment: () => void;
   zoom: number;
   setZoom: (zoom: number) => void;
+  find: (replace: boolean) => void;
+  outline: boolean;
+  toggleOutline: () => void;
+  wordCount: () => void;
+  specialChars: () => void;
+  shortcuts: () => void;
 }
 
 export const STYLES: { label: string; level: number }[] = [
@@ -147,12 +153,15 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
         { label: "Làm lại", hint: `${K}Y`, disabled: !e.can().redo(), onClick: () => c().redo().run() },
         "sep",
         { label: "Chọn tất cả", hint: `${K}A`, onClick: () => c().selectAll().run() },
+        "sep",
+        { label: "Tìm và thay thế", hint: `${K}${SHIFT}H`, onClick: () => a.find(true) },
       ],
     },
     {
       label: "Xem",
       items: () => [
         { label: "Thu phóng", children: ZOOMS.map((z) => ({ label: `${z}%`, checked: a.zoom === z, onClick: () => a.setZoom(z) })) },
+        { label: "Hiện dàn ý", checked: a.outline, onClick: a.toggleOutline },
         { label: "Nhận xét", onClick: a.comments },
         "sep",
         {
@@ -171,6 +180,7 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
         { label: "Liên kết", hint: `${K}K`, onClick: a.link },
         { label: "Nhận xét", hint: `${K}${ALT}M`, onClick: a.comment },
         "sep",
+        { label: "Ký tự đặc biệt…", onClick: a.specialChars },
         { label: "Ngắt trang", hint: `${K}Enter`, onClick: () => c().setPageBreak().run() },
         { label: "Khối mã", onClick: () => c().toggleCodeBlock().run() },
       ],
@@ -209,6 +219,14 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
         "sep",
         { label: "Xoá định dạng", hint: `${K}\\`, onClick: () => clearFormatting(e) },
       ],
+    },
+    {
+      label: "Công cụ",
+      items: () => [{ label: "Số từ", hint: `${K}${SHIFT}C`, onClick: a.wordCount }],
+    },
+    {
+      label: "Trợ giúp",
+      items: () => [{ label: "Phím tắt", hint: `${K}/`, onClick: a.shortcuts }],
     },
   ];
 }

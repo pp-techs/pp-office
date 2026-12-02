@@ -43,7 +43,7 @@ Sharing UI, pivot tables, filter views, slicers, moving rows/columns, CSV import
 - `.docx` limits (footnotes, headers, equations, …) are listed in [text-documents.md](../architecture/text-documents.md#docx); they are reported, not silently dropped.
 - Pageless on screen: paper and margins set the page width and the print, and manual page breaks show as a line, but there are no on-screen pages, page numbers, headers or footers.
 - Character styles' fonts in `.docx`, exact line spacing ("at least"/"exactly"), first-line and hanging indents are not read; font sizes are whole points.
-- No suggesting mode, find and replace, outline or word count dialog yet.
+- No suggesting mode and no table of contents yet. Find looks within a paragraph (not across paragraphs or inside images' text) and does not use regular expressions.
 
 ## Not verified
 

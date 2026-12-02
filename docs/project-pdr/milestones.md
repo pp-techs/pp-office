@@ -103,6 +103,7 @@ Agreed on 2026-12-02: fix bugs first, then the Google Docs look and formatting, 
 - [x] Editor bugs: Tab left the page, a link from the caret split the paragraph, resolved comments stayed marked, clear formatting removed links and comments, new tables had a header row, Backspace after a table, empty paragraphs after text, `Ctrl+Y`, undo of the first words left an extra paragraph
 - [x] Menu bar and Google-style toolbar; Google Docs defaults and shortcuts
 - [x] Font, size, superscript, subscript, line and paragraph spacing, indent, paint format, borderless tables, image resize, page breaks, page setup; all through `.docx`
-- [ ] Find and replace, outline, word count, special characters, link bubble
+- [x] Find and replace, outline, word count, special characters, link bubble, list of shortcuts
+- [ ] Table of contents, suggesting mode, on-screen pages with headers and footers
 
 Slides and Forms: not planned.

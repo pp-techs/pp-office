@@ -15,6 +15,7 @@ import { Dialog, keepFocus, Prompt } from "./kit";
 import { PageSetupDialog, SpacingDialog } from "./TextDialogs";
 import { DocMenuBar, type DocActions } from "./TextMenus";
 import { TextToolbar } from "./TextToolbar";
+import { FindBar, LinkBubble, OutlinePanel, ShortcutsDialog, SpecialCharsDialog, WordCountDialog } from "./TextTools";
 
 interface Meta {
   id: string;
@@ -81,7 +82,7 @@ export function TextEditor({ id, onHome, onOpen }: { id: string; onHome: () => v
   return <Writer key={`${id}:${rev ?? "live"}`} session={session} initialName={meta.name} onHome={onHome} onOpen={onOpen} revision={rev} viewRevision={setRev} />;
 }
 
-export type TextDialog = { kind: "link"; href: string } | { kind: "comment"; quote: string } | { kind: "nameVersion" } | { kind: "pageSetup" } | { kind: "spacing" };
+export type TextDialog = { kind: "link"; href: string } | { kind: "comment"; quote: string } | { kind: "nameVersion" } | { kind: "pageSetup" } | { kind: "spacing" } | { kind: "wordCount" } | { kind: "special" } | { kind: "shortcuts" };
 
 /** The page as the person last zoomed it; their own, not the document's. */
 function savedZoom(): number {
@@ -128,6 +129,24 @@ function Writer({
     }
   }, []);
   const [page, setPage] = useState<PageSetup>(DEFAULT_PAGE);
+  const [find, setFind] = useState<{ replace: boolean; n: number } | null>(null);
+  const [outline, setOutline] = useState(() => {
+    try {
+      return localStorage.getItem("pp-doc-outline") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleOutline = useCallback(() => {
+    setOutline((v) => {
+      try {
+        localStorage.setItem("pp-doc-outline", v ? "0" : "1");
+      } catch {
+        /* not kept */
+      }
+      return !v;
+    });
+  }, []);
   useEffect(() => watchPage(session.doc, setPage), [session]);
 
   const downloadDocx = useCallback(async () => {
@@ -303,8 +322,33 @@ function Writer({
         comment: openComment,
         zoom,
         setZoom,
+        find: (replace) => setFind({ replace, n: Date.now() }),
+        outline,
+        toggleOutline,
+        wordCount: () => setDialog({ kind: "wordCount" }),
+        specialChars: () => setDialog({ kind: "special" }),
+        shortcuts: () => setDialog({ kind: "shortcuts" }),
       }
     : null;
+
+  // Google Docs' keys for the tools, wherever the keyboard is on the page.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || dialog) return;
+      const k = e.key.toLowerCase();
+      const run = (f: () => void) => {
+        e.preventDefault();
+        e.stopPropagation();
+        f();
+      };
+      if (k === "f" && !e.shiftKey && !e.altKey) run(() => setFind((f) => ({ replace: f?.replace ?? false, n: Date.now() })));
+      else if (k === "h" && e.shiftKey && editable) run(() => setFind({ replace: true, n: Date.now() }));
+      else if (k === "c" && e.shiftKey) run(() => setDialog({ kind: "wordCount" }));
+      else if (k === "/" || e.code === "Slash") run(() => setDialog({ kind: "shortcuts" }));
+    };
+    document.addEventListener("keydown", key, true);
+    return () => document.removeEventListener("keydown", key, true);
+  }, [dialog, editable]);
 
   const peers = [...session.peers.values()];
   const status = session.frozen ? null : session.status === "online" ? (session.pending > 0 ? "saving" : "saved") : session.status;
@@ -405,6 +449,8 @@ function Writer({
         <TextToolbar editor={editor} onLink={openLink} onImage={() => fileInput.current?.click()} onComment={openComment} onSpacing={() => setDialog({ kind: "spacing" })} zoom={zoom} setZoom={setZoom} />
       )}
       <div className="main">
+        {outline && editor && <OutlinePanel editor={editor} onClose={toggleOutline} />}
+        {find && editor && <FindBar key="find" editor={editor} replace={find.replace} focusKey={find.n} onClose={() => setFind(null)} />}
         <div className="doc-scroll" onMouseDown={(e) => e.target === e.currentTarget && editor?.commands.focus("end")}>
           <div
             className="doc-page"
@@ -479,6 +525,10 @@ function Writer({
       )}
       {dialog?.kind === "pageSetup" && <PageSetupDialog setup={page} onClose={() => setDialog(null)} onSave={(next) => writePage(session.doc, next)} />}
       {dialog?.kind === "spacing" && editor && <SpacingDialog editor={editor} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "wordCount" && editor && <WordCountDialog editor={editor} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "special" && editor && <SpecialCharsDialog editor={editor} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "shortcuts" && <ShortcutsDialog onClose={() => setDialog(null)} />}
+      {editor && !dialog && <LinkBubble editor={editor} onEdit={openLink} />}
       {toast && (
         <div className="toast" role="status" key={toast.n}>
           {toast.text}
