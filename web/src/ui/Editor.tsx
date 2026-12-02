@@ -640,7 +640,7 @@ function addImage(ctx: EditorCtx, img: { src: string; w: number; h: number }) {
   ]);
 }
 
-function TitleInput({ name, disabled, onRename, onDone }: { name: string; disabled: boolean; onRename: (name: string) => void; onDone: () => void }) {
+export function TitleInput({ name, disabled, onRename, onDone, label = "Tên bảng tính" }: { name: string; disabled: boolean; onRename: (name: string) => void; onDone: () => void; label?: string }) {
   const [value, setValue] = useState<string | null>(null);
   const cancelled = useRef(false);
   const commit = () => {
@@ -652,7 +652,7 @@ function TitleInput({ name, disabled, onRename, onDone }: { name: string; disabl
   return (
     <input
       className="title-input"
-      aria-label="Tên bảng tính"
+      aria-label={label}
       value={value ?? name}
       disabled={disabled}
       size={Math.max(8, Math.min(50, (value ?? name).length + 1))}
@@ -673,7 +673,7 @@ function TitleInput({ name, disabled, onRename, onDone }: { name: string; disabl
   );
 }
 
-function initials(name: string | undefined): string {
+export function initials(name: string | undefined): string {
   const parts = (name ?? "?").trim().split(/\s+/);
   return ((parts[0]?.[0] ?? "?") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
 }

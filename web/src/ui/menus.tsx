@@ -1,5 +1,6 @@
 // The menu bar and the right-click menus.
 
+import { importFile } from "./importFile";
 import {
   ArrowDownAZ,
   ArrowUpZA,
@@ -47,22 +48,6 @@ function download(url: string) {
 }
 
 /** Lets the person pick an .xlsx file and opens it as a new workbook. */
-export function importXlsx(onDone: (id: string) => void, onError: (text: string) => void) {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.accept = ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-  input.onchange = async () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    try {
-      const made = await api<{ id: string }>("/docs/import", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file }, { name: file.name });
-      onDone(made.id);
-    } catch (e) {
-      onError(`Không nhập được tệp: ${(e as Error).message}`);
-    }
-  };
-  input.click();
-}
 
 function sortItems(ctx: EditorCtx): MenuItem[] {
   const { grid } = ctx;
@@ -105,7 +90,7 @@ export function menuBar(ctx: EditorCtx): { label: string; items: MenuItem[] }[] 
         }
       },
     },
-    { label: "Nhập tệp .xlsx…", icon: <Upload size={15} />, onClick: () => importXlsx(ui.open, ui.notice) },
+    { label: "Nhập tệp .xlsx hoặc .docx…", icon: <Upload size={15} />, onClick: () => importFile(ui.open, ui.notice) },
     {
       label: "Tạo bản sao",
       icon: <Copy size={15} />,

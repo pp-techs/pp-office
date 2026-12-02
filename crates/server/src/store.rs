@@ -286,6 +286,32 @@ impl Store {
         })
     }
 
+    /// Stores an image a text document shows; the same bytes are stored once.
+    pub fn put_asset(&self, id: &str, hash: &str, mime: &str, bytes: &[u8]) -> Res<()> {
+        let now = now_ms();
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO assets (doc_id, hash, mime, ts, bytes) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (doc_id, hash) DO NOTHING",
+                params![id, hash, mime, now, bytes],
+            )
+        })
+        .map(|_| ())
+    }
+
+    pub fn asset(&self, id: &str, hash: &str) -> Res<Option<(String, Vec<u8>)>> {
+        self.with(|c| c.query_row("SELECT mime, bytes FROM assets WHERE doc_id = ?1 AND hash = ?2", params![id, hash], |r| Ok((r.get(0)?, r.get(1)?))).optional())
+    }
+
+    /// Gives a copy of a document the images the original had.
+    pub fn copy_assets(&self, from: &str, to: &str) -> Res<()> {
+        self.with(|c| c.execute("INSERT OR IGNORE INTO assets (doc_id, hash, mime, ts, bytes) SELECT ?2, hash, mime, ts, bytes FROM assets WHERE doc_id = ?1", params![from, to])).map(|_| ())
+    }
+
+    /// The revision a client transaction id got, if it was logged.
+    pub fn rev_of_cid(&self, id: &str, cid: &str) -> Res<Option<u64>> {
+        self.with(|c| c.query_row("SELECT rev FROM ops WHERE doc_id = ?1 AND cid = ?2 LIMIT 1", params![id, cid], |r| r.get::<_, i64>(0)).optional()).map(|r| r.map(|v| v as u64))
+    }
+
     pub fn labelled_snapshots(&self, id: &str) -> Res<Vec<(u64, i64, String)>> {
         self.with(|c| {
             let mut stmt = c.prepare("SELECT rev, ts, label FROM snapshots WHERE doc_id = ?1 AND label IS NOT NULL ORDER BY rev DESC")?;

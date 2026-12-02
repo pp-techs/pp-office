@@ -190,6 +190,98 @@ pub async fn socket(State(app): State<App>, headers: HeaderMap, Path(id): Path<S
     Ok(ws.max_message_size(16 << 20).on_upgrade(move |socket| crate::ws::serve(socket, rooms, id, who, since)))
 }
 
+#[derive(Deserialize)]
+pub struct RenameBody {
+    name: String,
+}
+
+pub async fn rename(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, Json(body): Json<RenameBody>) -> ApiResult<Json<Value>> {
+    let who = app.writer(&headers, &q, &id)?;
+    let name = body.name.trim().to_string();
+    if name.is_empty() || name.chars().count() > 200 {
+        return Err(bad("a name has 1 to 200 characters"));
+    }
+    let store = app.store().clone();
+    app.rooms
+        .with(&id, move |s| match s.content.kind() {
+            // A workbook keeps its name inside the workbook, as an edit.
+            Kind::Sheet => apply_ops(s, &who.name, None, vec![Op::WorkbookName { name }]).map(|_| ()).map_err(|e| e.to_string()),
+            Kind::Text => {
+                store.rename(&s.id, &name)?;
+                s.notify(json!({"t": "renamed", "name": name}).to_string());
+                Ok(())
+            }
+        })
+        .await
+        .map_err(room_err)?
+        .map_err(bad)?;
+    Ok(Json(json!(app.store().meta(&id).map_err(internal)?)))
+}
+
+// ---- images of text documents ----
+
+/// Largest image accepted, as for workbook images.
+const MAX_ASSET: usize = 8 << 20;
+/// Types served back as they are. SVG is left out: served from this origin it
+/// could run script.
+const ASSET_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/// The image type the bytes really are, whatever the request said.
+fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+pub fn asset_hash(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(bytes);
+    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Stores an image for a text document and returns the `src` its node uses.
+pub fn store_asset(store: &Store, id: &str, bytes: &[u8]) -> Result<Value, String> {
+    if bytes.len() > MAX_ASSET {
+        return Err(format!("an image may be at most {} MB", MAX_ASSET >> 20));
+    }
+    let mime = sniff_image(bytes).ok_or("only PNG, JPEG, GIF and WebP images are accepted")?;
+    debug_assert!(ASSET_TYPES.contains(&mime));
+    let hash = asset_hash(bytes);
+    store.put_asset(id, &hash, mime, bytes)?;
+    Ok(json!({"hash": hash, "src": format!("asset:{hash}"), "mime": mime}))
+}
+
+pub async fn upload_asset(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, body: Bytes) -> ApiResult<Json<Value>> {
+    app.writer(&headers, &q, &id)?;
+    let meta = app.store().meta(&id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "document not found".into()))?;
+    if meta.kind != Kind::Text {
+        return Err(bad("images are uploaded to text documents only"));
+    }
+    Ok(Json(store_asset(app.store(), &id, &body).map_err(bad)?))
+}
+
+pub async fn get_asset(State(app): State<App>, headers: HeaderMap, Path((id, hash)): Path<(String, String)>, Query(q): Q) -> ApiResult<Response> {
+    app.reader(&headers, &q, &id)?;
+    let (mime, bytes) = app.store().asset(&id, &hash).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "image not found".into()))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CACHE_CONTROL, "private, max-age=31536000, immutable".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
 // ---- reading ----
 
 /// Resolves `Sheet!A1:B2` (or `A1:B2` with a default sheet) to a sheet id and
@@ -414,6 +506,11 @@ pub async fn version_copy(State(app): State<App>, headers: HeaderMap, Path((id, 
     app.admin(&headers, &q)?;
     let meta = app.store().meta(&id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "document not found".into()))?;
     let store = app.store().clone();
+    let from = id.clone();
     let content = tokio::task::spawn_blocking(move || doc_at(&store, &id, rev)).await.map_err(|e| internal(e.to_string()))?.map_err(internal)?;
-    Ok(Json(create_doc(&app, &format!("{} (revision {rev})", meta.name), meta.kind, &content.snapshot()).map_err(internal)?))
+    let made = create_doc(&app, &format!("{} (revision {rev})", meta.name), meta.kind, &content.snapshot()).map_err(internal)?;
+    if let Some(to) = made["id"].as_str() {
+        app.store().copy_assets(&from, to).map_err(internal)?;
+    }
+    Ok(Json(made))
 }

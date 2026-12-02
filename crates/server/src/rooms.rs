@@ -272,6 +272,11 @@ impl RoomState {
         }
     }
 
+    /// Tells everybody in the room something that is not an edit.
+    pub fn notify(&mut self, text: String) {
+        self.broadcast(None, text);
+    }
+
     fn broadcast(&mut self, except: Option<&str>, text: String) {
         let mut dead = Vec::new();
         for (pid, conn) in &self.conns {

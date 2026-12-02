@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
-import { Editor } from "./ui/Editor";
+import { LoaderCircle } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { api } from "./sync";
 import { Home } from "./ui/Home";
+
+// Each editor loads only when a document of its kind is opened.
+const Editor = lazy(() => import("./ui/Editor").then((m) => ({ default: m.Editor })));
+const TextEditor = lazy(() => import("./ui/TextEditor").then((m) => ({ default: m.TextEditor })));
 
 function docId(): string | null {
   return /^\/d\/([A-Za-z0-9_-]+)/.exec(location.pathname)?.[1] ?? null;
@@ -22,5 +27,33 @@ export function App() {
   }, []);
   const home = useCallback(() => go(null), [go]);
 
-  return id ? <Editor id={id} onHome={home} onOpen={go} /> : <Home onOpen={go} />;
+  return id ? <Document key={id} id={id} onHome={home} onOpen={go} /> : <Home onOpen={go} />;
+}
+
+/** Opens a document with the editor for its kind. */
+function Document({ id, onHome, onOpen }: { id: string; onHome: () => void; onOpen: (id: string) => void }) {
+  const [kind, setKind] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api<{ kind: string }>(`/docs/${id}`)
+      .then((m) => setKind(m.kind))
+      .catch((e) => setError(String(e?.message ?? e)));
+  }, [id]);
+  if (error) {
+    return (
+      <div className="center-screen">
+        <p>{/not found/.test(error) ? "Không tìm thấy tài liệu này." : error}</p>
+        <button type="button" className="btn primary" onClick={onHome}>
+          Về danh sách
+        </button>
+      </div>
+    );
+  }
+  const loading = (
+    <div className="center-screen">
+      <LoaderCircle className="spin" size={28} />
+    </div>
+  );
+  if (!kind) return loading;
+  return <Suspense fallback={loading}>{kind === "text" ? <TextEditor id={id} onHome={onHome} onOpen={onOpen} /> : <Editor id={id} onHome={onHome} onOpen={onOpen} />}</Suspense>;
 }

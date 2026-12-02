@@ -1,10 +1,11 @@
-import { FileSpreadsheet, LoaderCircle, Plus, Search, Trash2, Upload } from "lucide-react";
+import { FileSpreadsheet, FileText, LayoutGrid, LoaderCircle, Plus, Search, Trash2, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../sync";
-import { importXlsx } from "./menus";
+import { importFile } from "./importFile";
 
 interface DocMeta {
   id: string;
+  kind: "sheet" | "text";
   name: string;
   rev: number;
   created_at: number;
@@ -27,10 +28,11 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
     void load();
   }, []);
 
-  const create = async () => {
+  const create = async (kind: DocMeta["kind"]) => {
     setBusy(true);
     try {
-      const made = await api<DocMeta>("/docs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Bảng tính chưa đặt tên" }) });
+      const name = kind === "text" ? "Tài liệu chưa đặt tên" : "Bảng tính chưa đặt tên";
+      const made = await api<DocMeta>("/docs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, kind }) });
       onOpen(made.id);
     } catch (e) {
       setError(String((e as Error).message));
@@ -40,7 +42,7 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
   };
 
   const remove = async (doc: DocMeta) => {
-    if (!window.confirm(`Xoá bảng tính “${doc.name}”?`)) return;
+    if (!window.confirm(`Xoá ${doc.kind === "text" ? "tài liệu" : "bảng tính"} “${doc.name}”?`)) return;
     try {
       await api(`/docs/${doc.id}`, { method: "DELETE" });
       void load();
@@ -55,20 +57,23 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
     <div className="home">
       <header className="home-head">
         <div className="home-brand">
-          <FileSpreadsheet size={26} /> <strong>PP Office</strong> <span>Bảng tính</span>
+          <LayoutGrid size={26} /> <strong>PP Office</strong> <span>Tài liệu và bảng tính</span>
         </div>
         <label className="home-search">
           <Search size={16} />
-          <input placeholder="Tìm bảng tính" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Tìm bảng tính" />
+          <input placeholder="Tìm theo tên" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Tìm theo tên" />
         </label>
       </header>
       <main className="home-main">
         <div className="home-actions">
-          <button type="button" className="btn primary" onClick={create} disabled={busy}>
+          <button type="button" className="btn primary" onClick={() => void create("text")} disabled={busy}>
+            <Plus size={16} /> Tài liệu mới
+          </button>
+          <button type="button" className="btn primary" onClick={() => void create("sheet")} disabled={busy}>
             <Plus size={16} /> Bảng tính mới
           </button>
-          <button type="button" className="btn" onClick={() => importXlsx(onOpen, setError)}>
-            <Upload size={16} /> Nhập tệp .xlsx
+          <button type="button" className="btn" onClick={() => importFile(onOpen, setError)}>
+            <Upload size={16} /> Nhập tệp .xlsx hoặc .docx
           </button>
         </div>
         {error && (
@@ -81,7 +86,7 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
             <LoaderCircle size={16} className="spin" /> Đang tải…
           </p>
         )}
-        {docs && shown.length === 0 && <p className="muted">{docs.length === 0 ? "Chưa có bảng tính nào. Tạo một bảng mới hoặc nhập tệp .xlsx để bắt đầu." : "Không có bảng tính nào khớp."}</p>}
+        {docs && shown.length === 0 && <p className="muted">{docs.length === 0 ? "Chưa có gì ở đây. Tạo tài liệu hoặc bảng tính mới, hoặc nhập tệp .xlsx hay .docx để bắt đầu." : "Không có mục nào khớp."}</p>}
         {shown.length > 0 && (
           <table className="home-list">
             <thead>
@@ -96,7 +101,7 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
               {shown.map((d) => (
                 <tr key={d.id} onClick={() => onOpen(d.id)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onOpen(d.id)}>
                   <td>
-                    <FileSpreadsheet size={18} /> {d.name}
+                    {d.kind === "text" ? <FileText size={18} className="kind-text" /> : <FileSpreadsheet size={18} />} {d.name}
                   </td>
                   <td>{new Date(d.updated_at).toLocaleString("vi-VN", { dateStyle: "medium", timeStyle: "short" })}</td>
                   <td>{d.rev}</td>

@@ -1430,3 +1430,395 @@ kbd {
   width: 44px;
   text-align: right;
 }
+
+.home-list td:first-child svg.kind-text {
+  color: var(--doc);
+}
+
+/* ---- text documents ---- */
+
+:root {
+  --doc: #2f6fd6;
+  --doc-ink: #1f56ad;
+  --comment: #fbe8a6;
+  --comment-active: #f6cf4d;
+}
+
+.doc-logo {
+  background: var(--doc);
+}
+
+.doc-logo:hover {
+  background: var(--doc-ink);
+}
+
+.btn.on {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+
+.doc-app .toolbar {
+  flex-wrap: wrap;
+}
+
+.tb-btn.doc-style {
+  width: 132px;
+  justify-content: space-between;
+}
+
+.doc-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  background: var(--bg);
+  padding: 20px 16px 80px;
+}
+
+.doc-page {
+  max-width: 816px;
+  min-height: calc(100% - 20px);
+  margin: 0 auto;
+  background: #fff;
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 3px rgba(20, 30, 26, 0.08);
+  padding: 72px 88px;
+}
+
+@media (max-width: 720px) {
+  .doc-scroll {
+    padding: 0;
+  }
+  .doc-page {
+    padding: 24px 16px;
+    border: 0;
+  }
+}
+
+.doc-body {
+  outline: none;
+  min-height: 60vh;
+  font-family: "Times New Roman", Georgia, serif;
+  font-size: 16px;
+  line-height: 1.55;
+  color: #1b1b1b;
+  word-wrap: break-word;
+  white-space: pre-wrap;
+}
+
+.doc-body > * + * {
+  margin-top: 0.6em;
+}
+
+.doc-body p {
+  margin: 0;
+}
+
+.doc-body h1,
+.doc-body h2,
+.doc-body h3,
+.doc-body h4,
+.doc-body h5,
+.doc-body h6 {
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.25;
+  margin: 1.1em 0 0.4em;
+}
+
+.doc-body h1 {
+  font-size: 1.9em;
+}
+.doc-body h2 {
+  font-size: 1.5em;
+}
+.doc-body h3 {
+  font-size: 1.25em;
+}
+.doc-body h4 {
+  font-size: 1.1em;
+}
+
+.doc-body > :first-child {
+  margin-top: 0;
+}
+
+.doc-body a {
+  color: var(--doc);
+  text-decoration: underline;
+  cursor: text;
+}
+
+.doc-body code {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  background: #f1f3f2;
+  border-radius: 3px;
+  padding: 0.1em 0.3em;
+}
+
+.doc-body pre {
+  background: #f4f6f5;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 14px;
+  white-space: pre-wrap;
+}
+
+.doc-body pre code {
+  background: none;
+  padding: 0;
+}
+
+.doc-body blockquote {
+  margin: 0.6em 0;
+  padding-left: 14px;
+  border-left: 3px solid var(--line-strong);
+  color: #4a4f4d;
+}
+
+.doc-body hr {
+  border: 0;
+  border-top: 1px solid var(--line-strong);
+  margin: 1.2em 0;
+}
+
+.doc-body ul,
+.doc-body ol {
+  padding-left: 1.6em;
+  margin: 0.4em 0;
+}
+
+.doc-body li > p {
+  margin: 0.1em 0;
+}
+
+.doc-body ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.2em;
+}
+
+.doc-body ul[data-type="taskList"] li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.doc-body ul[data-type="taskList"] li > label {
+  margin-top: 0.25em;
+  user-select: none;
+}
+
+.doc-body ul[data-type="taskList"] li > div {
+  flex: 1;
+}
+
+.doc-body ul[data-type="taskList"] li[data-checked="true"] > div {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.doc-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.4em 0;
+}
+
+.doc-body img.ProseMirror-selectednode {
+  outline: 2px solid var(--select);
+}
+
+.doc-body .tableWrapper {
+  overflow-x: auto;
+  margin: 0.8em 0;
+}
+
+.doc-body table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+}
+
+.doc-body td,
+.doc-body th {
+  border: 1px solid #b9bfbc;
+  padding: 5px 8px;
+  vertical-align: top;
+  min-width: 2em;
+  position: relative;
+}
+
+.doc-body th {
+  background: #f1f3f2;
+  font-weight: 600;
+  text-align: left;
+}
+
+.doc-body .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(26, 115, 232, 0.14);
+  pointer-events: none;
+}
+
+.doc-body p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: #9aa19e;
+  pointer-events: none;
+}
+
+.comment-mark {
+  background: var(--comment);
+  border-bottom: 2px solid #e7c24a;
+}
+
+.comment-mark.active {
+  background: var(--comment-active);
+}
+
+.collaboration-carets__caret {
+  position: relative;
+  margin-left: -1px;
+  margin-right: -1px;
+  border-left: 1px solid;
+  border-right: 1px solid;
+  word-break: normal;
+  pointer-events: none;
+}
+
+.collaboration-carets__label {
+  position: absolute;
+  top: -1.35em;
+  left: -1px;
+  padding: 1px 5px;
+  border-radius: 3px 3px 3px 0;
+  color: #fff;
+  font: 600 11px/1.3 Inter, system-ui, sans-serif;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.doc-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 16px;
+  padding: 4px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.comment-quote {
+  margin: 0 0 8px;
+  padding: 2px 0 2px 10px;
+  border-left: 3px solid #e7c24a;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.thread {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.thread.active {
+  border-color: #e7c24a;
+  box-shadow: 0 2px 10px rgba(20, 30, 26, 0.12);
+}
+
+.thread.resolved {
+  opacity: 0.7;
+}
+
+.thread-msg + .thread-msg {
+  margin-top: 8px;
+}
+
+.thread-msg p {
+  margin: 4px 0 0 30px;
+  white-space: pre-wrap;
+}
+
+.thread-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.avatar.small {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  border: 0;
+  font-size: 9px;
+  background: var(--doc);
+}
+
+.thread-actions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.thread-actions input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.field textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+@media print {
+  body {
+    overflow: visible;
+    background: #fff;
+  }
+  .doc-app {
+    height: auto;
+  }
+  .doc-app .titlebar,
+  .doc-app .toolbar,
+  .doc-app .banner,
+  .doc-app .panel,
+  .doc-app .doc-foot,
+  .collaboration-carets__caret,
+  .toast {
+    display: none !important;
+  }
+  .doc-app .main {
+    display: block;
+  }
+  .doc-scroll {
+    overflow: visible;
+    padding: 0;
+    background: #fff;
+  }
+  .doc-page {
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+    max-width: none;
+  }
+  .comment-mark {
+    background: none;
+    border: 0;
+  }
+  @page {
+    margin: 2cm;
+  }
+}

@@ -1,0 +1,456 @@
+import { EditorContent, useEditor, useEditorState, type Editor as Tiptap } from "@tiptap/react";
+import { Cloud, CloudOff, Download, FileText, History, LoaderCircle, Lock, MessageSquare } from "lucide-react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { api, apiUrl, credentials } from "../sync";
+import { addThread, newCommentId } from "../text/comments";
+import { extensions } from "../text/extensions";
+import { TextSession, uploadImage } from "../textSync";
+import { initials, TitleInput } from "./Editor";
+import { CommentsPanel } from "./TextComments";
+import { TextHistory } from "./TextHistory";
+import { TextToolbar } from "./TextToolbar";
+import { Dialog, Drop, keepFocus, Prompt } from "./kit";
+
+interface Meta {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+export function TextEditor({ id, onHome, onOpen }: { id: string; onHome: () => void; onOpen: (id: string) => void }) {
+  const [session, setSession] = useState<TextSession | null>(null);
+  const [meta, setMeta] = useState<Meta | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [rev, setRev] = useState<number | null>(null);
+
+  useEffect(() => {
+    let dead = false;
+    let opened: TextSession | null = null;
+    setSession(null);
+    setError(null);
+    Promise.all([rev == null ? TextSession.open(id) : TextSession.at(id, rev), api<Meta>(`/docs/${id}`)])
+      .then(([s, m]) => {
+        if (dead) s.close();
+        else {
+          opened = s;
+          setMeta(m);
+          setSession(s);
+        }
+      })
+      .catch((e) => !dead && setError(String(e?.message ?? e)));
+    return () => {
+      dead = true;
+      opened?.close();
+    };
+  }, [id, rev]);
+
+  if (error) {
+    return (
+      <div className="center-screen">
+        <p>{error}</p>
+        <button type="button" className="btn primary" onClick={rev == null ? onHome : () => setRev(null)}>
+          {rev == null ? "Về danh sách tài liệu" : "Quay lại bản hiện tại"}
+        </button>
+      </div>
+    );
+  }
+  if (!session || !meta) {
+    return (
+      <div className="center-screen">
+        <LoaderCircle className="spin" size={28} />
+        <p>Đang mở tài liệu…</p>
+      </div>
+    );
+  }
+  return <Writer key={`${id}:${rev ?? "live"}`} session={session} initialName={meta.name} onHome={onHome} onOpen={onOpen} revision={rev} viewRevision={setRev} />;
+}
+
+export type TextDialog = { kind: "link"; href: string } | { kind: "comment"; quote: string } | { kind: "nameVersion" };
+
+function Writer({
+  session,
+  initialName,
+  onHome,
+  onOpen,
+  revision,
+  viewRevision,
+}: {
+  session: TextSession;
+  initialName: string;
+  onHome: () => void;
+  onOpen: (id: string) => void;
+  revision: number | null;
+  viewRevision: (rev: number | null) => void;
+}) {
+  const [, bump] = useReducer((x: number) => x + 1, 0);
+  const [name, setName] = useState(initialName);
+  const [panel, setPanel] = useState<null | "comments" | "history">(null);
+  const [dialog, setDialog] = useState<TextDialog | null>(null);
+  const [toast, setToast] = useState<{ text: string; n: number } | null>(null);
+  const [activeComment, setActiveComment] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const notice = useCallback((text: string) => setToast({ text, n: Date.now() }), []);
+  const user = { name: session.me?.name ?? credentials().user, color: session.me?.color ?? "#0f7b55" };
+  const editable = session.canWrite && !session.frozen;
+
+  useEffect(() => {
+    const offs = [session.on("status", bump), session.on("peers", bump), session.on("error", notice), session.on("renamed", setName)];
+    return () => offs.forEach((f) => f());
+  }, [session, notice]);
+
+  useEffect(() => {
+    document.title = `${name} – PP Office`;
+  }, [name]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const insertImages = useCallback(
+    async (editor: Tiptap, files: File[], at?: number) => {
+      for (const file of files) {
+        try {
+          const src = await uploadImage(session.id, file);
+          const chain = editor.chain().focus();
+          (at != null ? chain.insertContentAt(at, { type: "image", attrs: { src, alt: file.name } }) : chain.setImage({ src, alt: file.name })).run();
+        } catch (e) {
+          notice(String((e as Error).message));
+        }
+      }
+    },
+    [session.id, notice],
+  );
+
+  const editorRef = useRef<Tiptap | null>(null);
+  const editor = useEditor(
+    {
+      extensions: extensions(session, user),
+      editable,
+      editorProps: {
+        attributes: { class: "doc-body", spellcheck: "true", lang: "vi", "aria-label": "Nội dung tài liệu" },
+        handlePaste: (_view, event) => {
+          const files = [...(event.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+          if (!files.length || !editorRef.current) return false;
+          void insertImages(editorRef.current, files);
+          return true;
+        },
+        handleDrop: (view, event) => {
+          const files = [...(event.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+          if (!files.length || !editorRef.current) return false;
+          const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+          void insertImages(editorRef.current, files, pos);
+          return true;
+        },
+        handleKeyDown: (_view, event) => {
+          const mod = event.ctrlKey || event.metaKey;
+          if (mod && event.key.toLowerCase() === "k") {
+            event.preventDefault();
+            openLink();
+            return true;
+          }
+          if (mod && event.altKey && event.key.toLowerCase() === "m") {
+            event.preventDefault();
+            openComment();
+            return true;
+          }
+          return false;
+        },
+      },
+    },
+    [session],
+  );
+  editorRef.current = editor;
+
+  const state = useEditorState({
+    editor,
+    selector: ({ editor: e }) => ({
+      words: e?.storage.characterCount?.words() ?? 0,
+      comment: (e?.getAttributes("comment").id as string | undefined) ?? null,
+    }),
+  });
+
+  useEffect(() => {
+    if (state?.comment) setActiveComment(state.comment);
+  }, [state?.comment]);
+
+  // The server names this person and gives a colour once connected.
+  const me = session.me;
+  useEffect(() => {
+    if (me && editor && !session.frozen) editor.commands.updateUser({ name: me.name, color: me.color });
+  }, [me, editor, session.frozen]);
+
+  function openLink() {
+    const e = editorRef.current;
+    if (!e || !e.isEditable) return;
+    setDialog({ kind: "link", href: (e.getAttributes("link").href as string | undefined) ?? "" });
+  }
+
+  function openComment() {
+    const e = editorRef.current;
+    if (!e || !e.isEditable) return;
+    const { from, to, empty } = e.state.selection;
+    if (empty) {
+      notice("Chọn một đoạn văn bản để nhận xét.");
+      return;
+    }
+    setDialog({ kind: "comment", quote: e.state.doc.textBetween(from, to, " ") });
+  }
+
+  const rename = async (n: string) => {
+    try {
+      const m = await api<Meta>(`/docs/${session.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: n }) });
+      setName(m.name);
+    } catch (e) {
+      notice(String((e as Error).message));
+    }
+  };
+
+  const peers = [...session.peers.values()];
+  const status = session.frozen ? null : session.status === "online" ? (session.pending > 0 ? "saving" : "saved") : session.status;
+
+  return (
+    <div className="app doc-app">
+      <header className="titlebar">
+        <button type="button" className="logo doc-logo" onClick={onHome} title="Danh sách tài liệu" aria-label="Danh sách tài liệu">
+          <FileText size={22} />
+        </button>
+        <div className="title-col">
+          <div className="title-row">
+            <TitleInput name={name} label="Tên tài liệu" disabled={!editable} onRename={(n) => void rename(n)} onDone={() => editor?.commands.focus()} />
+            {status && (
+              <span className={`save-state ${status}`} title={status === "offline" ? "Thay đổi được giữ lại và gửi khi có kết nối" : undefined}>
+                {status === "saved" && (
+                  <>
+                    <Cloud size={14} /> Đã lưu
+                  </>
+                )}
+                {status === "saving" && (
+                  <>
+                    <LoaderCircle size={14} className="spin" /> Đang lưu…
+                  </>
+                )}
+                {status === "connecting" && (
+                  <>
+                    <LoaderCircle size={14} className="spin" /> Đang kết nối…
+                  </>
+                )}
+                {status === "offline" && (
+                  <>
+                    <CloudOff size={14} /> Mất kết nối{session.pending > 0 ? ` · ${session.pending} thay đổi chờ gửi` : ""}
+                  </>
+                )}
+              </span>
+            )}
+            {!session.canWrite && !session.frozen && (
+              <span className="save-state">
+                <Lock size={13} /> Chỉ xem
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="title-side">
+          <div className="peers" aria-label="Người đang xem">
+            {peers.slice(0, 6).map((peer) => (
+              <span key={peer.id} className="avatar" style={{ background: peer.color }} title={peer.name}>
+                {initials(peer.name)}
+              </span>
+            ))}
+            {peers.length > 6 && <span className="avatar more">+{peers.length - 6}</span>}
+          </div>
+          <Drop
+            label={
+              <>
+                <Download size={15} /> Tải xuống
+              </>
+            }
+            title="Tải xuống"
+            className="btn"
+            items={[
+              { label: "Word (.docx)", onClick: () => (location.href = apiUrl(`/docs/${session.id}/export.docx`)) },
+              { label: "Markdown (.md)", onClick: () => (location.href = apiUrl(`/docs/${session.id}/export.md`)) },
+              { label: "Trang web (.html)", onClick: () => (location.href = apiUrl(`/docs/${session.id}/export.html`)) },
+              { label: "In hoặc lưu PDF", onClick: () => window.print() },
+            ]}
+          />
+          {!session.frozen && (
+            <>
+              <button type="button" className={`btn${panel === "comments" ? " on" : ""}`} onMouseDown={keepFocus} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
+                <MessageSquare size={15} /> Nhận xét
+              </button>
+              <button type="button" className={`btn${panel === "history" ? " on" : ""}`} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
+                <History size={15} /> Lịch sử
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+      {session.frozen && (
+        <div className="banner">
+          Bạn đang xem phiên bản {revision}. Bản này chỉ để xem.
+          <button
+            type="button"
+            className="btn"
+            onClick={async () => {
+              try {
+                const made = await api<{ id: string }>(`/docs/${session.id}/versions/${revision}/copy`, { method: "POST" });
+                onOpen(made.id);
+              } catch (e) {
+                notice(String((e as Error).message));
+              }
+            }}
+          >
+            Tạo bản sao từ phiên bản này
+          </button>
+          <button type="button" className="btn primary" onClick={() => viewRevision(null)}>
+            Quay lại bản hiện tại
+          </button>
+        </div>
+      )}
+      {editor && editable && <TextToolbar editor={editor} onLink={openLink} onImage={() => fileInput.current?.click()} onComment={openComment} />}
+      <div className="main">
+        <div className="doc-scroll" onMouseDown={(e) => e.target === e.currentTarget && editor?.commands.focus("end")}>
+          <div className="doc-page">
+            <EditorContent editor={editor} />
+          </div>
+        </div>
+        {panel === "comments" && editor && (
+          <CommentsPanel session={session} editor={editor} me={user.name} active={activeComment} onActive={setActiveComment} onClose={() => setPanel(null)} onAdd={openComment} />
+        )}
+        {panel === "history" && <TextHistory session={session} onView={viewRevision} onName={() => setDialog({ kind: "nameVersion" })} onClose={() => setPanel(null)} />}
+      </div>
+      <footer className="doc-foot">
+        <span>{state?.words ?? 0} từ</span>
+      </footer>
+      <input
+        ref={fileInput}
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        hidden
+        multiple
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = "";
+          if (editor) void insertImages(editor, files);
+        }}
+      />
+      {dialog?.kind === "link" && editor && (
+        <LinkPrompt
+          href={dialog.href}
+          onClose={() => setDialog(null)}
+          onSubmit={(href) => {
+            const chain = editor.chain().focus().extendMarkRange("link");
+            if (!href) chain.unsetLink().run();
+            else if (editor.state.selection.empty && !editor.isActive("link")) chain.insertContent({ type: "text", text: href, marks: [{ type: "link", attrs: { href } }] }).run();
+            else chain.setLink({ href }).run();
+          }}
+        />
+      )}
+      {dialog?.kind === "comment" && editor && (
+        <CommentPrompt
+          quote={dialog.quote}
+          onClose={() => setDialog(null)}
+          onSubmit={(text) => {
+            const id = newCommentId();
+            addThread(session.doc, id, dialog.quote, user.name, text);
+            editor.chain().focus().setComment(id).run();
+            setActiveComment(id);
+            setPanel("comments");
+          }}
+        />
+      )}
+      {dialog?.kind === "nameVersion" && (
+        <Prompt
+          title="Đặt tên phiên bản"
+          label="Tên phiên bản"
+          initial=""
+          onClose={() => setDialog(null)}
+          onSubmit={async (label) => {
+            try {
+              await api(`/docs/${session.id}/versions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ label }) });
+              notice("Đã đặt tên phiên bản.");
+              bump();
+            } catch (e) {
+              notice(String((e as Error).message));
+            }
+          }}
+        />
+      )}
+      {toast && (
+        <div className="toast" role="status" key={toast.n}>
+          {toast.text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LinkPrompt({ href, onSubmit, onClose }: { href: string; onSubmit: (href: string) => void; onClose: () => void }) {
+  const [value, setValue] = useState(href);
+  const submit = () => {
+    let v = value.trim();
+    if (v && !/^[a-z][a-z0-9+.-]*:/i.test(v) && !v.startsWith("/") && !v.startsWith("#")) v = `https://${v}`;
+    onClose();
+    onSubmit(v);
+  };
+  return (
+    <Dialog
+      title="Liên kết"
+      onClose={onClose}
+      width={420}
+      footer={
+        <>
+          {href && (
+            <button type="button" className="btn left" onClick={() => (onClose(), onSubmit(""))}>
+              Bỏ liên kết
+            </button>
+          )}
+          <button type="button" className="btn" onClick={onClose}>
+            Huỷ
+          </button>
+          <button type="button" className="btn primary" onClick={submit}>
+            Áp dụng
+          </button>
+        </>
+      }
+    >
+      <label className="field">
+        <span>Địa chỉ</span>
+        <input autoFocus value={value} placeholder="https://…" onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} />
+      </label>
+    </Dialog>
+  );
+}
+
+function CommentPrompt({ quote, onSubmit, onClose }: { quote: string; onSubmit: (text: string) => void; onClose: () => void }) {
+  const [value, setValue] = useState("");
+  const submit = () => {
+    if (!value.trim()) return;
+    onClose();
+    onSubmit(value.trim());
+  };
+  return (
+    <Dialog
+      title="Thêm nhận xét"
+      onClose={onClose}
+      width={420}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Huỷ
+          </button>
+          <button type="button" className="btn primary" onClick={submit} disabled={!value.trim()}>
+            Nhận xét
+          </button>
+        </>
+      }
+    >
+      <blockquote className="comment-quote">{quote.length > 200 ? quote.slice(0, 200) + "…" : quote}</blockquote>
+      <label className="field">
+        <span>Nhận xét</span>
+        <textarea autoFocus rows={4} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && submit()} />
+      </label>
+    </Dialog>
+  );
+}

@@ -1,0 +1,108 @@
+// The editor's schema. Node and mark names, and the attributes they keep, are
+// what the server reads and writes (crates/text/src/yjs.rs): change them on
+// both sides together.
+
+import { Mark, mergeAttributes } from "@tiptap/core";
+import Collaboration from "@tiptap/extension-collaboration";
+import CollaborationCaret from "@tiptap/extension-collaboration-caret";
+import Highlight from "@tiptap/extension-highlight";
+import Image from "@tiptap/extension-image";
+import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
+import TextAlign from "@tiptap/extension-text-align";
+import { Color, TextStyle } from "@tiptap/extension-text-style";
+import { CharacterCount, Placeholder } from "@tiptap/extensions";
+import StarterKit from "@tiptap/starter-kit";
+import { FIELD, imageUrl, type TextSession } from "../textSync";
+
+declare module "@tiptap/core" {
+  interface Commands<ReturnType> {
+    comment: {
+      setComment: (id: string) => ReturnType;
+      unsetComment: (id: string) => ReturnType;
+    };
+  }
+}
+
+/** A stretch of text a comment thread is about. Threads live in the `comments` map. */
+export const CommentMark = Mark.create({
+  name: "comment",
+  inclusive: false,
+  addAttributes() {
+    return { id: { default: null, parseHTML: (el) => el.getAttribute("data-comment"), renderHTML: (a) => ({ "data-comment": a.id }) } };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-comment]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["span", mergeAttributes(HTMLAttributes, { class: "comment-mark" }), 0];
+  },
+  addCommands() {
+    return {
+      setComment:
+        (id) =>
+        ({ commands }) =>
+          commands.setMark(this.name, { id }),
+      unsetComment:
+        (id) =>
+        ({ tr, state, dispatch }) => {
+          const type = state.schema.marks.comment;
+          state.doc.descendants((node, pos) => {
+            const mark = node.marks.find((m) => m.type === type && m.attrs.id === id);
+            if (mark) tr.removeMark(pos, pos + node.nodeSize, mark);
+          });
+          if (dispatch) dispatch(tr);
+          return true;
+        },
+    };
+  },
+});
+
+const ASSET_URL = /\/api\/docs\/([A-Za-z0-9_-]+)\/assets\/([0-9a-f]{8,64})/;
+
+/** Images stored with the document keep `asset:<hash>`; the page shows them through the API. */
+function assetImage(docId: string) {
+  return Image.extend({
+    addAttributes() {
+      return {
+        ...this.parent?.(),
+        src: {
+          default: null,
+          parseHTML: (el) => {
+            const src = el.getAttribute("src");
+            const m = src ? ASSET_URL.exec(src) : null;
+            return m && m[1] === docId ? `asset:${m[2]}` : src;
+          },
+          renderHTML: (a) => ({ src: a.src ? imageUrl(docId, a.src) : null }),
+        },
+      };
+    },
+  }).configure({ inline: false, allowBase64: false });
+}
+
+export function extensions(session: TextSession, user: { name: string; color: string }) {
+  return [
+    StarterKit.configure({
+      // Collaboration brings its own undo, which only undoes this person's edits.
+      undoRedo: false,
+      link: { openOnClick: false, autolink: true, defaultProtocol: "https" },
+      heading: { levels: [1, 2, 3, 4, 5, 6] },
+    }),
+    TextStyle,
+    Color,
+    Highlight.configure({ multicolor: true }),
+    TextAlign.configure({ types: ["heading", "paragraph"] }),
+    TaskList,
+    TaskItem.configure({ nested: true }),
+    Table.configure({ resizable: false }),
+    TableRow,
+    TableHeader,
+    TableCell,
+    assetImage(session.id),
+    CommentMark,
+    Placeholder.configure({ placeholder: "Bắt đầu soạn thảo…" }),
+    CharacterCount,
+    Collaboration.configure({ document: session.doc, field: FIELD }),
+    ...(session.frozen ? [] : [CollaborationCaret.configure({ provider: { awareness: session.awareness }, user })]),
+  ];
+}

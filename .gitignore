@@ -8,3 +8,5 @@ web/src/wasm/
 .DS_Store
 data/
 .playwright-mcp/
+web/test-results/
+web/playwright-report/
