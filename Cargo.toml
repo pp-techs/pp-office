@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/server", "crates/wasm"]
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+ironcalc_base = "0.9.1"
+ironcalc = "0.9.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+
+[patch.crates-io]
+ironcalc_base = { path = "vendor/ironcalc_base" }
+ironcalc = { path = "vendor/ironcalc" }

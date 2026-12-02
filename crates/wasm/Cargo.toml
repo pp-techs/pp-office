@@ -1,0 +1,16 @@
+[package]
+name = "pp-office-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+console_error_panic_hook = "0.1.7"
+js-sys = "0.3.107"
+pp-office-core = { path = "../core" }
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "0.2.130"

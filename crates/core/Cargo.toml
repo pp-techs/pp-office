@@ -1,0 +1,24 @@
+[package]
+name = "pp-office-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ironcalc_base.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# Reading and writing what the xlsx library leaves out.
+zip = { version = "9.0.5", features = ["deflate"], default-features = false, optional = true }
+roxmltree = { version = "0.20", optional = true }
+base64 = { version = "0.23", optional = true }
+
+[features]
+default = []
+# xlsx import/export pulls in zip + xml parsing; native only.
+xlsx = ["dep:ironcalc", "dep:zip", "dep:roxmltree", "dep:base64"]
+
+[dependencies.ironcalc]
+workspace = true
+optional = true

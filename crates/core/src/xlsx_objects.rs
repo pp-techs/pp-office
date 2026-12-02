@@ -1,0 +1,889 @@
+//! What an `.xlsx` holds beside cells, which the library neither reads into the
+//! workbook nor writes back: pictures, comments, data validation, the filter.
+//! In a workbook these are the `image`, `comment`, `validation` and `filter`
+//! objects of a sheet.
+
+use std::collections::{BTreeSet, HashMap};
+use std::io::{Cursor, Read, Write};
+
+use base64::Engine;
+use roxmltree::{Document, Node};
+use serde_json::{json, Value};
+use zip::write::SimpleFileOptions;
+use zip::{ZipArchive, ZipWriter};
+
+use crate::a1::{cell_name, col_name, parse_rect};
+use crate::doc::Doc;
+use crate::ops::{Rect, SheetId, MAX_COL, MAX_ROW};
+
+/// English Metric Units per screen pixel at 96 dpi.
+const EMU: f64 = 9525.0;
+/// Pictures are kept inside the workbook, so each one and their sum are bounded.
+const MAX_IMAGE: u64 = 8 << 20;
+const MAX_ALL: u64 = 40 << 20;
+const MAX_XML: u64 = 32 << 20;
+/// A page reads every object on each change, so a file cannot bring any number.
+const MAX_OBJECTS: usize = 5000;
+/// What Excel takes between the quotes of a typed-out list.
+const MAX_INLINE_LIST: usize = 255;
+/// Excel's day number of 1970-01-01.
+const UNIX_EPOCH_SERIAL: i64 = 25569;
+
+type Zip<'a> = ZipArchive<Cursor<&'a [u8]>>;
+
+fn read(zip: &mut Zip, path: &str, limit: u64) -> Option<Vec<u8>> {
+    let file = zip.by_name(path).ok()?;
+    let mut out = Vec::new();
+    // The size an archive claims is not trusted: the read itself is bounded.
+    file.take(limit + 1).read_to_end(&mut out).ok()?;
+    (out.len() as u64 <= limit).then_some(out)
+}
+
+fn text(zip: &mut Zip, path: &str) -> Option<String> {
+    String::from_utf8(read(zip, path, MAX_XML)?).ok()
+}
+
+/// A relationship target, relative to the part that names it.
+fn resolve(part: &str, target: &str) -> String {
+    if let Some(absolute) = target.strip_prefix('/') {
+        return absolute.to_string();
+    }
+    let mut path: Vec<&str> = part.split('/').collect();
+    path.pop();
+    for piece in target.split('/') {
+        match piece {
+            ".." => {
+                path.pop();
+            }
+            "." | "" => {}
+            p => path.push(p),
+        }
+    }
+    path.join("/")
+}
+
+/// `id -> (type, target path)` for one part.
+fn relationships(zip: &mut Zip, part: &str) -> HashMap<String, (String, String)> {
+    let (dir, name) = part.rsplit_once('/').unwrap_or(("", part));
+    let Some(xml) = text(zip, &format!("{dir}/_rels/{name}.rels")) else { return HashMap::new() };
+    let Ok(doc) = Document::parse(&xml) else { return HashMap::new() };
+    doc.descendants()
+        .filter(|n| n.tag_name().name() == "Relationship")
+        .filter(|n| n.attribute("TargetMode") != Some("External"))
+        .filter_map(|n| {
+            let target = resolve(part, n.attribute("Target")?);
+            Some((n.attribute("Id")?.to_string(), (n.attribute("Type")?.to_string(), target)))
+        })
+        .collect()
+}
+
+fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+    node.children().find(|c| c.tag_name().name() == name)
+}
+
+fn number(node: Option<Node>, name: &str) -> f64 {
+    node.and_then(|n| child(n, name)).and_then(|n| n.text()).and_then(|t| t.trim().parse().ok()).unwrap_or(0.0)
+}
+
+fn attr(node: Option<Node>, name: &str) -> f64 {
+    node.and_then(|n| n.attribute(name)).and_then(|t| t.parse().ok()).unwrap_or(0.0)
+}
+
+/// `<from>`/`<to>`: a 0-based cell and an offset into it, as 1-based and pixels.
+fn marker(node: Option<Node>) -> (i32, i32, f64, f64) {
+    (
+        number(node, "row") as i32 + 1,
+        number(node, "col") as i32 + 1,
+        number(node, "colOff") / EMU,
+        number(node, "rowOff") / EMU,
+    )
+}
+
+fn mime(path: &str, bytes: &[u8]) -> Option<&'static str> {
+    // What a browser can show. EMF, WMF and TIFF are not among them.
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF8") {
+        Some("image/gif")
+    } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"BM") {
+        Some("image/bmp")
+    } else if path.ends_with(".svg") {
+        Some("image/svg+xml")
+    } else {
+        None
+    }
+}
+
+/// `(sheet name, part path)` for each worksheet.
+fn sheets(zip: &mut Zip) -> Vec<(String, String)> {
+    let rels = relationships(zip, "xl/workbook.xml");
+    let Some(xml) = text(zip, "xl/workbook.xml") else { return Vec::new() };
+    let Ok(doc) = Document::parse(&xml) else { return Vec::new() };
+    doc.descendants()
+        .filter(|n| n.tag_name().name() == "sheet")
+        .filter_map(|n| {
+            let rid = n.attributes().find(|a| a.name() == "id" && a.namespace().is_some())?.value();
+            Some((n.attribute("name")?.to_string(), rels.get(rid)?.1.clone()))
+        })
+        .collect()
+}
+
+/// Reads the objects of every sheet into `book`. One that cannot be read is
+/// left out rather than failing the whole file.
+pub(crate) fn import(bytes: &[u8], book: &mut Doc) {
+    let Ok(mut zip) = ZipArchive::new(Cursor::new(bytes)) else { return };
+    let mut found = Found { total: 0, count: 0 };
+    for (name, part) in sheets(&mut zip) {
+        let Some(sheet) = book.sheet_id_by_name(&name) else { continue };
+        let rels = relationships(&mut zip, &part);
+        let targets = |suffix: &str| -> Vec<String> {
+            let mut list: Vec<String> = rels.values().filter(|(kind, _)| kind.ends_with(suffix)).map(|(_, t)| t.clone()).collect();
+            list.sort();
+            list
+        };
+        for drawing in targets("/drawing") {
+            import_pictures(&mut zip, &drawing, book, sheet, &mut found);
+        }
+        for comments in targets("/comments") {
+            if let Some(xml) = text(&mut zip, &comments) {
+                import_comments(&xml, book, sheet, &mut found);
+            }
+        }
+        let Some(xml) = text(&mut zip, &part) else { continue };
+        // Most sheets have neither, and their XML can be large.
+        if !xml.contains("dataValidation") && !xml.contains("autoFilter") {
+            continue;
+        }
+        let Ok(parsed) = Document::parse(&xml) else { continue };
+        import_validations(&parsed, book, sheet, &mut found);
+        import_filter(&parsed, book, sheet, &mut found);
+    }
+}
+
+struct Found {
+    /// Bytes of pictures taken so far.
+    total: u64,
+    /// Objects added so far; also what names them.
+    count: usize,
+}
+
+impl Found {
+    fn add(&mut self, book: &mut Doc, sheet: SheetId, kind: &str, value: Value) {
+        if self.count < MAX_OBJECTS {
+            self.count += 1;
+            book.extras.set(sheet, kind, &format!("xlsx{}", self.count), Some(value));
+        }
+    }
+}
+
+fn import_pictures(zip: &mut Zip, drawing: &str, book: &mut Doc, sheet: u32, found: &mut Found) {
+    let pictures = relationships(zip, drawing);
+    let Some(xml) = text(zip, drawing) else { return };
+    let Ok(parsed) = Document::parse(&xml) else { return };
+    for anchor in parsed.root_element().children() {
+        let kind = anchor.tag_name().name();
+        if !matches!(kind, "oneCellAnchor" | "twoCellAnchor" | "absoluteAnchor") {
+            continue;
+        }
+        let Some(rid) = anchor
+            .descendants()
+            .find(|n| n.tag_name().name() == "blip")
+            .and_then(|b| b.attributes().find(|a| a.name() == "embed"))
+            .map(|a| a.value())
+        else {
+            continue;
+        };
+        let Some((_, media)) = pictures.get(rid) else { continue };
+        let Some(data) = read(zip, media, MAX_IMAGE) else { continue };
+        let Some(mime) = mime(media, &data) else { continue };
+        if found.total + data.len() as u64 > MAX_ALL {
+            return;
+        }
+        found.total += data.len() as u64;
+
+        let (row, col, dx, dy) = marker(child(anchor, "from"));
+        // The picture's own size, used when the anchor gives none.
+        let own = anchor
+            .descendants()
+            .find(|n| n.tag_name().name() == "xfrm")
+            .and_then(|x| child(x, "ext"));
+        let (row, col, dx, dy, w, h) = match kind {
+            "twoCellAnchor" => {
+                let (row2, col2, dx2, dy2) = marker(child(anchor, "to"));
+                let (w, h) = span(book, sheet, (row, col, dx, dy), (row2, col2, dx2, dy2));
+                (row, col, dx, dy, w, h)
+            }
+            "oneCellAnchor" => {
+                let ext = child(anchor, "ext");
+                (row, col, dx, dy, attr(ext, "cx") / EMU, attr(ext, "cy") / EMU)
+            }
+            _ => {
+                let pos = child(anchor, "pos");
+                let ext = child(anchor, "ext");
+                (1, 1, attr(pos, "x") / EMU, attr(pos, "y") / EMU, attr(ext, "cx") / EMU, attr(ext, "cy") / EMU)
+            }
+        };
+        let w = if w >= 1.0 { w } else { (attr(own, "cx") / EMU).max(100.0) };
+        let h = if h >= 1.0 { h } else { (attr(own, "cy") / EMU).max(100.0) };
+        let src = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&data));
+        found.add(
+            book,
+            sheet,
+            "image",
+            json!({"anchor": {"r": row, "c": col}, "dx": dx.round(), "dy": dy.round(), "w": w.round(), "h": h.round(), "src": src}),
+        );
+    }
+}
+
+/// The size in pixels between two markers, from the sheet's own rows and columns.
+fn span(book: &Doc, sheet: u32, from: (i32, i32, f64, f64), to: (i32, i32, f64, f64)) -> (f64, f64) {
+    let Some(idx) = book.sheet_index(sheet) else { return (0.0, 0.0) };
+    let model = book.model();
+    let w: f64 = (from.1..to.1.min(from.1 + 2000)).map(|c| model.get_column_width(idx, c).unwrap_or(0.0)).sum();
+    let h: f64 = (from.0..to.0.min(from.0 + 20000)).map(|r| model.get_row_height(idx, r).unwrap_or(0.0)).sum();
+    (w - from.2 + to.2, h - from.3 + to.3)
+}
+
+// ---- comments ----
+
+/// All the text under a node, runs joined.
+fn deep_text(node: Node) -> String {
+    node.descendants().filter(|n| n.is_text()).filter_map(|n| n.text()).collect()
+}
+
+fn import_comments(xml: &str, book: &mut Doc, sheet: SheetId, found: &mut Found) {
+    let Ok(parsed) = Document::parse(xml) else { return };
+    let authors: Vec<String> = parsed.descendants().filter(|n| n.tag_name().name() == "author").map(deep_text).collect();
+    for comment in parsed.descendants().filter(|n| n.tag_name().name() == "comment") {
+        let Some(at) = comment.attribute("ref").and_then(parse_rect) else { continue };
+        let Some(body) = child(comment, "text") else { continue };
+        let words: String = body.descendants().filter(|n| n.tag_name().name() == "t").map(deep_text).collect();
+        let words = words.replace("_x000D_", "").replace("\r\n", "\n");
+        let words = words.trim();
+        if words.is_empty() {
+            continue;
+        }
+        let author = comment
+            .attribute("authorId")
+            .and_then(|i| i.parse::<usize>().ok())
+            .and_then(|i| authors.get(i))
+            .map(String::as_str)
+            .unwrap_or("");
+        // The file does not say when it was written.
+        found.add(book, sheet, "comment", json!({"anchor": {"r": at.r1, "c": at.c1}, "items": [{"author": author, "text": words, "ts": 0}]}));
+    }
+}
+
+// ---- data validation ----
+
+/// `(year, month, day)` of a day counted from 1970-01-01, and back.
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+fn days(y: i64, m: i64, d: i64) -> i64 {
+    let y = y - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn ymd(parts: &[&str]) -> Option<(i64, i64, i64)> {
+    let [y, m, d] = parts else { return None };
+    let (y, m, d) = (y.trim().parse().ok()?, m.trim().parse().ok()?, d.trim().parse().ok()?);
+    ((1900..=9999).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)).then_some((y, m, d))
+}
+
+/// A bound of a rule as the page writes it; `None` for a formula that is not
+/// a constant.
+fn bound(formula: &str, date: bool) -> Option<String> {
+    let formula = formula.trim();
+    if date {
+        let day = match formula.strip_prefix("DATE(").and_then(|f| f.strip_suffix(')')) {
+            Some(args) => {
+                let (y, m, d) = ymd(&args.split(',').collect::<Vec<_>>())?;
+                days(y, m, d)
+            }
+            None => formula.parse::<f64>().ok().filter(|v| (0.0..3_000_000.0).contains(v))? as i64 - UNIX_EPOCH_SERIAL,
+        };
+        let (y, m, d) = civil(day);
+        Some(format!("{y:04}-{m:02}-{d:02}"))
+    } else {
+        formula.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.to_string())
+    }
+}
+
+/// Excel's comparison names and the page's.
+const COMPARISONS: [(&str, &str); 8] = [
+    ("between", "between"),
+    ("notBetween", "notBetween"),
+    ("greaterThan", "gt"),
+    ("greaterThanOrEqual", "gte"),
+    ("lessThan", "lt"),
+    ("lessThanOrEqual", "lte"),
+    ("equal", "eq"),
+    ("notEqual", "neq"),
+];
+
+/// A reference a list takes its values from, without its sheet.
+fn reference(formula: &str) -> Option<(Option<&str>, &str)> {
+    let (sheet, range) = match formula.rsplit_once('!') {
+        Some((s, r)) => (Some(s), r),
+        None => (None, formula),
+    };
+    parse_rect(range)?;
+    Some((sheet, range))
+}
+
+/// The rule of one `<dataValidation>`, without where it applies. `None` for
+/// what the page has no rule for: input messages alone, custom formulas, times,
+/// bounds or lists that depend on the cell.
+fn rule(node: Node, single_cell: bool) -> Option<Value> {
+    let kind = node.attribute("type")?;
+    let formula = |name: &str| child(node, name).map(deep_text).unwrap_or_default();
+    let first = formula("formula1");
+    let first = first.trim();
+    let flag = |name: &str| matches!(node.attribute(name), Some("1" | "true"));
+    let strict = flag("showErrorMessage") && matches!(node.attribute("errorStyle"), None | Some("stop"));
+    match kind {
+        "list" => {
+            if let Some(inline) = first.strip_prefix('"').and_then(|f| f.strip_suffix('"')) {
+                let values: Vec<String> =
+                    inline.replace("\"\"", "\"").split(',').map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect();
+                if values.len() == 2 && values[0].eq_ignore_ascii_case("true") && values[1].eq_ignore_ascii_case("false") {
+                    return Some(json!({"type": "checkbox", "strict": strict}));
+                }
+                return (!values.is_empty()).then(|| json!({"type": "list", "values": values, "strict": strict}));
+            }
+            let (_, range) = reference(first)?;
+            (single_cell || range.contains('$')).then(|| json!({"type": "range", "source": first, "strict": strict}))
+        }
+        "whole" | "decimal" | "textLength" | "date" => {
+            let name = node.attribute("operator").unwrap_or("between");
+            let op = COMPARISONS.iter().find(|(excel, _)| *excel == name)?.1;
+            let date = kind == "date";
+            let a = bound(first, date)?;
+            let ours = match kind {
+                "textLength" => "textLength",
+                "date" => "date",
+                _ => "number",
+            };
+            let mut value = json!({"type": ours, "op": op, "a": a, "strict": strict});
+            if op == "between" || op == "notBetween" {
+                value["b"] = json!(bound(&formula("formula2"), date)?);
+            }
+            if kind == "whole" {
+                value["integer"] = json!(true);
+            }
+            Some(value)
+        }
+        _ => None,
+    }
+}
+
+fn import_validations(parsed: &Document, book: &mut Doc, sheet: SheetId, found: &mut Found) {
+    for node in parsed.descendants().filter(|n| n.tag_name().name() == "dataValidation") {
+        // Newer files may say where in a child rather than an attribute.
+        let sqref = node.attribute("sqref").map(str::to_string).or_else(|| child(node, "sqref").map(deep_text)).unwrap_or_default();
+        for rect in sqref.split_whitespace().filter_map(parse_rect) {
+            let Some(mut value) = rule(node, rect.width() == 1 && rect.height() == 1) else { continue };
+            value["rect"] = json!(rect);
+            found.add(book, sheet, "validation", value);
+        }
+    }
+}
+
+// ---- filter ----
+
+/// The displayed values of rows `first..=last` of a column.
+fn column_values(book: &Doc, sheet: SheetId, col: i32, first: i32, last: i32) -> Vec<String> {
+    let list = book.distinct_json(sheet, col, first, last);
+    list.as_array().into_iter().flatten().filter_map(|pair| Some(pair.get(0)?.as_str()?.to_string())).collect()
+}
+
+/// The values of a column that some visible row shows.
+fn visible_values(book: &Doc, sheet: SheetId, col: i32, first: i32, last: i32) -> BTreeSet<String> {
+    let Some(idx) = book.sheet_index(sheet) else { return BTreeSet::new() };
+    let model = book.model();
+    let Ok(ws) = model.workbook.worksheet(idx) else { return BTreeSet::new() };
+    let hidden: BTreeSet<i32> = ws.rows.iter().filter(|r| r.hidden).map(|r| r.r).collect();
+    (first..=last.min(ws.dimension().max_row))
+        .filter(|row| !hidden.contains(row))
+        .map(|row| model.get_formatted_cell_value(idx, row, col).unwrap_or_default())
+        .collect()
+}
+
+/// The page keeps what a filter hides; the file lists what it shows. Which rows
+/// are hidden is already part of the sheet.
+fn import_filter(parsed: &Document, book: &mut Doc, sheet: SheetId, found: &mut Found) {
+    // Only the sheet's own: a saved view has its filter further down.
+    let Some(filter) = child(parsed.root_element(), "autoFilter") else { return };
+    let Some(rect) = filter.attribute("ref").and_then(parse_rect) else { return };
+    let mut cols = serde_json::Map::new();
+    for column in filter.children().filter(|n| n.tag_name().name() == "filterColumn") {
+        let Some(offset) = column.attribute("colId").and_then(|v| v.parse::<i32>().ok()) else { continue };
+        // Conditions (custom, colour, top ten, date groups) are not lists of values.
+        let Some(filters) = child(column, "filters") else { continue };
+        if filters.children().any(|n| n.tag_name().name() == "dateGroupItem") {
+            continue;
+        }
+        let mut shown: BTreeSet<String> =
+            filters.children().filter(|n| n.tag_name().name() == "filter").filter_map(|n| n.attribute("val")).map(str::to_string).collect();
+        if matches!(filters.attribute("blank"), Some("1" | "true")) {
+            shown.insert(String::new());
+        }
+        if !(0..rect.width()).contains(&offset) {
+            continue;
+        }
+        let col = rect.c1 + offset;
+        // A value on a visible row is shown however the file spelled it.
+        let visible = visible_values(book, sheet, col, rect.r1 + 1, rect.r2);
+        let hidden: Vec<String> = column_values(book, sheet, col, rect.r1 + 1, rect.r2)
+            .into_iter()
+            .filter(|v| !shown.contains(v) && !visible.contains(v))
+            .collect();
+        if !hidden.is_empty() {
+            cols.insert(offset.to_string(), json!(hidden));
+        }
+    }
+    found.add(book, sheet, "filter", json!({"rect": rect, "cols": cols}));
+}
+
+// ---- writing ----
+
+/// Text as XML holds it, in content or in a quoted attribute.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\t' | '\n' | '\r' => out.push_str(&format!("&#{};", ch as u32)),
+            c if c < ' ' || c == '\u{FFFE}' || c == '\u{FFFF}' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+fn relationship(id: &str, kind: &str, target: &str) -> String {
+    format!("<Relationship Id=\"{id}\" Type=\"{REL}/{kind}\" Target=\"{target}\"/>")
+}
+
+fn relationships_part(list: &str) -> String {
+    format!("{DECLARATION}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{list}</Relationships>")
+}
+
+/// The order a worksheet's children come in.
+const ORDER: [&str; 12] = [
+    "sheetData",
+    "autoFilter",
+    "mergeCells",
+    "conditionalFormatting",
+    "dataValidations",
+    "hyperlinks",
+    "pageMargins",
+    "pageSetup",
+    "drawing",
+    "legacyDrawing",
+    "tableParts",
+    "extLst",
+];
+
+/// Puts `element`, a `name`, where a worksheet may have it.
+fn insert(xml: &mut String, name: &str, element: &str) {
+    let rank = |n: &str| ORDER.iter().position(|o| *o == n);
+    let at = Document::parse(xml)
+        .ok()
+        .and_then(|doc| doc.root_element().children().find(|c| c.is_element() && rank(c.tag_name().name()) > rank(name)).map(|c| c.range().start))
+        .or_else(|| xml.rfind("</worksheet>"));
+    if let Some(at) = at {
+        xml.insert_str(at, element);
+    }
+}
+
+/// What a sheet gains: XML to put in it, what it links to, and new parts.
+#[derive(Default)]
+struct Additions {
+    elements: Vec<(&'static str, String)>,
+    rels: String,
+}
+
+#[derive(Default)]
+struct Package {
+    parts: Vec<(String, Vec<u8>)>,
+    /// `(part, content type)` for `[Content_Types].xml`.
+    overrides: Vec<(String, &'static str)>,
+    /// `(extension, content type)`.
+    defaults: BTreeSet<(&'static str, &'static str)>,
+    media: usize,
+    shapes: usize,
+}
+
+fn objects<'a>(book: &'a Doc, sheet: SheetId, kind: &'a str) -> impl Iterator<Item = &'a Value> + 'a {
+    book.extras.items.values().filter(move |i| i.sheet == sheet && i.kind == kind).map(|i| &i.value)
+}
+
+fn rect_of(value: &Value) -> Option<Rect> {
+    let rect: Rect = serde_json::from_value(value.get("rect")?.clone()).ok()?;
+    rect.is_valid().then_some(rect)
+}
+
+fn anchor_of(value: &Value) -> Option<(i32, i32)> {
+    let at = value.get("anchor")?;
+    let (r, c) = (at.get("r")?.as_i64()?, at.get("c")?.as_i64()?);
+    ((1..=MAX_ROW as i64).contains(&r) && (1..=MAX_COL as i64).contains(&c)).then_some((r as i32, c as i32))
+}
+
+/// `A1:B2`, written out even for whole rows and columns.
+fn area(r: &Rect) -> String {
+    format!("{}:{}", cell_name(r.r1, r.c1), cell_name(r.r2, r.c2))
+}
+
+/// A reference that stays put in every cell the rule covers.
+fn absolute(source: &str) -> Option<String> {
+    let (sheet, range) = reference(source.trim().trim_start_matches('='))?;
+    let rect = parse_rect(range)?;
+    let range = if rect.full_columns() {
+        format!("${}:${}", col_name(rect.c1), col_name(rect.c2))
+    } else if rect.full_rows() {
+        format!("${}:${}", rect.r1, rect.r2)
+    } else {
+        format!("${}${}:${}${}", col_name(rect.c1), rect.r1, col_name(rect.c2), rect.r2)
+    };
+    Some(match sheet {
+        Some(s) => format!("{s}!{range}"),
+        None => range,
+    })
+}
+
+/// The formula of a bound the page holds as text.
+fn constant(text: &str, date: bool) -> Option<String> {
+    if date {
+        let (y, m, d) = ymd(&text.trim().split('-').collect::<Vec<_>>())?;
+        Some((days(y, m, d) + UNIX_EPOCH_SERIAL).to_string())
+    } else {
+        text.replace(',', "").trim().parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.to_string())
+    }
+}
+
+/// One `<dataValidation>`; `None` for a rule a file cannot hold (a list too
+/// long or with commas in it, a bound that is not a number or a date).
+fn validation(value: &Value) -> Option<String> {
+    let rect = rect_of(value)?;
+    let text = |name: &str| value.get(name).and_then(Value::as_str).unwrap_or("");
+    let strict = value.get("strict").and_then(Value::as_bool).unwrap_or(false);
+    let mut second = None;
+    let (kind, operator, first) = match text("type") {
+        "checkbox" => ("list", None, "\"TRUE,FALSE\"".to_string()),
+        "list" => {
+            let values: Vec<&str> = value.get("values")?.as_array()?.iter().filter_map(Value::as_str).collect();
+            let joined = values.join(",").replace('"', "\"\"");
+            if values.is_empty() || values.iter().any(|v| v.contains(',')) || joined.encode_utf16().count() > MAX_INLINE_LIST {
+                return None;
+            }
+            ("list", None, format!("\"{joined}\""))
+        }
+        "range" => ("list", None, absolute(text("source"))?),
+        ours @ ("number" | "textLength" | "date") => {
+            let kind = match ours {
+                "number" if value.get("integer").and_then(Value::as_bool) == Some(true) => "whole",
+                "number" => "decimal",
+                other => other,
+            };
+            let name = if text("op").is_empty() { "between" } else { text("op") };
+            let operator = COMPARISONS.iter().find(|(_, page)| *page == name)?.0;
+            let date = ours == "date";
+            if name == "between" || name == "notBetween" {
+                second = Some(constant(text("b"), date)?);
+            }
+            (kind, Some(operator), constant(text("a"), date)?)
+        }
+        _ => return None,
+    };
+    let operator = operator.map(|o| format!(" operator=\"{o}\"")).unwrap_or_default();
+    let style = if strict { "stop" } else { "warning" };
+    let second = second.map(|f| format!("<formula2>{}</formula2>", escape(&f))).unwrap_or_default();
+    Some(format!(
+        "<dataValidation type=\"{kind}\"{operator} errorStyle=\"{style}\" allowBlank=\"1\" showErrorMessage=\"1\" sqref=\"{}\"><formula1>{}</formula1>{second}</dataValidation>",
+        area(&rect),
+        escape(&first),
+    ))
+}
+
+fn filter_element(book: &Doc, sheet: SheetId, value: &Value) -> Option<String> {
+    let mut rect = rect_of(value)?;
+    // A filter over whole columns ends where the sheet's content does.
+    if rect.r2 == MAX_ROW {
+        let ws = book.model().workbook.worksheet(book.sheet_index(sheet)?).ok()?;
+        rect.r2 = ws.dimension().max_row.max(rect.r1);
+    }
+    let mut columns = String::new();
+    let mut offsets: Vec<(i32, &Value)> =
+        value.get("cols").and_then(Value::as_object).into_iter().flatten().filter_map(|(k, v)| Some((k.parse().ok()?, v))).collect();
+    offsets.sort_by_key(|(offset, _)| *offset);
+    for (offset, hidden) in offsets {
+        let hidden: BTreeSet<&str> = hidden.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        if hidden.is_empty() || !(0..rect.width()).contains(&offset) {
+            continue;
+        }
+        let shown: Vec<String> = column_values(book, sheet, rect.c1 + offset, rect.r1 + 1, rect.r2)
+            .into_iter()
+            .filter(|v| !hidden.contains(v.as_str()))
+            .collect();
+        let blank = if shown.iter().any(String::is_empty) { " blank=\"1\"" } else { "" };
+        let list: String = shown.iter().filter(|v| !v.is_empty()).map(|v| format!("<filter val=\"{}\"/>", escape(v))).collect();
+        columns.push_str(&format!("<filterColumn colId=\"{offset}\"><filters{blank}>{list}</filters></filterColumn>"));
+    }
+    Some(format!("<autoFilter ref=\"{}\">{columns}</autoFilter>", area(&rect)))
+}
+
+/// Moves whole columns or rows out of an offset, so it lies inside its cell.
+fn settle(mut at: i32, mut offset: f64, max: i32, size: impl Fn(i32) -> f64) -> (i32, f64) {
+    for _ in 0..2000 {
+        if offset < 0.0 && at > 1 {
+            at -= 1;
+            offset += size(at);
+        } else if at < max && size(at) > 0.0 && offset >= size(at) {
+            offset -= size(at);
+            at += 1;
+        } else {
+            break;
+        }
+    }
+    (at, offset.max(0.0))
+}
+
+fn data_url(src: &str) -> Option<(&'static str, &'static str, Vec<u8>)> {
+    let (mime, data) = src.strip_prefix("data:")?.split_once(";base64,")?;
+    // The kinds spreadsheet programs show.
+    let (extension, mime) = match mime {
+        "image/png" => ("png", "image/png"),
+        "image/jpeg" => ("jpeg", "image/jpeg"),
+        "image/gif" => ("gif", "image/gif"),
+        "image/bmp" => ("bmp", "image/bmp"),
+        "image/webp" => ("webp", "image/webp"),
+        _ => return None,
+    };
+    Some((extension, mime, base64::engine::general_purpose::STANDARD.decode(data).ok()?))
+}
+
+fn write_pictures(book: &Doc, sheet: SheetId, number: usize, package: &mut Package, adds: &mut Additions) {
+    let Some(idx) = book.sheet_index(sheet) else { return };
+    let model = book.model();
+    let (mut anchors, mut rels, mut count) = (String::new(), String::new(), 0);
+    for value in objects(book, sheet, "image") {
+        let Some((row, col)) = anchor_of(value) else { continue };
+        let Some((extension, mime, data)) = value.get("src").and_then(Value::as_str).and_then(data_url) else { continue };
+        let size = |name: &str| value.get(name).and_then(Value::as_f64).unwrap_or(0.0);
+        let (col, dx) = settle(col, size("dx"), MAX_COL, |c| model.get_column_width(idx, c).unwrap_or(0.0));
+        let (row, dy) = settle(row, size("dy"), MAX_ROW, |r| model.get_row_height(idx, r).unwrap_or(0.0));
+        let emu = |px: f64| (px.max(0.0) * EMU).round() as i64;
+        let (w, h) = (emu(size("w").max(1.0)), emu(size("h").max(1.0)));
+        count += 1;
+        package.media += 1;
+        let file = format!("image{}.{extension}", package.media);
+        package.parts.push((format!("xl/media/{file}"), data));
+        package.defaults.insert((extension, mime));
+        rels.push_str(&relationship(&format!("rId{count}"), "image", &format!("../media/{file}")));
+        anchors.push_str(&format!(
+            "<xdr:oneCellAnchor><xdr:from><xdr:col>{}</xdr:col><xdr:colOff>{}</xdr:colOff><xdr:row>{}</xdr:row><xdr:rowOff>{}</xdr:rowOff></xdr:from><xdr:ext cx=\"{w}\" cy=\"{h}\"/>\
+             <xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"{count}\" name=\"Picture {count}\"/><xdr:cNvPicPr/></xdr:nvPicPr>\
+             <xdr:blipFill><a:blip r:embed=\"rId{count}\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>\
+             <xdr:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>",
+            col - 1,
+            emu(dx),
+            row - 1,
+            emu(dy),
+        ));
+    }
+    if count == 0 {
+        return;
+    }
+    let drawing = format!(
+        "{DECLARATION}<xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"{REL}\">{anchors}</xdr:wsDr>"
+    );
+    let path = format!("xl/drawings/drawing{number}.xml");
+    package.overrides.push((path.clone(), "application/vnd.openxmlformats-officedocument.drawing+xml"));
+    package.parts.push((path, drawing.into_bytes()));
+    package.parts.push((format!("xl/drawings/_rels/drawing{number}.xml.rels"), relationships_part(&rels).into_bytes()));
+    adds.rels.push_str(&relationship("rIdPpDrawing", "drawing", &format!("../drawings/drawing{number}.xml")));
+    adds.elements.push(("drawing", "<drawing r:id=\"rIdPpDrawing\"/>".to_string()));
+}
+
+/// Open threads become the cell's note; resolved ones are closed and stay out.
+fn write_comments(book: &Doc, sheet: SheetId, number: usize, package: &mut Package, adds: &mut Additions) {
+    // A file has one note per cell: `(row, column) -> (author, text)` pairs.
+    let mut cells: std::collections::BTreeMap<(i32, i32), Vec<(String, String)>> = Default::default();
+    for value in objects(book, sheet, "comment") {
+        if value.get("resolved").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let Some(at) = anchor_of(value) else { continue };
+        for item in value.get("items").and_then(Value::as_array).into_iter().flatten() {
+            let part = |name: &str| item.get(name).and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if !part("text").is_empty() {
+                cells.entry(at).or_default().push((part("author"), part("text")));
+            }
+        }
+    }
+    if cells.is_empty() {
+        return;
+    }
+    let mut authors: Vec<String> = Vec::new();
+    let (mut list, mut shapes, mut blocks) = (String::new(), String::new(), BTreeSet::new());
+    for ((row, col), items) in &cells {
+        let author = &items[0].0;
+        let id = authors.iter().position(|a| a == author).unwrap_or_else(|| {
+            authors.push(author.clone());
+            authors.len() - 1
+        });
+        let body = match items.as_slice() {
+            [(_, text)] => text.clone(),
+            many => many.iter().map(|(a, t)| format!("{a}: {t}")).collect::<Vec<_>>().join("\n\n"),
+        };
+        list.push_str(&format!(
+            "<comment ref=\"{}\" authorId=\"{id}\"><text><t xml:space=\"preserve\">{}</t></text></comment>",
+            cell_name(*row, *col),
+            // Line breaks in content are written as they are.
+            escape(&body).replace("&#10;", "\n"),
+        ));
+        package.shapes += 1;
+        let shape = 1024 + package.shapes;
+        blocks.insert(shape / 1024);
+        shapes.push_str(&format!(
+            "<v:shape id=\"_x0000_s{shape}\" type=\"#_x0000_t202\" style=\"position:absolute;width:160pt;height:80pt;visibility:hidden\" fillcolor=\"#ffffe1\" o:insetmode=\"auto\">\
+             <v:fill color2=\"#ffffe1\"/><v:shadow on=\"t\" color=\"black\" obscured=\"t\"/><v:path o:connecttype=\"none\"/><v:textbox/>\
+             <x:ClientData ObjectType=\"Note\"><x:MoveWithCells/><x:SizeWithCells/><x:AutoFill>False</x:AutoFill><x:Row>{}</x:Row><x:Column>{}</x:Column></x:ClientData></v:shape>",
+            row - 1,
+            col - 1,
+        ));
+    }
+    let authors: String = authors.iter().map(|a| format!("<author>{}</author>", escape(a))).collect();
+    let comments = format!(
+        "{DECLARATION}<comments xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><authors>{authors}</authors><commentList>{list}</commentList></comments>"
+    );
+    let blocks: Vec<String> = blocks.iter().map(usize::to_string).collect();
+    let vml = format!(
+        "<xml xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" xmlns:x=\"urn:schemas-microsoft-com:office:excel\">\
+         <o:shapelayout v:ext=\"edit\"><o:idmap v:ext=\"edit\" data=\"{}\"/></o:shapelayout>\
+         <v:shapetype id=\"_x0000_t202\" coordsize=\"21600,21600\" o:spt=\"202\" path=\"m,l,21600r21600,l21600,xe\"><v:stroke joinstyle=\"miter\"/><v:path gradientshapeok=\"t\" o:connecttype=\"rect\"/></v:shapetype>\
+         {shapes}</xml>",
+        blocks.join(",")
+    );
+    let path = format!("xl/comments{number}.xml");
+    package.overrides.push((path.clone(), "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"));
+    package.parts.push((path, comments.into_bytes()));
+    package.parts.push((format!("xl/drawings/vmlDrawing{number}.vml"), vml.into_bytes()));
+    package.defaults.insert(("vml", "application/vnd.openxmlformats-officedocument.vmlDrawing"));
+    adds.rels.push_str(&relationship("rIdPpComments", "comments", &format!("../comments{number}.xml")));
+    adds.rels.push_str(&relationship("rIdPpVml", "vmlDrawing", &format!("../drawings/vmlDrawing{number}.vml")));
+    adds.elements.push(("legacyDrawing", "<legacyDrawing r:id=\"rIdPpVml\"/>".to_string()));
+}
+
+/// Adds the sheets' objects to the file the library wrote, whose
+/// `sheet{n}.xml` is the n-th sheet.
+pub(crate) fn export(book: &Doc, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    let mut package = Package::default();
+    let mut sheets: HashMap<String, Additions> = HashMap::new();
+    for (index, sheet) in book.sheet_ids().into_iter().enumerate() {
+        let number = index + 1;
+        let mut adds = Additions::default();
+        if let Some(element) = objects(book, sheet, "filter").find_map(|v| filter_element(book, sheet, v)) {
+            adds.elements.push(("autoFilter", element));
+        }
+        let rules: Vec<String> = objects(book, sheet, "validation").filter_map(validation).collect();
+        if !rules.is_empty() {
+            let element = format!("<dataValidations count=\"{}\">{}</dataValidations>", rules.len(), rules.concat());
+            adds.elements.push(("dataValidations", element));
+        }
+        write_pictures(book, sheet, number, &mut package, &mut adds);
+        write_comments(book, sheet, number, &mut package, &mut adds);
+        if !adds.elements.is_empty() {
+            sheets.insert(format!("xl/worksheets/sheet{number}.xml"), adds);
+        }
+    }
+    if sheets.is_empty() {
+        return Ok(bytes);
+    }
+
+    let fail = |e: zip::result::ZipError| e.to_string();
+    let mut zip = ZipArchive::new(Cursor::new(bytes.as_slice())).map_err(fail)?;
+    // A sheet that already links to something gets the new links beside it.
+    let mut rels: HashMap<String, String> = HashMap::new();
+    for (part, adds) in &sheets {
+        if adds.rels.is_empty() {
+            continue;
+        }
+        let path = format!("{}.rels", part.replace("worksheets/", "worksheets/_rels/"));
+        let merged = match text(&mut zip, &path) {
+            Some(old) => old.replace("</Relationships>", &format!("{}</Relationships>", adds.rels)),
+            None => relationships_part(&adds.rels),
+        };
+        rels.insert(path, merged);
+    }
+
+    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default();
+    let put = |out: &mut ZipWriter<Cursor<Vec<u8>>>, name: &str, data: &[u8]| -> Result<(), String> {
+        out.start_file(name, options).map_err(fail)?;
+        out.write_all(data).map_err(|e| e.to_string())
+    };
+    for i in 0..zip.len() {
+        let name = zip.by_index_raw(i).map_err(fail)?.name().map_err(fail)?.into_owned();
+        if rels.contains_key(&name) {
+            continue;
+        }
+        let edited = if let Some(adds) = sheets.get(&name) {
+            let mut xml = String::new();
+            zip.by_index(i).map_err(fail)?.read_to_string(&mut xml).map_err(|e| e.to_string())?;
+            for (element, content) in &adds.elements {
+                insert(&mut xml, element, content);
+            }
+            Some(xml)
+        } else if name == "[Content_Types].xml" {
+            let mut xml = String::new();
+            zip.by_index(i).map_err(fail)?.read_to_string(&mut xml).map_err(|e| e.to_string())?;
+            let mut types = String::new();
+            for (extension, mime) in &package.defaults {
+                types.push_str(&format!("<Default Extension=\"{extension}\" ContentType=\"{mime}\"/>"));
+            }
+            for (part, mime) in &package.overrides {
+                types.push_str(&format!("<Override PartName=\"/{part}\" ContentType=\"{mime}\"/>"));
+            }
+            Some(xml.replace("</Types>", &format!("{types}</Types>")))
+        } else {
+            None
+        };
+        match edited {
+            Some(xml) => put(&mut out, &name, xml.as_bytes())?,
+            None => out.raw_copy_file(zip.by_index_raw(i).map_err(fail)?).map_err(fail)?,
+        }
+    }
+    for (name, data) in &rels {
+        put(&mut out, name, data.as_bytes())?;
+    }
+    for (name, data) in &package.parts {
+        put(&mut out, name, data)?;
+    }
+    Ok(out.finish().map_err(fail)?.into_inner())
+}

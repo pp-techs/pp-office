@@ -1,0 +1,136 @@
+import { useEffect, useRef, useState } from "react";
+import { selectionLabel } from "../commands";
+import { colName, parseRect } from "../types";
+import type { EditorCtx } from "./Editor";
+
+/** Splits `'My sheet'!A1:B2` into the sheet's name and the range. */
+export function splitRef(ref: string): { sheet: string | null; range: string } {
+  const bang = ref.lastIndexOf("!");
+  if (bang < 0) return { sheet: null, range: ref };
+  let sheet = ref.slice(0, bang);
+  if (sheet.startsWith("'")) sheet = sheet.slice(1, -1).replace(/''/g, "'");
+  return { sheet, range: ref.slice(bang + 1) };
+}
+
+/** Goes to a reference or a named range. Returns false if the text is neither. */
+export function goTo(ctx: EditorCtx, text: string): boolean {
+  const { session, grid } = ctx;
+  let target = text.trim();
+  if (target.startsWith("=")) target = target.slice(1);
+  const named = session.names().find((n) => n.name.toLowerCase() === target.toLowerCase());
+  if (named) target = named.formula.replace(/^=/, "");
+  const { sheet, range } = splitRef(target);
+  const rect = parseRect(range.replace(/\$/g, ""));
+  if (!rect) return false;
+  if (sheet != null) {
+    const found = session.sheets().find((s) => s.name.toLowerCase() === sheet.toLowerCase());
+    if (!found) return false;
+    grid.setSheet(found.id);
+  }
+  grid.select(rect);
+  return true;
+}
+
+export function FormulaBar({ ctx }: { ctx: EditorCtx }) {
+  const { session, grid } = ctx;
+  const bar = useRef<HTMLTextAreaElement>(null);
+  const [name, setName] = useState<string | null>(null);
+  const ed = grid.editing;
+  const cell = session.cell(grid.sheet, grid.sel.ar, grid.sel.ac);
+  const value = ed ? ed.text : (cell.input ?? "");
+  const caret = ed?.source === "bar" ? ed.caret : -1;
+
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    if (el.value !== value) el.value = value;
+    if (caret >= 0 && document.activeElement === el && el.selectionStart !== caret) el.setSelectionRange(caret, caret);
+    el.style.height = "auto";
+    el.style.height = `${Math.min(120, Math.max(22, el.scrollHeight))}px`;
+  }, [value, caret]);
+
+  const label = selectionLabel(grid);
+  return (
+    <div className="formulabar">
+      <input
+        className="namebox"
+        aria-label="Ô hoặc dải ô"
+        value={name ?? label}
+        spellCheck={false}
+        onFocus={(e) => {
+          setName(label);
+          e.target.select();
+        }}
+        onChange={(e) => setName(e.target.value)}
+        onBlur={() => setName(null)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            const text = (name ?? "").trim();
+            if (text === "") return;
+            if (!goTo(ctx, text)) {
+              // A new word names the selection.
+              if (/^[A-Za-z_][A-Za-z0-9_.]*$/.test(text) && session.canWrite) {
+                const sheetName = session.sheet(grid.sheet)?.name ?? "";
+                const q = /^[A-Za-z_][A-Za-z0-9_]*$/.test(sheetName) ? sheetName : `'${sheetName.replace(/'/g, "''")}'`;
+                const p = grid.primary();
+                const abs = (r: number, c: number) => `$${colName(c)}$${r}`;
+                const formula = `${q}!${abs(p.r1, p.c1)}${p.r1 === p.r2 && p.c1 === p.c2 ? "" : ":" + abs(p.r2, p.c2)}`;
+                if (session.apply([{ t: "nameSet", name: text, formula }])) ctx.ui.notice(`Đã đặt tên “${text}” cho ${label}.`);
+              } else ctx.ui.notice("Không tìm thấy ô hoặc dải ô này.");
+            }
+            setName(null);
+            grid.focus();
+          } else if (e.key === "Escape") {
+            setName(null);
+            grid.focus();
+          }
+        }}
+      />
+      <span className="fx" aria-hidden>
+        fx
+      </span>
+      <textarea
+        ref={bar}
+        className="formula-input"
+        aria-label="Thanh công thức"
+        rows={1}
+        spellCheck={false}
+        readOnly={!session.canWrite}
+        onFocus={(e) => {
+          if (!session.canWrite) return;
+          grid.setEditText(e.target.value, e.target.selectionStart ?? e.target.value.length);
+        }}
+        onInput={(e) => {
+          const el = e.currentTarget;
+          grid.setEditText(el.value, el.selectionStart ?? el.value.length);
+        }}
+        onSelect={(e) => grid.setEditCaret(e.currentTarget.selectionStart ?? 0)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Enter" && !e.altKey) {
+            e.preventDefault();
+            if (grid.commitEdit()) {
+              grid.move(e.shiftKey ? -1 : 1, 0);
+              grid.focus();
+            }
+          } else if (e.key === "Enter" && e.altKey) {
+            e.preventDefault();
+            const el = e.currentTarget;
+            el.setRangeText("\n", el.selectionStart, el.selectionEnd, "end");
+            grid.setEditText(el.value, el.selectionStart);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            grid.cancelEdit();
+            grid.focus();
+          } else if (e.key === "Tab") {
+            e.preventDefault();
+            if (grid.commitEdit()) {
+              grid.move(0, e.shiftKey ? -1 : 1);
+              grid.focus();
+            }
+          }
+        }}
+      />
+    </div>
+  );
+}

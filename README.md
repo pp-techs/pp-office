@@ -1,0 +1,18 @@
+# PP Office
+
+A self-hosted, Google-Workspace-style office suite for people and agents. Today: **spreadsheets**. Written in Rust; the same core runs on the server and, as WebAssembly, in the browser.
+
+The source of truth is the native workbook (an operation log and snapshots in SQLite), not an `.xlsx` file. There are no file locks: people and agents send the same operations and the server puts them in one order.
+
+## Quick start
+
+```sh
+cd web && bun install && bun run wasm && bun run build   # build the web client
+cd .. && cargo run --release -p pp-office-server         # http://127.0.0.1:8787
+```
+
+Without `PP_OFFICE_SECRET` or `PP_OFFICE_API_KEY` the server is **open**: anyone who can reach it can read and edit every workbook. Development only.
+
+## Documentation
+
+Start at [docs/SUMMARY.md](docs/SUMMARY.md). Progress and plans: [milestones](docs/project-pdr/milestones.md); limits and risks: [known gaps](docs/project-pdr/known-gaps.md).

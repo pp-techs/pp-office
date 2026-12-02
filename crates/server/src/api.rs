@@ -1,0 +1,401 @@
+//! The HTTP API: what agents, scripts and the host application call.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State, WebSocketUpgrade};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use pp_office_core::a1;
+use pp_office_core::ops::{CellWrite, Op};
+use pp_office_core::{Doc, Rect, Room, SubmitError};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::auth::{AuthConfig, Identity};
+use crate::rooms::{RoomState, Rooms};
+use crate::store::Store;
+
+#[derive(Clone)]
+pub struct App {
+    pub rooms: Arc<Rooms>,
+    pub auth: AuthConfig,
+}
+
+pub struct ApiError(pub StatusCode, pub String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error": self.1}))).into_response()
+    }
+}
+
+pub type ApiResult<T> = Result<T, ApiError>;
+
+fn bad(msg: impl Into<String>) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, msg.into())
+}
+fn internal(msg: impl Into<String>) -> ApiError {
+    ApiError(StatusCode::INTERNAL_SERVER_ERROR, msg.into())
+}
+fn room_err(msg: String) -> ApiError {
+    if msg == "not found" {
+        ApiError(StatusCode::NOT_FOUND, "workbook not found".into())
+    } else {
+        internal(msg)
+    }
+}
+
+type Q = Query<HashMap<String, String>>;
+
+impl App {
+    pub fn who(&self, headers: &HeaderMap, q: &HashMap<String, String>) -> ApiResult<Identity> {
+        self.auth
+            .identify(headers, q.get("token").map(String::as_str), q.get("user").map(String::as_str))
+            .map_err(|e| ApiError(StatusCode::UNAUTHORIZED, e))
+    }
+    fn reader(&self, headers: &HeaderMap, q: &HashMap<String, String>, doc: &str) -> ApiResult<Identity> {
+        let who = self.who(headers, q)?;
+        if !who.may_read(doc) {
+            return Err(ApiError(StatusCode::FORBIDDEN, "no access to this workbook".into()));
+        }
+        Ok(who)
+    }
+    fn writer(&self, headers: &HeaderMap, q: &HashMap<String, String>, doc: &str) -> ApiResult<Identity> {
+        let who = self.who(headers, q)?;
+        if !who.may_write(doc) {
+            return Err(ApiError(StatusCode::FORBIDDEN, "no write access to this workbook".into()));
+        }
+        Ok(who)
+    }
+    fn admin(&self, headers: &HeaderMap, q: &HashMap<String, String>) -> ApiResult<Identity> {
+        let who = self.who(headers, q)?;
+        if !who.admin {
+            return Err(ApiError(StatusCode::FORBIDDEN, "not allowed".into()));
+        }
+        Ok(who)
+    }
+    fn store(&self) -> &Store {
+        self.rooms.store()
+    }
+}
+
+// ---- workbooks ----
+
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..20].to_string()
+}
+
+pub fn create_doc(app: &App, name: &str, doc: Doc) -> Result<Value, String> {
+    let id = new_id();
+    app.store().create(&id, name, &doc.snapshot())?;
+    Ok(json!(app.store().meta(&id)?))
+}
+
+pub async fn health() -> Json<Value> {
+    Json(json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}))
+}
+
+pub async fn list_docs(State(app): State<App>, headers: HeaderMap, Query(q): Q) -> ApiResult<Json<Value>> {
+    app.admin(&headers, &q)?;
+    Ok(Json(json!({"docs": app.store().list().map_err(internal)?})))
+}
+
+#[derive(Deserialize, Default)]
+pub struct CreateBody {
+    name: Option<String>,
+}
+
+pub async fn create(State(app): State<App>, headers: HeaderMap, Query(q): Q, body: Option<Json<CreateBody>>) -> ApiResult<Json<Value>> {
+    app.admin(&headers, &q)?;
+    let name = body.and_then(|b| b.0.name).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Untitled spreadsheet".into());
+    let doc = Doc::new(&name).map_err(internal)?;
+    Ok(Json(create_doc(&app, &name, doc).map_err(internal)?))
+}
+
+pub async fn import(State(app): State<App>, headers: HeaderMap, Query(q): Q, body: Bytes) -> ApiResult<Json<Value>> {
+    app.admin(&headers, &q)?;
+    let name = q.get("name").cloned().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Imported spreadsheet".into());
+    let name = name.trim_end_matches(".xlsx").to_string();
+    let n = name.clone();
+    // Reading a large file is work for a blocking thread.
+    let doc = tokio::task::spawn_blocking(move || pp_office_core::xlsx::import(&body, &n))
+        .await
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(|e| bad(format!("cannot read this file as .xlsx: {e}")))?;
+    Ok(Json(create_doc(&app, &name, doc).map_err(internal)?))
+}
+
+pub async fn get_doc(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Json<Value>> {
+    app.reader(&headers, &q, &id)?;
+    let meta = app.store().meta(&id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "workbook not found".into()))?;
+    let info = app.rooms.with(&id, |s| json!({"rev": s.rev(), "workbook": s.doc().sheets_json()})).await.map_err(room_err)?;
+    Ok(Json(json!({"id": meta.id, "name": meta.name, "createdAt": meta.created_at, "updatedAt": meta.updated_at, "rev": info["rev"], "sheets": info["workbook"]["sheets"]})))
+}
+
+pub async fn delete_doc(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Json<Value>> {
+    app.admin(&headers, &q)?;
+    let gone = app.store().delete(&id).map_err(internal)?;
+    app.rooms.close(&id);
+    Ok(Json(json!({"deleted": gone})))
+}
+
+pub async fn snapshot(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
+    let who = app.reader(&headers, &q, &id)?;
+    let (rev, bytes) = app.rooms.with(&id, |s| (s.rev(), s.doc().snapshot())).await.map_err(room_err)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+            (header::HeaderName::from_static("x-rev"), rev.to_string()),
+            (header::HeaderName::from_static("x-can-write"), who.may_write(&id).to_string()),
+            (header::ACCESS_CONTROL_EXPOSE_HEADERS, "x-rev, x-can-write".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+pub async fn socket(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, ws: WebSocketUpgrade) -> ApiResult<Response> {
+    let who = app.reader(&headers, &q, &id)?;
+    let since = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let rooms = app.rooms.clone();
+    Ok(ws.max_message_size(16 << 20).on_upgrade(move |socket| crate::ws::serve(socket, rooms, id, who, since)))
+}
+
+// ---- reading ----
+
+/// Resolves `Sheet!A1:B2` (or `A1:B2` with a default sheet) to a sheet id and
+/// a rectangle.
+fn resolve(doc: &Doc, reference: &str, sheet: Option<&str>) -> Result<(u32, Rect), String> {
+    let (named, rect) = a1::parse_ref(reference).ok_or_else(|| format!("cannot read '{reference}' as a range"))?;
+    let id = match named.as_deref().or(sheet) {
+        Some(name) => doc.sheet_id_by_name(name).ok_or_else(|| format!("no sheet named '{name}'"))?,
+        None => doc.sheet_id_at(0).ok_or("the workbook has no sheet")?,
+    };
+    Ok((id, rect))
+}
+
+pub async fn range(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Json<Value>> {
+    app.reader(&headers, &q, &id)?;
+    let reference = q.get("ref").or_else(|| q.get("range")).cloned().ok_or_else(|| bad("missing ?ref=Sheet1!A1:C10"))?;
+    let sheet = q.get("sheet").cloned();
+    let with_format = q.get("format").map_or(false, |v| v != "0");
+    let out = app
+        .rooms
+        .with(&id, move |s| {
+            let (sid, rect) = resolve(s.doc(), &reference, sheet.as_deref())?;
+            let mut v = s.doc().range_json(sid, &rect, with_format);
+            v["rev"] = json!(s.rev());
+            Ok::<Value, String>(v)
+        })
+        .await
+        .map_err(room_err)?
+        .map_err(bad)?;
+    Ok(Json(out))
+}
+
+pub async fn export_xlsx(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
+    app.reader(&headers, &q, &id)?;
+    let (name, bytes) = app.rooms.with(&id, |s| (s.doc().name(), pp_office_core::xlsx::export(s.doc()))).await.map_err(room_err)?;
+    let bytes = bytes.map_err(internal)?;
+    let file: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || " -_.".contains(c) { c } else { '_' }).collect();
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{file}.xlsx\"")),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+pub async fn export_csv(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
+    app.reader(&headers, &q, &id)?;
+    let sheet = q.get("sheet").cloned();
+    let csv = app
+        .rooms
+        .with(&id, move |s| {
+            let sid = match sheet.as_deref() {
+                Some(name) => s.doc().sheet_id_by_name(name).ok_or_else(|| format!("no sheet named '{name}'"))?,
+                None => s.doc().sheet_id_at(0).ok_or("the workbook has no sheet")?,
+            };
+            Ok::<String, String>(s.doc().csv(sid))
+        })
+        .await
+        .map_err(room_err)?
+        .map_err(bad)?;
+    Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8")], csv).into_response())
+}
+
+// ---- writing ----
+
+#[derive(Deserialize)]
+pub struct OpsBody {
+    ops: Vec<Op>,
+    /// The revision the ops were written against; the latest when absent.
+    base: Option<u64>,
+}
+
+fn submit_error(e: SubmitError) -> ApiError {
+    match e {
+        SubmitError::Invalid(m) => ApiError(StatusCode::UNPROCESSABLE_ENTITY, m),
+        SubmitError::Stale => ApiError(StatusCode::CONFLICT, "base revision is too old; read the workbook again".into()),
+        SubmitError::Storage(m) => internal(format!("could not save: {m}")),
+    }
+}
+
+pub fn apply_ops(state: &mut RoomState, author: &str, base: Option<u64>, ops: Vec<Op>) -> Result<Value, SubmitError> {
+    let base = base.unwrap_or(state.rev());
+    let seq = state.submit(author, None, None, base, ops)?;
+    Ok(json!({"rev": seq.rev, "ops": seq.tx}))
+}
+
+pub async fn ops(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, Json(body): Json<OpsBody>) -> ApiResult<Json<Value>> {
+    let who = app.writer(&headers, &q, &id)?;
+    if body.ops.is_empty() {
+        return Err(bad("no ops"));
+    }
+    let out = app.rooms.with(&id, move |s| apply_ops(s, &who.name, body.base, body.ops)).await.map_err(room_err)?.map_err(submit_error)?;
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+pub struct ValuesBody {
+    /// Top-left cell or a range, with or without a sheet: `Sheet1!B2`.
+    range: String,
+    sheet: Option<String>,
+    values: Vec<Vec<Value>>,
+    /// Treat strings as a person typing them: "12" is a number, "1/2/2025" a
+    /// date. Off by default: a string is text, unless it starts with `=`.
+    #[serde(default)]
+    parse: bool,
+}
+
+/// Turns a block of values into ops that write it at `range`.
+pub fn values_to_ops(doc: &Doc, range: &str, sheet: Option<&str>, values: &[Vec<Value>], parse: bool) -> Result<Vec<Op>, String> {
+    let (sid, rect) = resolve(doc, range, sheet)?;
+    let mut typed: Vec<CellWrite> = Vec::new();
+    let mut typed_in: Vec<(i32, i32, String)> = Vec::new();
+    for (i, row) in values.iter().enumerate() {
+        for (j, v) in row.iter().enumerate() {
+            let (r, c) = (rect.r1 + i as i32, rect.c1 + j as i32);
+            match v {
+                Value::String(s) if s.starts_with('=') && s.len() > 1 => typed.push(CellWrite { r, c, f: Some(s.clone()), ..Default::default() }),
+                Value::String(s) if parse => typed_in.push((r, c, s.clone())),
+                Value::Null | Value::String(_) | Value::Number(_) | Value::Bool(_) => typed.push(CellWrite { r, c, v: Some(v.clone()), ..Default::default() }),
+                _ => return Err(format!("the value at row {}, column {} is not a string, a number, a boolean or null", i + 1, j + 1)),
+            }
+        }
+    }
+    let mut ops = Vec::new();
+    if !typed.is_empty() {
+        ops.push(Op::Cells { sheet: sid, cells: typed });
+    }
+    if !typed_in.is_empty() {
+        ops.push(Op::Input { sheet: sid, cells: typed_in });
+    }
+    Ok(ops)
+}
+
+pub async fn values(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, Json(body): Json<ValuesBody>) -> ApiResult<Json<Value>> {
+    let who = app.writer(&headers, &q, &id)?;
+    let out = app
+        .rooms
+        .with(&id, move |s| {
+            let ops = values_to_ops(s.doc(), &body.range, body.sheet.as_deref(), &body.values, body.parse).map_err(SubmitError::Invalid)?;
+            if ops.is_empty() {
+                return Err(SubmitError::Invalid("no values".into()));
+            }
+            apply_ops(s, &who.name, None, ops)
+        })
+        .await
+        .map_err(room_err)?
+        .map_err(submit_error)?;
+    Ok(Json(out))
+}
+
+// ---- history ----
+
+pub async fn history(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Json<Value>> {
+    app.reader(&headers, &q, &id)?;
+    let before = q.get("before").and_then(|s| s.parse().ok()).unwrap_or(u64::MAX);
+    let limit = q.get("limit").and_then(|s| s.parse().ok()).unwrap_or(100u32).min(1000);
+    let entries = app.store().history(&id, before, limit).map_err(internal)?;
+    let versions: Vec<Value> = app
+        .store()
+        .labelled_snapshots(&id)
+        .map_err(internal)?
+        .into_iter()
+        .map(|(rev, ts, label)| json!({"rev": rev, "ts": ts, "label": label}))
+        .collect();
+    Ok(Json(json!({"entries": entries, "versions": versions})))
+}
+
+#[derive(Deserialize)]
+pub struct VersionBody {
+    label: String,
+}
+
+pub async fn name_version(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, Json(body): Json<VersionBody>) -> ApiResult<Json<Value>> {
+    app.writer(&headers, &q, &id)?;
+    let label = body.label.trim().to_string();
+    if label.is_empty() {
+        return Err(bad("a version needs a name"));
+    }
+    let store = app.store().clone();
+    let doc_id = id.clone();
+    let rev = app
+        .rooms
+        .with(&id, move |s| {
+            let rev = s.rev();
+            store.save_snapshot(&doc_id, rev, &s.doc().snapshot(), Some(&label)).map(|_| rev)
+        })
+        .await
+        .map_err(room_err)?
+        .map_err(internal)?;
+    Ok(Json(json!({"rev": rev})))
+}
+
+/// The workbook as it was at a revision: the snapshot before it plus the log.
+pub fn doc_at(store: &Store, id: &str, rev: u64) -> Result<Doc, String> {
+    let (snap_rev, bytes) = store.snapshot(id, Some(rev))?.ok_or("workbook not found")?;
+    let mut room = Room::new(Doc::from_snapshot(&bytes)?, snap_rev);
+    let mut after = snap_rev;
+    while after < rev {
+        let entries = store.log(id, after, 2000)?;
+        if entries.is_empty() {
+            break;
+        }
+        for entry in entries {
+            if entry.rev > rev {
+                return Ok(room.doc);
+            }
+            let tx: Vec<Op> = serde_json::from_value(entry.tx).unwrap_or_default();
+            room.replay(entry.rev, &tx)?;
+            after = entry.rev;
+        }
+    }
+    Ok(room.doc)
+}
+
+pub async fn version_snapshot(State(app): State<App>, headers: HeaderMap, Path((id, rev)): Path<(String, u64)>, Query(q): Q) -> ApiResult<Response> {
+    app.reader(&headers, &q, &id)?;
+    let store = app.store().clone();
+    let bytes = tokio::task::spawn_blocking(move || doc_at(&store, &id, rev).map(|d| d.snapshot()))
+        .await
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(internal)?;
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream".to_string()), (header::HeaderName::from_static("x-rev"), rev.to_string())], bytes).into_response())
+}
+
+/// A new workbook holding what this one held at a revision.
+pub async fn version_copy(State(app): State<App>, headers: HeaderMap, Path((id, rev)): Path<(String, u64)>, Query(q): Q) -> ApiResult<Json<Value>> {
+    app.admin(&headers, &q)?;
+    let meta = app.store().meta(&id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "workbook not found".into()))?;
+    let store = app.store().clone();
+    let doc = tokio::task::spawn_blocking(move || doc_at(&store, &id, rev)).await.map_err(|e| internal(e.to_string()))?.map_err(internal)?;
+    Ok(Json(create_doc(&app, &format!("{} (revision {rev})", meta.name), doc).map_err(internal)?))
+}

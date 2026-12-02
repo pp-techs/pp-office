@@ -1,0 +1,22 @@
+[package]
+name = "pp-office-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+axum = { version = "0.8.9", features = ["ws", "macros"] }
+base64 = "0.23.1"
+futures-util = "0.3.34"
+hmac = "0.13.0"
+pp-office-core = { path = "../core", features = ["xlsx"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11.3"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net"] }
+tower-http = { version = "0.7.1", features = ["cors", "fs", "compression-gzip", "trace"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+uuid = { version = "1.29.3", features = ["v4"] }

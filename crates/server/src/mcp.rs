@@ -1,0 +1,192 @@
+//! A Model Context Protocol endpoint: the workbooks as tools an agent calls.
+//!
+//! JSON-RPC over HTTP POST (the stateless part of "streamable HTTP"): every
+//! request gets its answer in the response.
+
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use pp_office_core::ops::Op;
+use pp_office_core::Doc;
+use serde_json::{json, Value};
+
+use crate::api::{self, App};
+use crate::auth::Identity;
+
+fn tools() -> Value {
+    json!([
+        {
+            "name": "list_workbooks",
+            "description": "List the spreadsheets (workbooks) with their ids.",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "create_workbook",
+            "description": "Create an empty spreadsheet. Returns its id.",
+            "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
+        },
+        {
+            "name": "get_workbook",
+            "description": "A workbook's sheets (name, id, used rows and columns) and current revision.",
+            "inputSchema": {"type": "object", "properties": {"workbook": {"type": "string", "description": "Workbook id"}}, "required": ["workbook"]}
+        },
+        {
+            "name": "read_range",
+            "description": "Read cells. Returns values (numbers, strings, booleans, null) as rows, the formulas keyed by cell, and optionally the text people see. People may be editing at the same time; this is the latest state.",
+            "inputSchema": {"type": "object", "properties": {
+                "workbook": {"type": "string"},
+                "range": {"type": "string", "description": "A1 notation, e.g. 'Sheet1!A1:D20', 'B:B', '2:5'. Without a sheet name the first sheet is used."},
+                "formatted": {"type": "boolean", "description": "Also return the displayed text of each cell"}
+            }, "required": ["workbook", "range"]}
+        },
+        {
+            "name": "write_range",
+            "description": "Write a block of values starting at the top-left cell of `range`. A string starting with '=' is a formula; other strings are text; numbers and booleans are stored as such; null empties a cell. Written as one atomic edit that people editing see at once; nothing is locked.",
+            "inputSchema": {"type": "object", "properties": {
+                "workbook": {"type": "string"},
+                "range": {"type": "string", "description": "Top-left cell, e.g. 'Sheet1!B2'"},
+                "values": {"type": "array", "items": {"type": "array", "items": {}}, "description": "Rows of cells"},
+                "parse": {"type": "boolean", "description": "Interpret strings as typed by a person ('12' becomes a number, '2025-01-31' a date)"}
+            }, "required": ["workbook", "range", "values"]}
+        },
+        {
+            "name": "apply_ops",
+            "description": "Apply edit operations atomically. Sheets are named by numeric id (see get_workbook). Examples: {\"t\":\"insertRows\",\"sheet\":1,\"at\":3,\"n\":2}, {\"t\":\"style\",\"sheet\":1,\"rect\":{\"r1\":1,\"c1\":1,\"r2\":1,\"c2\":5},\"path\":\"font.b\",\"value\":\"true\"}, {\"t\":\"addSheet\",\"name\":\"Q3\"}, {\"t\":\"clear\",\"sheet\":1,\"rect\":{...},\"what\":\"contents\"}, {\"t\":\"merge\",...,\"mode\":\"all\"}, {\"t\":\"sort\",\"sheet\":1,\"rect\":{...},\"keys\":[{\"col\":2,\"desc\":true}]}, {\"t\":\"colWidth\",\"sheet\":1,\"from\":1,\"to\":3,\"width\":160}, {\"t\":\"freeze\",\"sheet\":1,\"rows\":1}. Rows and columns are 1-based.",
+            "inputSchema": {"type": "object", "properties": {
+                "workbook": {"type": "string"},
+                "ops": {"type": "array", "items": {"type": "object"}}
+            }, "required": ["workbook", "ops"]}
+        },
+        {
+            "name": "export_csv",
+            "description": "A sheet as CSV text, as people see it.",
+            "inputSchema": {"type": "object", "properties": {"workbook": {"type": "string"}, "sheet": {"type": "string", "description": "Sheet name; the first sheet when absent"}}, "required": ["workbook"]}
+        }
+    ])
+}
+
+fn arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key).and_then(|v| v.as_str()).ok_or_else(|| format!("missing '{key}'"))
+}
+
+async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Value, String> {
+    let need_read = |doc: &str| if who.may_read(doc) { Ok(()) } else { Err("no access to this workbook".to_string()) };
+    let need_write = |doc: &str| if who.may_write(doc) { Ok(()) } else { Err("no write access to this workbook".to_string()) };
+    match name {
+        "list_workbooks" => {
+            if !who.admin {
+                return Err("not allowed".into());
+            }
+            Ok(json!(app.rooms.store().list()?))
+        }
+        "create_workbook" => {
+            if !who.admin {
+                return Err("not allowed".into());
+            }
+            let name = arg(args, "name")?;
+            api::create_doc(app, name, Doc::new(name)?)
+        }
+        "get_workbook" => {
+            let doc = arg(args, "workbook")?;
+            need_read(doc)?;
+            app.rooms.with(doc, |s| json!({"rev": s.rev(), "name": s.doc().name(), "sheets": s.doc().sheets_json()["sheets"]})).await
+        }
+        "read_range" => {
+            let doc = arg(args, "workbook")?;
+            need_read(doc)?;
+            let range = arg(args, "range")?.to_string();
+            let formatted = args.get("formatted").and_then(|v| v.as_bool()).unwrap_or(false);
+            app.rooms
+                .with(doc, move |s| {
+                    let (named, rect) = pp_office_core::a1::parse_ref(&range).ok_or_else(|| format!("cannot read '{range}' as a range"))?;
+                    let sid = match named {
+                        Some(n) => s.doc().sheet_id_by_name(&n).ok_or_else(|| format!("no sheet named '{n}'"))?,
+                        None => s.doc().sheet_id_at(0).ok_or("the workbook has no sheet")?,
+                    };
+                    let mut v = s.doc().range_json(sid, &rect, formatted);
+                    v["rev"] = json!(s.rev());
+                    Ok::<Value, String>(v)
+                })
+                .await?
+        }
+        "write_range" => {
+            let doc = arg(args, "workbook")?;
+            need_write(doc)?;
+            let range = arg(args, "range")?.to_string();
+            let values: Vec<Vec<Value>> = serde_json::from_value(args.get("values").cloned().unwrap_or(Value::Null)).map_err(|e| format!("'values' must be rows of cells: {e}"))?;
+            let parse = args.get("parse").and_then(|v| v.as_bool()).unwrap_or(false);
+            let author = who.name.clone();
+            app.rooms
+                .with(doc, move |s| {
+                    let ops = api::values_to_ops(s.doc(), &range, None, &values, parse)?;
+                    if ops.is_empty() {
+                        return Err("no values".to_string());
+                    }
+                    api::apply_ops(s, &author, None, ops).map_err(|e| e.to_string())
+                })
+                .await?
+        }
+        "apply_ops" => {
+            let doc = arg(args, "workbook")?;
+            need_write(doc)?;
+            let ops: Vec<Op> = serde_json::from_value(args.get("ops").cloned().unwrap_or(Value::Null)).map_err(|e| format!("invalid ops: {e}"))?;
+            if ops.is_empty() {
+                return Err("no ops".into());
+            }
+            let author = who.name.clone();
+            app.rooms.with(doc, move |s| api::apply_ops(s, &author, None, ops).map_err(|e| e.to_string())).await?
+        }
+        "export_csv" => {
+            let doc = arg(args, "workbook")?;
+            need_read(doc)?;
+            let sheet = args.get("sheet").and_then(|v| v.as_str()).map(str::to_string);
+            app.rooms
+                .with(doc, move |s| {
+                    let sid = match sheet.as_deref() {
+                        Some(n) => s.doc().sheet_id_by_name(n).ok_or_else(|| format!("no sheet named '{n}'"))?,
+                        None => s.doc().sheet_id_at(0).ok_or("the workbook has no sheet")?,
+                    };
+                    Ok::<Value, String>(json!(s.doc().csv(sid)))
+                })
+                .await?
+        }
+        other => Err(format!("unknown tool '{other}'")),
+    }
+}
+
+pub async fn handle(State(app): State<App>, headers: HeaderMap, Query(q): Query<std::collections::HashMap<String, String>>, Json(req): Json<Value>) -> Response {
+    let who = match app.who(&headers, &q) {
+        Ok(w) => w,
+        Err(e) => return e.into_response(),
+    };
+    let id = req.get("id").cloned();
+    let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
+    let params = req.get("params").cloned().unwrap_or(json!({}));
+    // A notification has no id and gets no answer.
+    let Some(id) = id else { return StatusCode::ACCEPTED.into_response() };
+    let result: Result<Value, (i64, String)> = match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": params.get("protocolVersion").and_then(|v| v.as_str()).unwrap_or("2025-06-18"),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "pp-office", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": "Spreadsheets that people and agents edit together. Reads return the latest state; writes are atomic edits that everyone sees immediately. Nothing is ever locked."
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({"tools": tools()})),
+        "tools/call" => {
+            let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            Ok(match call(&app, &who, name, &args).await {
+                Ok(v) => json!({"content": [{"type": "text", "text": v.to_string()}], "structuredContent": if v.is_object() { v } else { json!({"result": v}) }}),
+                Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
+            })
+        }
+        _ => Err((-32601, format!("method not found: {method}"))),
+    };
+    let body = match result {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err((code, message)) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}),
+    };
+    Json(body).into_response()
+}

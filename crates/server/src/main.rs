@@ -1,0 +1,97 @@
+//! pp-office server: spreadsheets edited live by people and agents.
+
+mod api;
+mod auth;
+mod mcp;
+mod rooms;
+mod store;
+mod ws;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use axum::extract::DefaultBodyLimit;
+use axum::routing::{get, post};
+use axum::Router;
+use tower_http::compression::CompressionLayer;
+use tower_http::cors::CorsLayer;
+use tower_http::services::{ServeDir, ServeFile};
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+
+    let addr: SocketAddr = env("PP_OFFICE_ADDR").unwrap_or_else(|| "127.0.0.1:8787".into()).parse()?;
+    let data = PathBuf::from(env("PP_OFFICE_DATA").unwrap_or_else(|| "data".into()));
+    let web = PathBuf::from(env("PP_OFFICE_WEB_DIR").unwrap_or_else(|| "web/dist".into()));
+    let auth = auth::AuthConfig { secret: env("PP_OFFICE_SECRET"), api_key: env("PP_OFFICE_API_KEY") };
+    if auth.is_open() {
+        tracing::warn!("no PP_OFFICE_SECRET or PP_OFFICE_API_KEY set: anybody who can reach this server can read and edit every workbook");
+    }
+
+    // One server per data directory: two writing the same database would each
+    // order the edits their own way.
+    std::fs::create_dir_all(&data)?;
+    let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(data.join("pp-office.lock"))?;
+    if let Err(e) = lock.try_lock() {
+        anyhow::bail!("another pp-office server is already using {}: {e}", data.display());
+    }
+
+    let store = store::Store::open(&data.join("pp-office.db"), env("PP_OFFICE_FULLFSYNC").is_some()).map_err(anyhow::Error::msg)?;
+    let rooms = rooms::Rooms::new(store);
+    let app = api::App { rooms: rooms.clone(), auth };
+
+    let api = Router::new()
+        .route("/health", get(api::health))
+        .route("/docs", get(api::list_docs).post(api::create))
+        .route("/docs/import", post(api::import))
+        .route("/docs/{id}", get(api::get_doc).delete(api::delete_doc))
+        .route("/docs/{id}/snapshot", get(api::snapshot))
+        .route("/docs/{id}/ws", get(api::socket))
+        .route("/docs/{id}/range", get(api::range))
+        .route("/docs/{id}/ops", post(api::ops))
+        .route("/docs/{id}/values", post(api::values))
+        .route("/docs/{id}/export.xlsx", get(api::export_xlsx))
+        .route("/docs/{id}/export.csv", get(api::export_csv))
+        .route("/docs/{id}/history", get(api::history))
+        .route("/docs/{id}/versions", post(api::name_version))
+        .route("/docs/{id}/versions/{rev}/snapshot", get(api::version_snapshot))
+        .route("/docs/{id}/versions/{rev}/copy", post(api::version_copy));
+
+    let router = Router::new()
+        .nest("/api", api)
+        .route("/mcp", post(mcp::handle))
+        .fallback_service(ServeDir::new(&web).fallback(ServeFile::new(web.join("index.html"))))
+        .layer(DefaultBodyLimit::max(64 << 20))
+        .layer(CompressionLayer::new())
+        .layer(CorsLayer::permissive())
+        .with_state(app);
+
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    tracing::info!("pp-office listening on http://{addr} (data: {})", data.display());
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async {
+            let ctrl_c = tokio::signal::ctrl_c();
+            #[cfg(unix)]
+            {
+                let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
+                tokio::select! { _ = ctrl_c => {}, _ = term.recv() => {} }
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = ctrl_c.await;
+            }
+        })
+        .await?;
+    // Every open workbook is saved before the process leaves.
+    tokio::task::spawn_blocking(move || rooms.close_all()).await?;
+    drop(lock);
+    // Sockets still open are dropped here; the pages reconnect to the next server.
+    std::process::exit(0);
+}
