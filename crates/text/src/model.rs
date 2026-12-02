@@ -97,13 +97,41 @@ pub struct Cell {
     pub header: bool,
     pub colspan: u32,
     pub rowspan: u32,
+    /// Width in CSS pixels of each column the cell spans, when set.
+    pub width: Vec<u32>,
+    /// Background colour, `#rrggbb`.
+    pub background: Option<String>,
+    /// `middle` or `bottom`; top when absent.
+    pub valign: Option<String>,
     pub blocks: Vec<Block>,
 }
 
 impl Cell {
     pub fn new(header: bool, blocks: Vec<Block>) -> Cell {
-        Cell { header, colspan: 1, rowspan: 1, blocks }
+        Cell { header, colspan: 1, rowspan: 1, width: vec![], background: None, valign: None, blocks }
     }
+}
+
+/// How a table's lines look. Absent fields mean the editor's default
+/// (1pt black, as in Google Docs).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TableLook {
+    pub borderless: bool,
+    /// `#rrggbb`.
+    pub border_color: Option<String>,
+    /// Points.
+    pub border_width: Option<f64>,
+}
+
+/// A colour as `#rrggbb` (lower case), or nothing if it is not one.
+pub fn hex_color(s: &str) -> Option<String> {
+    let h = s.trim().trim_start_matches('#');
+    let h = match h.len() {
+        3 => h.chars().flat_map(|c| [c, c]).collect::<String>(),
+        6 => h.to_string(),
+        _ => return None,
+    };
+    h.chars().all(|c| c.is_ascii_hexdigit()).then(|| format!("#{}", h.to_ascii_lowercase()))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -116,7 +144,7 @@ pub enum Block {
     Rule,
     /// `width` and `height` in CSS pixels, when the image was sized.
     Image { src: String, alt: Option<String>, title: Option<String>, width: Option<u32>, height: Option<u32> },
-    Table { rows: Vec<Vec<Cell>>, borderless: bool },
+    Table { rows: Vec<Vec<Cell>>, look: TableLook },
     /// The next block starts a new page when printed or exported.
     PageBreak,
     /// A node this code does not know, by its name. Read, never written.
@@ -129,7 +157,7 @@ impl Block {
     }
 
     pub fn table(rows: Vec<Vec<Cell>>) -> Block {
-        Block::Table { rows, borderless: false }
+        Block::Table { rows, look: TableLook::default() }
     }
 
     pub fn image(src: impl Into<String>, alt: Option<String>) -> Block {
@@ -243,7 +271,7 @@ fn normalize_block(block: Block) -> Option<Block> {
             }
             Block::Quote(inner)
         }
-        Block::Table { rows, borderless } => {
+        Block::Table { rows, look } => {
             let rows: Vec<Vec<Cell>> = rows
                 .into_iter()
                 .filter(|r| !r.is_empty())
@@ -254,7 +282,12 @@ fn normalize_block(block: Block) -> Option<Block> {
                             if blocks.is_empty() {
                                 blocks.push(Block::paragraph(vec![]));
                             }
-                            Cell { header: cell.header, colspan: cell.colspan.max(1), rowspan: cell.rowspan.max(1), blocks }
+                            let colspan = cell.colspan.max(1);
+                            // One width per spanned column, or none.
+                            let width = if cell.width.len() == colspan as usize && cell.width.iter().all(|w| *w > 0) { cell.width } else { vec![] };
+                            let background = cell.background.as_deref().and_then(hex_color);
+                            let valign = cell.valign.filter(|v| v == "middle" || v == "bottom");
+                            Cell { header: cell.header, colspan, rowspan: cell.rowspan.max(1), width, background, valign, blocks }
                         })
                         .collect()
                 })
@@ -262,7 +295,12 @@ fn normalize_block(block: Block) -> Option<Block> {
             if rows.is_empty() {
                 return None;
             }
-            Block::Table { rows, borderless }
+            let look = TableLook {
+                borderless: look.borderless,
+                border_color: look.border_color.as_deref().and_then(hex_color),
+                border_width: look.border_width.filter(|w| w.is_finite() && *w > 0.0 && *w <= 12.0),
+            };
+            Block::Table { rows, look }
         }
         Block::Image { src, alt, title, width, height } => {
             if src.is_empty() {

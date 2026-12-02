@@ -73,8 +73,8 @@ Tests: `sync.rs`, `convert.rs`, `docx.rs`; `tests/fixtures/yjs.json` comes from 
 | ---- | -------------- |
 | `textSync.ts` | `TextSession`: Yjs document, awareness, socket, unacknowledged updates, image upload |
 | `text/extensions.ts`, `text/comments.ts`, `text/report.ts` | Tiptap extensions and the comment mark; comment threads; `.docx` report wording |
-| `text/format.ts`, `text/keys.ts`, `text/paint.ts`, `text/page.ts`, `text/find.ts` | formatting extensions and shortcuts; Google Docs keys and clear formatting; paint format; page setup in the document; find and replace |
-| `ui/TextEditor.tsx`, `TextMenus.tsx`, `TextToolbar.tsx`, `TextDialogs.tsx`, `TextTools.tsx`, `TextComments.tsx`, `TextHistory.tsx` | editor shell, menu bar, toolbar, page setup and spacing dialogs, find bar, outline, word count, special characters, link bubble, shortcuts, comments panel, history panel |
+| `text/format.ts`, `text/keys.ts`, `text/paint.ts`, `text/page.ts`, `text/pages.ts`, `text/find.ts` | formatting extensions (tables included) and shortcuts; Google Docs keys and clear formatting; paint format; page setup in the document; print layout on screen; find and replace |
+| `ui/TextEditor.tsx`, `TextMenus.tsx`, `TextToolbar.tsx`, `TextDialogs.tsx`, `TextTools.tsx`, `TextComments.tsx`, `TextHistory.tsx` | editor shell, menu bar, toolbar, page setup, spacing and table dialogs, find bar, outline, word count, special characters, link bubble, shortcuts, comments panel, history panel |
 | `ui/importFile.ts` | picking an `.xlsx` or `.docx` to import |
 
 Browser tests: `web/tests/*.spec.ts` (Playwright, `web/playwright.config.ts`).

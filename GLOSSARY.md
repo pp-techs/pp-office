@@ -29,8 +29,12 @@ _Avoid_: Node, element
 A discussion anchored to a span of text, with replies and a resolved state.
 _Avoid_: Note, annotation
 
+**Print layout**:
+How a text document is shown by default: sheets of the page setup's paper with a grey band between them; text that does not fit goes onto the next sheet. Worked out in the browser, never stored.
+_Avoid_: Pagination (for the stored document)
+
 **Pageless**:
-The way a text document is shown and edited today: one continuous sheet, no page boundaries on screen.
+The other way to see a text document (Xem › Bố cục in off, and on phones): one continuous sheet, no page boundaries on screen.
 
 **Page setup**:
 The paper size, orientation and margins a text document is printed and exported with.

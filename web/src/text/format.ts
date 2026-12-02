@@ -1,10 +1,14 @@
 // Formatting beyond Markdown: fonts, sizes, paragraph spacing, page breaks,
-// borderless tables. Attribute names are what crates/text/src/yjs.rs reads.
+// table borders, cell colours and column widths. Attribute names are what
+// crates/text/src/yjs.rs reads.
 
 import { Extension, Mark, Node, mergeAttributes, type Editor } from "@tiptap/core";
-import { Table } from "@tiptap/extension-table";
+import { Table, TableCell, TableHeader } from "@tiptap/extension-table";
 import { FontFamily } from "@tiptap/extension-text-style";
-import { NodeSelection, TextSelection } from "@tiptap/pm/state";
+import type { Node as PMNode } from "@tiptap/pm/model";
+import { NodeSelection, Plugin, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { columnResizingPluginKey, selectedRect, TableMap } from "@tiptap/pm/tables";
+import type { EditorView } from "@tiptap/pm/view";
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
@@ -25,6 +29,10 @@ declare module "@tiptap/core" {
     };
     borderlessTable: {
       toggleTableBorders: () => ReturnType;
+      /** Lines of the table at the caret: width in points (0 draws none) and colour; null goes back to 1pt black. */
+      setTableBorders: (width: number | null, color: string | null) => ReturnType;
+      /** Width in CSS pixels of the columns the selection covers. */
+      setColumnWidth: (px: number) => ReturnType;
     };
   }
 }
@@ -225,7 +233,75 @@ export const DocFontFamily = FontFamily.extend({
   },
 });
 
-/** Tables that draw no lines: letterheads and layouts made with tables. */
+/** `#rrggbb` from a CSS colour as the browser gives it (`rgb(…)` or hex), or null. */
+export function hexColor(css: string | null | undefined): string | null {
+  const v = (css ?? "").trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(v)) return v;
+  if (/^#[0-9a-f]{3}$/.test(v)) return `#${[...v.slice(1)].map((c) => c + c).join("")}`;
+  const m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/.exec(v);
+  if (!m || (m[4] != null && Number(m[4]) === 0)) return null;
+  return `#${m.slice(1, 4).map((x) => Number(x).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** The table's lines are 1pt black unless it says otherwise, as in Google Docs. */
+export const DEFAULT_BORDER = { width: 1, color: "#000000" };
+
+/** Where a table's cells start, as `TableMap` counts them, and its node. */
+function tableAt(doc: PMNode, pos: number) {
+  const table = doc.nodeAt(pos);
+  return table && table.type.name === "table" ? { table, map: TableMap.get(table) } : null;
+}
+
+/** How wide the page draws each column, in CSS pixels: the width a cell keeps,
+ * else what the browser laid out. */
+export function columnWidths(view: EditorView, tablePos: number): number[] {
+  const t = tableAt(view.state.doc, tablePos);
+  if (!t) return [];
+  const { table, map } = t;
+  const scale = view.dom.offsetWidth ? view.dom.getBoundingClientRect().width / view.dom.offsetWidth : 1;
+  const out: number[] = [];
+  for (let col = 0; col < map.width; col++) {
+    let width = 0;
+    let measured = 0;
+    for (let row = 0; row < map.height && !width; row++) {
+      const at = map.map[row * map.width + col];
+      const cell = table.nodeAt(at)!;
+      const start = map.colCount(at);
+      const kept = (cell.attrs.colwidth as number[] | null)?.[col - start];
+      if (kept) width = kept;
+      else if (!measured || cell.attrs.colspan === 1) {
+        const dom = view.nodeDOM(tablePos + 1 + at);
+        if (dom instanceof HTMLElement) {
+          const w = dom.getBoundingClientRect().width / scale / cell.attrs.colspan;
+          if (cell.attrs.colspan === 1 || !measured) measured = w;
+        }
+      }
+    }
+    out.push(Math.max(25, Math.round(width || measured || 100)));
+  }
+  return out;
+}
+
+/** Gives every cell of the table the widths of its columns. */
+function keepWidths(tr: Transaction, tablePos: number, widths: number[]) {
+  const t = tableAt(tr.doc, tablePos);
+  if (!t) return tr;
+  const seen = new Set<number>();
+  for (const at of t.map.map) {
+    if (seen.has(at)) continue;
+    seen.add(at);
+    const cell = t.table.nodeAt(at)!;
+    const start = t.map.colCount(at);
+    const next = widths.slice(start, start + cell.attrs.colspan);
+    const now = cell.attrs.colwidth as number[] | null;
+    if (now && now.length === next.length && now.every((w, i) => w === next[i])) continue;
+    tr.setNodeMarkup(tablePos + 1 + at, undefined, { ...cell.attrs, colwidth: next });
+  }
+  return tr;
+}
+
+/** Tables with their own lines (or none: letterheads and layouts made with
+ * tables) and columns as wide as they were dragged. */
 export const DocTable = Table.extend({
   addAttributes() {
     return {
@@ -234,6 +310,16 @@ export const DocTable = Table.extend({
         default: false,
         parseHTML: (el) => el.classList.contains("borderless"),
         renderHTML: (a) => (a.borderless ? { class: "borderless" } : {}),
+      },
+      borderColor: {
+        default: null,
+        parseHTML: (el) => hexColor(el.style.getPropertyValue("--tb-color")),
+        renderHTML: (a) => (a.borderColor ? { style: `--tb-color: ${a.borderColor}` } : {}),
+      },
+      borderWidth: {
+        default: null,
+        parseHTML: (el) => num(el.style.getPropertyValue("--tb-width")),
+        renderHTML: (a) => (a.borderWidth != null ? { style: `--tb-width: ${a.borderWidth}pt` } : {}),
       },
     };
   },
@@ -244,7 +330,79 @@ export const DocTable = Table.extend({
         () =>
         ({ editor, commands }) =>
           commands.updateAttributes("table", { borderless: !editor.getAttributes("table").borderless }),
+      setTableBorders:
+        (width, color) =>
+        ({ commands }) => {
+          const c = hexColor(color);
+          return commands.updateAttributes("table", {
+            borderless: width === 0,
+            borderWidth: width == null || width === 0 || width === DEFAULT_BORDER.width ? null : width,
+            borderColor: !c || c === DEFAULT_BORDER.color ? null : c,
+          });
+        },
+      setColumnWidth:
+        (px) =>
+        ({ state, tr, view, dispatch }) => {
+          let rect;
+          try {
+            rect = selectedRect(state);
+          } catch {
+            return false;
+          }
+          if (dispatch) {
+            const widths = columnWidths(view, rect.tableStart - 1);
+            for (let c = rect.left; c < rect.right; c++) widths[c] = Math.max(25, Math.round(px));
+            dispatch(keepWidths(tr, rect.tableStart - 1, widths));
+          }
+          return true;
+        },
     };
+  },
+  addProseMirrorPlugins() {
+    // Before a column is dragged, every column gets the width it is drawn at,
+    // so the table keeps its shape and Word gets the same grid.
+    const fill = new Plugin({
+      props: {
+        handleDOMEvents: {
+          mousedown: (view, event) => {
+            const handle = columnResizingPluginKey.getState(view.state)?.activeHandle ?? -1;
+            if (handle < 0 || event.button !== 0) return false;
+            const $cell = view.state.doc.resolve(handle);
+            const tablePos = $cell.before($cell.depth - 1);
+            const tr = keepWidths(view.state.tr, tablePos, columnWidths(view, tablePos));
+            if (tr.docChanged) view.dispatch(tr);
+            return false;
+          },
+        },
+      },
+    });
+    return [fill, ...(this.parent?.() ?? [])];
+  },
+});
+
+/** A cell's fill colour and where its text sits top to bottom. */
+const cellAttributes = {
+  background: {
+    default: null,
+    parseHTML: (el: HTMLElement) => hexColor(el.style.backgroundColor),
+    renderHTML: (a: Record<string, unknown>) => (a.background ? { style: `background-color: ${a.background}` } : {}),
+  },
+  verticalAlign: {
+    default: null,
+    parseHTML: (el: HTMLElement) => (["middle", "bottom"].includes(el.style.verticalAlign) ? el.style.verticalAlign : null),
+    renderHTML: (a: Record<string, unknown>) => (a.verticalAlign ? { style: `vertical-align: ${a.verticalAlign}` } : {}),
+  },
+};
+
+export const DocTableCell = TableCell.extend({
+  addAttributes() {
+    return { ...this.parent?.(), ...cellAttributes };
+  },
+});
+
+export const DocTableHeader = TableHeader.extend({
+  addAttributes() {
+    return { ...this.parent?.(), ...cellAttributes };
   },
 });
 

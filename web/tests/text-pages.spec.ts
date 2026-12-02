@@ -1,0 +1,195 @@
+// Print layout and table formatting, as in Google Docs: the page shows as
+// sheets of paper, text flows onto the next one, Ctrl+Enter starts a new one;
+// tables take lines, cell colours, alignment and column widths.
+
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { body, docJson, newDoc, open, saved } from "./docs";
+
+const MM = 96 / 25.4;
+/** A4 with Google's 2.54cm margins, in CSS pixels. */
+const A4 = { height: 297 * MM, margin: 25.4 * MM };
+/** The band between sheets (SHEET_GAP in pages.ts) and the page's border. */
+const BAND = 12;
+const BORDER = 1;
+
+const menu = async (p: Page, ...path: string[]) => {
+  await p.getByRole("button", { name: path[0], exact: true }).click();
+  for (const step of path.slice(1, -1)) await p.getByRole("menuitem", { name: step, exact: true }).hover();
+  await p.getByRole("menuitem", { name: path[path.length - 1] }).click();
+};
+
+/** How far below the top of the first sheet an element starts, unzoomed. */
+const fromTop = async (p: Page, el: Locator, zoom = 1) => {
+  const page = (await p.locator(".doc-page").boundingBox())!;
+  const box = (await el.boundingBox())!;
+  return (box.y - page.y) / zoom;
+};
+
+/** Where the text of page n (from 1) starts. */
+const pageStart = (n: number) => (n - 1) * (A4.height + BAND) + BORDER + A4.margin;
+
+test("the document shows as sheets of paper and text flows onto the next one", async ({ browser, page }) => {
+  const lines = Array.from({ length: 70 }, (_, i) => `Dòng ${i + 1}`).join("\n\n");
+  const a = await open(browser, await newDoc(page, "x", lines), "An");
+  const gap = body(a).locator(".page-gap");
+  await expect(gap).toHaveCount(1);
+  const paras = body(a).locator("p");
+  // The first line of page 2 sits right below its top margin.
+  const first = await paras.evaluateAll((ps) => {
+    const gapEl = document.querySelector(".page-gap")!;
+    return ps.findIndex((p) => gapEl.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  expect(first).toBeGreaterThan(30);
+  expect(await fromTop(a, paras.nth(first))).toBeCloseTo(pageStart(2), 0);
+  // Nothing on page 1 goes into its bottom margin.
+  const last = (await paras.nth(first - 1).boundingBox())!;
+  const sheet = (await a.locator(".doc-page").boundingBox())!;
+  expect(last.y + last.height - sheet.y).toBeLessThanOrEqual(BORDER + A4.height - A4.margin + 0.5);
+  // The last sheet is a whole page tall.
+  expect(sheet.height).toBeCloseTo(2 * A4.height + BAND + 2 * BORDER, 0);
+
+  // Lines added at the top push text across the edge.
+  const afterGap = () => paras.evaluateAll((ps) => ps.find((p) => document.querySelector(".page-gap")!.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING)?.textContent);
+  expect(await afterGap()).toBe(`Dòng ${first + 1}`);
+  await paras.first().click();
+  await a.keyboard.press("Home");
+  for (let i = 0; i < 3; i++) await a.keyboard.press("Enter");
+  await expect.poll(afterGap).toBe(`Dòng ${first - 2}`);
+
+  // Zoomed, the sheets keep their shape.
+  await a.getByRole("button", { name: "Thu phóng" }).click();
+  await a.getByRole("menuitem", { name: "150%" }).click();
+  await expect.poll(async () => Math.round(await fromTop(a, paras.nth(first), 1.5))).toBe(Math.round(pageStart(2)));
+});
+
+test("Ctrl+Enter starts a new page; the print layout can be turned off", async ({ browser, page }) => {
+  const a = await open(browser, await newDoc(page), "An");
+  await body(a).click();
+  await a.keyboard.type("Trang một");
+  await a.keyboard.press("ControlOrMeta+Enter");
+  await a.keyboard.type("Trang hai");
+  const two = body(a).locator("p", { hasText: "Trang hai" });
+  await expect.poll(() => fromTop(a, two).then(Math.round)).toBe(Math.round(pageStart(2)));
+  // No dashed line in print layout: the gap shows the break.
+  await expect(body(a).locator(".page-break")).toHaveCSS("border-top-style", "none");
+  // Without print layout the page is one sheet and the break a dashed line.
+  await menu(a, "Xem", "Bố cục in");
+  await expect(body(a).locator(".page-gap")).toHaveCount(0);
+  await expect(body(a).locator(".page-break")).toHaveCSS("border-top-style", "dashed");
+  expect(await fromTop(a, two)).toBeLessThan(200);
+  // Kept for this person.
+  await a.reload();
+  await expect(body(a).locator("p", { hasText: "Trang hai" })).toBeVisible();
+  await expect(body(a).locator(".page-gap")).toHaveCount(0);
+  await menu(a, "Xem", "Bố cục in");
+  await expect(body(a).locator(".page-gap")).toHaveCount(1);
+});
+
+test("the sheets follow the page setup", async ({ browser, page }) => {
+  const lines = Array.from({ length: 40 }, (_, i) => `Dòng ${i + 1}`).join("\n\n");
+  const a = await open(browser, await newDoc(page, "x", lines), "An");
+  await expect(body(a).locator(".page-gap")).toHaveCount(0);
+  await menu(a, "Tệp", "Thiết lập trang");
+  const dialog = a.getByRole("dialog", { name: "Thiết lập trang" });
+  await dialog.getByLabel("Ngang").check();
+  await dialog.getByRole("button", { name: "OK" }).click();
+  // Landscape A4 holds fewer lines: the text goes onto a second sheet.
+  await expect(body(a).locator(".page-gap")).toHaveCount(1);
+  const sheet = (await a.locator(".doc-page").boundingBox())!;
+  expect(sheet.height).toBeCloseTo(2 * 210 * MM + BAND + 2 * BORDER, 0);
+});
+
+const TABLE = "| Tên | Tuổi | Ghi chú |\n|---|---|---|\n| An | 30 | x |\n| Bình | 25 | y |";
+
+test("tables have 1pt black lines by default, as in Google Docs", async ({ browser, page }) => {
+  const a = await open(browser, await newDoc(page, "x", TABLE), "An");
+  const cell = body(a).locator("td").first();
+  await expect(cell).toHaveCSS("border-top-color", "rgb(0, 0, 0)");
+  // 1pt, as many device pixels as the screen draws it with.
+  await expect(cell).toHaveCSS("border-top-width", /^1(\.33333)?px$/);
+});
+
+test("table properties: lines, cell fill, alignment and column width reach the export", async ({ browser, page }) => {
+  const id = await newDoc(page, "x", TABLE);
+  const a = await open(browser, id, "An");
+  await body(a).getByText("Bình").click();
+  await a.getByRole("button", { name: "Thuộc tính bảng" }).click();
+  const dialog = a.getByRole("dialog", { name: "Thuộc tính bảng" });
+  await dialog.getByLabel("Độ dày").selectOption("2");
+  await dialog.getByLabel("Màu viền").fill("#cc0000");
+  await dialog.getByLabel("Màu nền ô").fill("#fff2cc");
+  await dialog.getByLabel("Căn dọc").selectOption("middle");
+  await dialog.getByLabel("Độ rộng cột (cm)").fill("5");
+  await dialog.getByRole("button", { name: "OK" }).click();
+  await expect(dialog).toHaveCount(0);
+  const cell = body(a).locator("td", { hasText: "Bình" });
+  await expect(cell).toHaveCSS("border-top-color", "rgb(204, 0, 0)");
+  await expect(cell).toHaveCSS("border-top-width", /^2(\.66667)?px$/);
+  await expect(cell).toHaveCSS("background-color", "rgb(255, 242, 204)");
+  await expect(cell).toHaveCSS("vertical-align", "middle");
+  expect((await cell.boundingBox())!.width).toBeCloseTo(5 * 10 * MM, -1);
+  // Typing goes on in the cell.
+  await a.keyboard.type("!");
+  await expect(cell).toHaveText("Bình!");
+  // The other cells keep no fill.
+  await expect(body(a).locator("td", { hasText: "An" })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await saved(a);
+  const html = await (await a.request.get(`/api/docs/${id}/export.html`)).text();
+  expect(html).toContain("--tb-color:#cc0000;--tb-width:2pt;");
+  expect(html).toMatch(/<td style="width:189px;background:#fff2cc;vertical-align:middle;">/);
+  // And come back on reload.
+  await a.reload();
+  await expect(body(a).locator("td", { hasText: "Bình!" })).toHaveCSS("background-color", "rgb(255, 242, 204)");
+  await body(a).getByText("Bình!").click();
+  await a.getByRole("button", { name: "Thuộc tính bảng" }).click();
+  await expect(dialog.getByLabel("Độ dày")).toHaveValue("2");
+  await expect(dialog.getByLabel("Độ rộng cột (cm)")).toHaveValue("5");
+  // No lines at all.
+  await dialog.getByLabel("Độ dày").selectOption("0");
+  await dialog.getByRole("button", { name: "OK" }).click();
+  await expect(body(a).locator("table")).toHaveClass(/borderless/);
+});
+
+test("dragging a column border keeps every column's width", async ({ browser, page }) => {
+  const id = await newDoc(page, "x", TABLE);
+  const a = await open(browser, id, "An");
+  const first = body(a).locator("td", { hasText: "An" });
+  const before = (await first.boundingBox())!;
+  const second = (await body(a).locator("td", { hasText: "30" }).boundingBox())!;
+  const x = before.x + before.width - 1;
+  const y = before.y + before.height / 2;
+  await a.mouse.move(x - 20, y);
+  await a.mouse.move(x, y);
+  await expect(body(a).locator(".column-resize-handle").first()).toBeAttached();
+  await a.mouse.down();
+  await a.mouse.move(x + 30, y, { steps: 5 });
+  await a.mouse.move(x + 60, y, { steps: 5 });
+  await a.mouse.up();
+  await expect.poll(async () => Math.round((await first.boundingBox())!.width - before.width)).toBe(60);
+  // The other columns stay as they were.
+  expect((await body(a).locator("td", { hasText: "30" }).boundingBox())!.width).toBeCloseTo(second.width, 0);
+  const json = JSON.stringify(await docJson(a));
+  const widths = [...json.matchAll(/"colwidth":(\[[^\]]*\]|null)/g)].map((m) => m[1]);
+  expect(widths.length).toBe(9);
+  expect(widths.every((w) => w !== "null")).toBe(true);
+  await saved(a);
+  const html = await (await a.request.get(`/api/docs/${id}/export.html`)).text();
+  expect(html).toContain(`width:${Math.round(before.width) + 60}px;`);
+});
+
+test("right-click in a table opens the table menu", async ({ browser, page }) => {
+  const a = await open(browser, await newDoc(page, "x", TABLE), "An");
+  await body(a).getByText("Bình").click({ button: "right" });
+  await a.getByRole("menuitem", { name: "Thêm hàng phía dưới" }).click();
+  await expect(body(a).locator("tr")).toHaveCount(4);
+  // The new row is below the clicked one.
+  await expect(body(a).locator("tr").nth(3)).toHaveText("");
+  await body(a).getByText("Tuổi").click({ button: "right" });
+  await a.getByRole("menuitem", { name: "Màu nền ô" }).hover();
+  await a.getByRole("button", { name: "#d9ead3" }).click();
+  await expect(body(a).locator("td", { hasText: "Tuổi" }).or(body(a).locator("th", { hasText: "Tuổi" }))).toHaveCSS("background-color", "rgb(217, 234, 211)");
+  // The table's properties from the same menu.
+  await body(a).getByText("Bình").click({ button: "right" });
+  await a.getByRole("menuitem", { name: "Thuộc tính bảng…" }).click();
+  await expect(a.getByRole("dialog", { name: "Thuộc tính bảng" })).toBeVisible();
+});

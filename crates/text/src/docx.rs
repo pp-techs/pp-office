@@ -8,7 +8,7 @@ use std::io::{Cursor, Read, Write};
 use roxmltree::{Document, Node};
 use zip::write::SimpleFileOptions;
 
-use crate::model::{normalize, Block, Cell, Inline, Item, Layout, ListKind, Marks, PageSetup};
+use crate::model::{hex_color, normalize, Block, Cell, Inline, Item, Layout, ListKind, Marks, PageSetup, TableLook};
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -307,19 +307,40 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn table(&mut self, rows: &[Vec<Cell>], borderless: bool) {
+    fn table(&mut self, rows: &[Vec<Cell>], look: &TableLook) {
         // Grid positions, with cells covered by a row span from above.
         let width = rows.iter().map(|r| r.iter().map(|c| c.colspan.max(1)).sum::<u32>()).max().unwrap_or(1).max(1);
         let col = self.text_width / 635 / width as u64; // twentieths of a point
+        // Column widths the editor set (CSS pixels, 15 twips each), from the first row that has them.
+        let mut cols: Vec<Option<u64>> = vec![None; width as usize];
+        for row in rows {
+            let mut g = 0usize;
+            for c in row {
+                for (j, w) in c.width.iter().enumerate() {
+                    if let Some(slot) = cols.get_mut(g + j) {
+                        slot.get_or_insert(*w as u64 * 15);
+                    }
+                }
+                g += c.colspan.max(1) as usize;
+            }
+        }
+        let fixed = cols.iter().all(Option::is_some);
+        let grid: Vec<u64> = cols.iter().map(|c| c.unwrap_or(col)).collect();
         let mut covered: HashMap<(usize, u32), u32> = HashMap::new(); // (row, gridcol) -> colspan of the merged cell
-        let borders = if borderless {
-            "<w:tblBorders><w:top w:val=\"nil\"/><w:left w:val=\"nil\"/><w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/><w:insideH w:val=\"nil\"/><w:insideV w:val=\"nil\"/></w:tblBorders>"
+        let line = |val: &str, sz: u32, color: &str| ["top", "left", "bottom", "right", "insideH", "insideV"].iter().map(|side| format!("<w:{side} w:val=\"{val}\" w:sz=\"{sz}\" w:space=\"0\" w:color=\"{color}\"/>")).collect::<String>();
+        let borders = if look.borderless {
+            format!("<w:tblBorders>{}</w:tblBorders>", line("nil", 0, "auto"))
+        } else if look.border_color.is_some() || look.border_width.is_some() {
+            let sz = (look.border_width.unwrap_or(1.0) * 8.0).round().clamp(2.0, 96.0) as u32;
+            let color = look.border_color.as_deref().map(|c| c.trim_start_matches('#').to_ascii_uppercase()).unwrap_or_else(|| "000000".into());
+            format!("<w:tblBorders>{}</w:tblBorders>", line("single", sz, &color))
         } else {
-            ""
+            String::new()
         };
-        let mut out = format!("<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"5000\" w:type=\"pct\"/>{borders}<w:tblLook w:val=\"04A0\" w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"1\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>");
-        for _ in 0..width {
-            out.push_str(&format!("<w:gridCol w:w=\"{col}\"/>"));
+        let (tblw, layout) = if fixed { (format!("<w:tblW w:w=\"{}\" w:type=\"dxa\"/>", grid.iter().sum::<u64>()), "<w:tblLayout w:type=\"fixed\"/>") } else { ("<w:tblW w:w=\"5000\" w:type=\"pct\"/>".to_string(), "") };
+        let mut out = format!("<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/>{tblw}{borders}{layout}<w:tblLook w:val=\"04A0\" w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"1\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>");
+        for w in &grid {
+            out.push_str(&format!("<w:gridCol w:w=\"{w}\"/>"));
         }
         out.push_str("</w:tblGrid>");
         self.body.push_str(&std::mem::take(&mut out));
@@ -342,6 +363,9 @@ impl<'a> Writer<'a> {
                 };
                 let span = cell.colspan.max(1).min(width - g);
                 let mut props = String::new();
+                if fixed {
+                    props.push_str(&format!("<w:tcW w:w=\"{}\" w:type=\"dxa\"/>", grid[g as usize..(g + span) as usize].iter().sum::<u64>()));
+                }
                 if span > 1 {
                     props.push_str(&format!("<w:gridSpan w:val=\"{span}\"/>"));
                 }
@@ -351,8 +375,15 @@ impl<'a> Writer<'a> {
                         covered.insert((r + below, g), span);
                     }
                 }
-                if cell.header {
-                    props.push_str("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F1F3F2\"/>");
+                match (&cell.background, cell.header) {
+                    (Some(bg), _) => props.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", bg.trim_start_matches('#').to_ascii_uppercase())),
+                    (None, true) => props.push_str("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F1F3F2\"/>"),
+                    _ => {}
+                }
+                match cell.valign.as_deref() {
+                    Some("middle") => props.push_str("<w:vAlign w:val=\"center\"/>"),
+                    Some("bottom") => props.push_str("<w:vAlign w:val=\"bottom\"/>"),
+                    _ => {}
                 }
                 self.body.push_str(&format!("<w:tc>{}", if props.is_empty() { String::new() } else { format!("<w:tcPr>{props}</w:tcPr>") }));
                 let start = self.body.len();
@@ -390,12 +421,12 @@ impl<'a> Writer<'a> {
             Block::Rule => self.body.push_str("<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"BFBFBF\"/></w:pBdr></w:pPr></w:p>"),
             Block::PageBreak => self.body.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"),
             Block::Image { src, alt, width, height, .. } => self.image(src, alt, (*width, *height), &ppr(None, None, &none, indent, &None)),
-            Block::Table { rows, borderless } => {
+            Block::Table { rows, look } => {
                 // Two tables in a row would merge into one.
                 if self.body.ends_with("</w:tbl>") {
                     self.body.push_str("<w:p/>");
                 }
-                self.table(rows, *borderless);
+                self.table(rows, look);
             }
             Block::Other(_) => {}
         }
@@ -425,7 +456,7 @@ const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="C6CBC8"/></w:pBdr><w:ind w:left="284"/></w:pPr><w:rPr><w:color w:val="4A4F4D"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F4F6F5"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/><w:sz w:val="20"/></w:rPr></w:style>
 <w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="1F56AD"/><w:u w:val="single"/></w:rPr></w:style>
-<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="B9BFBC"/><w:left w:val="single" w:sz="4" w:space="0" w:color="B9BFBC"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="B9BFBC"/><w:right w:val="single" w:sz="4" w:space="0" w:color="B9BFBC"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="B9BFBC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="B9BFBC"/></w:tblBorders><w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>
+<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="8" w:space="0" w:color="000000"/><w:left w:val="single" w:sz="8" w:space="0" w:color="000000"/><w:bottom w:val="single" w:sz="8" w:space="0" w:color="000000"/><w:right w:val="single" w:sz="8" w:space="0" w:color="000000"/><w:insideH w:val="single" w:sz="8" w:space="0" w:color="000000"/><w:insideV w:val="single" w:sz="8" w:space="0" w:color="000000"/></w:tblBorders><w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>
 </w:styles>"#;
 
 fn numbering(nums: &[(u32, Option<u32>)]) -> String {
@@ -583,6 +614,8 @@ struct StyleInfo {
     spacing: Spacing,
     /// For a table style: whether its borders show, when it sets them.
     borders: Option<bool>,
+    /// For a table style: the colour and size (eighths of a point) of its first line.
+    border_line: Option<(Option<String>, Option<f64>)>,
     /// The font and size (points) the style gives its text.
     font: Option<String>,
     size: Option<u32>,
@@ -1078,6 +1111,13 @@ impl<'a> Reader<'a> {
     }
 
     fn table(&mut self, tbl: Node) -> Block {
+        // Column widths, as CSS pixels (15 twips each); kept only when every column has one.
+        let grid: Vec<u32> = child(tbl, "tblGrid").map(|g| g.children().filter(|c| is_w(c, "gridCol")).map(|c| wattr(c, "w").and_then(|v| v.parse::<f64>().ok()).map(|v| (v / 15.0).round() as u32).unwrap_or(0)).collect()).unwrap_or_default();
+        // Equal columns across a table as wide as the page are the editor's own
+        // layout: nothing to keep.
+        let tblw = child(tbl, "tblPr").and_then(|p| child(p, "tblW")).and_then(|w| wattr(w, "type"));
+        let equal = grid.windows(2).all(|w| w[0].abs_diff(w[1]) <= 1);
+        let grid = if !grid.is_empty() && grid.iter().all(|w| *w > 0) && !(equal && matches!(tblw, Some("pct") | Some("auto") | None)) { grid } else { vec![] };
         // Grid column where each cell starts, to match vertical merges.
         let mut rows: Vec<Vec<(u32, Cell, Option<&str>)>> = Vec::new();
         for tr in tbl.children().filter(|c| is_w(c, "tr")) {
@@ -1105,6 +1145,17 @@ impl<'a> Reader<'a> {
                     .collect();
                 let mut cell = Cell::new(header, blocks);
                 cell.colspan = span;
+                if let Some(ws) = grid.get(g as usize..(g + span) as usize) {
+                    cell.width = ws.to_vec();
+                }
+                cell.background = tcpr.and_then(|p| child(p, "shd")).and_then(|s| wattr(s, "fill")).filter(|f| !f.eq_ignore_ascii_case("auto") && !f.eq_ignore_ascii_case("FFFFFF")).and_then(hex_color)
+                    // The grey export gives header cells is the editor's own.
+                    .filter(|c| !(header && c == "#f1f3f2"));
+                cell.valign = match tcpr.and_then(|p| child(p, "vAlign")).and_then(|v| wattr(v, "val")) {
+                    Some("center") => Some("middle".into()),
+                    Some("bottom") => Some("bottom".into()),
+                    _ => None,
+                };
                 cells.push((g, cell, vmerge));
                 g += span;
             }
@@ -1136,7 +1187,28 @@ impl<'a> Reader<'a> {
             }
             out.push(row);
         }
-        Block::Table { rows: out, borderless: !self.table_borders(tbl) }
+        let borderless = !self.table_borders(tbl);
+        let (border_color, border_width) = if borderless { (None, None) } else { self.border_look(tbl) };
+        Block::Table { rows: out, look: TableLook { borderless, border_color, border_width } }
+    }
+
+    /// The colour and width of a table's lines, when they differ from the
+    /// editor's 1pt black.
+    fn border_look(&self, tbl: Node) -> (Option<String>, Option<f64>) {
+        let tblpr = child(tbl, "tblPr");
+        let own = tblpr.and_then(|p| child(p, "tblBorders"));
+        let styled = || {
+            let st = tblpr.and_then(|p| child(p, "tblStyle")).and_then(|s| wattr(s, "val"))?;
+            self.style_chain(st).iter().find_map(|s| s.border_line.clone())
+        };
+        let line = own
+            .and_then(|b| b.children().filter(|c| c.is_element()).find(|e| !matches!(wattr(*e, "val"), Some("nil" | "none"))))
+            .map(|e| (wattr(e, "color").map(str::to_string), wattr(e, "sz").and_then(|v| v.parse::<f64>().ok())))
+            .or_else(styled);
+        let Some((color, sz)) = line else { return (None, None) };
+        let color = color.filter(|c| !c.eq_ignore_ascii_case("auto")).and_then(|c| hex_color(&c)).filter(|c| c != "#000000");
+        let width = sz.map(|s| s / 8.0).filter(|w| *w > 0.0 && (*w - 1.0).abs() > 0.01);
+        (color, width)
     }
 
     /// Whether a table draws borders: its own, else its style's; cells that all
@@ -1353,6 +1425,10 @@ pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, Str
             }
             let rpr = child(s, "rPr");
             let borders = child(s, "tblPr").and_then(|p| child(p, "tblBorders")).map(borders_show);
+            let border_line = child(s, "tblPr")
+                .and_then(|p| child(p, "tblBorders"))
+                .and_then(|b| b.children().filter(|c| c.is_element()).find(|e| !matches!(wattr(*e, "val"), Some("nil" | "none"))))
+                .map(|e| (wattr(e, "color").map(str::to_string), wattr(e, "sz").and_then(|v| v.parse::<f64>().ok())));
             styles.insert(
                 id.to_string(),
                 StyleInfo {
@@ -1367,6 +1443,7 @@ pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, Str
                     }),
                     spacing: Spacing::read(child(s, "pPr")),
                     borders,
+                    border_line,
                     font: theme.font(rpr),
                     color: rpr.and_then(|r| child(r, "color")).and_then(|c| wattr(c, "val")).filter(|c| c.len() == 6 && *c != "auto").map(|c| format!("#{}", c.to_ascii_lowercase())),
                     size: size_of(rpr),

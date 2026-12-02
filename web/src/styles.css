@@ -1670,9 +1670,10 @@ kbd {
   width: 100%;
 }
 
+/* 1pt black unless the table says otherwise (--tb-width, --tb-color), as in Google Docs. */
 .doc-body td,
 .doc-body th {
-  border: 1px solid #b9bfbc;
+  border: var(--tb-width, 1pt) solid var(--tb-color, #000);
   padding: 5px 8px;
   vertical-align: top;
   min-width: 2em;
@@ -1683,6 +1684,21 @@ kbd {
   background: #f1f3f2;
   font-weight: 600;
   text-align: left;
+}
+
+.doc-body .column-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  bottom: -2px;
+  width: 4px;
+  background: var(--select);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.doc-body.resize-cursor {
+  cursor: col-resize;
 }
 
 .doc-body .selectedCell::after {
@@ -1776,6 +1792,54 @@ kbd {
   outline: 2px solid var(--select);
 }
 
+/* Print layout: sheets of paper with a grey band between them (pages.ts). */
+.doc-page.paged {
+  min-height: 0;
+}
+
+.doc-page.paged .doc-body {
+  min-height: 0;
+  /* The first block's space before stays on the page. */
+  display: flow-root;
+}
+
+.doc-body .page-gap {
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Wider than the sheet, to hide its shadow; the sheets' edges come from the white parts. */
+.doc-body .page-band {
+  margin: 0 -4px;
+  background: var(--bg);
+}
+
+.doc-body .page-rest {
+  box-sizing: border-box;
+}
+
+.doc-body .page-rest:first-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.doc-body .page-rest:last-child {
+  border-top: 1px solid var(--line);
+}
+
+.doc-body .page-end {
+  pointer-events: none;
+}
+
+/* The gap shows where the page breaks. */
+.doc-page.paged .doc-body .page-break {
+  margin: 0;
+  border: 0;
+}
+
+.doc-page.paged .doc-body .page-break::after {
+  display: none;
+}
+
 .doc-body.painting {
   cursor: copy;
 }
@@ -1821,6 +1885,29 @@ kbd {
 
 .page-setup legend {
   margin-bottom: 4px;
+}
+
+.table-props {
+  display: grid;
+  gap: 10px;
+}
+
+.table-props h3 {
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.table-props input[type="color"] {
+  width: 48px;
+  height: 28px;
+  padding: 0 2px;
+}
+
+.table-fill {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .page-margins {
@@ -1990,7 +2077,10 @@ kbd {
     margin: 0;
   }
   .doc-body .page-break::after,
-  .doc-body [data-resize-handle] {
+  .doc-body [data-resize-handle],
+  .doc-body .page-gap,
+  .doc-body .page-end,
+  .doc-body .column-resize-handle {
     display: none;
   }
   .doc-body table.borderless td,

@@ -170,14 +170,14 @@ fn html_export_escapes_and_drops_script_links() {
 /// New formatting lives in the Yjs document; Markdown keeps the words only.
 #[test]
 fn formatting_survives_the_yjs_document() {
-    use pp_office_text::model::{Cell, Layout, PageSetup};
+    use pp_office_text::model::{Cell, Layout, PageSetup, TableLook};
     let styled = Marks { font_family: Some("Georgia".into()), font_size: Some(14), color: Some("#ff0000".into()), subscript: true, ..Marks::default() };
     let blocks = vec![
         Block::Heading { level: 2, align: None, layout: Layout { space_before: Some(0.0), ..Layout::default() }, inlines: vec![Inline::Text("T".into(), Marks::default())] },
         Block::Paragraph { align: None, layout: Layout { line_height: Some(2.0), space_before: None, space_after: Some(10.5), indent: Some(72.0) }, inlines: vec![Inline::Text("x".into(), styled)] },
         Block::PageBreak,
         Block::Image { src: "asset:h".into(), alt: None, title: None, width: Some(300), height: Some(200) },
-        Block::Table { rows: vec![vec![Cell::new(false, vec![Block::paragraph(vec![Inline::Text("c".into(), Marks::default())])])]], borderless: true },
+        Block::Table { rows: vec![vec![Cell::new(false, vec![Block::paragraph(vec![Inline::Text("c".into(), Marks::default())])])]], look: TableLook { borderless: true, ..TableLook::default() } },
         Block::paragraph(vec![]),
     ];
     let doc = TextDoc::from_blocks(blocks.clone());
@@ -198,4 +198,23 @@ fn an_empty_document_has_a_paragraph() {
     let doc = TextDoc::from_markdown("");
     assert_eq!(doc.blocks(), vec![Block::paragraph(vec![])]);
     assert_eq!(doc.markdown(), "");
+}
+
+/// Column widths, cell colours, vertical alignment and table lines live in
+/// the Yjs document.
+#[test]
+fn table_look_survives_the_yjs_document() {
+    use pp_office_text::model::{Cell, TableLook};
+    let mut a = Cell::new(false, vec![Block::paragraph(vec![Inline::Text("a".into(), Marks::default())])]);
+    a.width = vec![120, 80];
+    a.colspan = 2;
+    a.background = Some("#FFF2CC".into());
+    a.valign = Some("middle".into());
+    let b = Cell::new(false, vec![Block::paragraph(vec![])]);
+    let table = Block::Table { rows: vec![vec![a], vec![b.clone(), b]], look: TableLook { borderless: false, border_color: Some("#1155cc".into()), border_width: Some(2.0) } };
+    let back = TextDoc::from_blocks(vec![table]).blocks();
+    let Block::Table { rows, look } = &back[0] else { panic!("{back:?}") };
+    assert_eq!((look.border_color.as_deref(), look.border_width), (Some("#1155cc"), Some(2.0)));
+    assert_eq!((rows[0][0].width.clone(), rows[0][0].background.as_deref(), rows[0][0].valign.as_deref()), (vec![120, 80], Some("#fff2cc"), Some("middle")));
+    assert!(rows[1][0].width.is_empty() && rows[1][0].background.is_none());
 }

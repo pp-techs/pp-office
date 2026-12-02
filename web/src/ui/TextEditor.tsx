@@ -11,9 +11,11 @@ import { initials, TitleInput } from "./Editor";
 import { CommentsPanel } from "./TextComments";
 import { TextHistory } from "./TextHistory";
 import { importFile } from "./importFile";
-import { Dialog, keepFocus, Prompt } from "./kit";
-import { PageSetupDialog, SpacingDialog } from "./TextDialogs";
-import { DocMenuBar, type DocActions } from "./TextMenus";
+import { CellSelection } from "@tiptap/pm/tables";
+import { TextSelection } from "@tiptap/pm/state";
+import { Dialog, keepFocus, MenuList, Popover, Prompt, type Anchor } from "./kit";
+import { PageSetupDialog, SpacingDialog, TableDialog } from "./TextDialogs";
+import { DocMenuBar, tableItems, type DocActions } from "./TextMenus";
 import { TextToolbar } from "./TextToolbar";
 import { FindBar, LinkBubble, OutlinePanel, ShortcutsDialog, SpecialCharsDialog, WordCountDialog } from "./TextTools";
 
@@ -82,7 +84,43 @@ export function TextEditor({ id, onHome, onOpen }: { id: string; onHome: () => v
   return <Writer key={`${id}:${rev ?? "live"}`} session={session} initialName={meta.name} onHome={onHome} onOpen={onOpen} revision={rev} viewRevision={setRev} />;
 }
 
-export type TextDialog = { kind: "link"; href: string } | { kind: "comment"; quote: string } | { kind: "nameVersion" } | { kind: "pageSetup" } | { kind: "spacing" } | { kind: "wordCount" } | { kind: "special" } | { kind: "shortcuts" };
+export type TextDialog = { kind: "link"; href: string } | { kind: "comment"; quote: string } | { kind: "nameVersion" } | { kind: "pageSetup" } | { kind: "spacing" } | { kind: "wordCount" } | { kind: "special" } | { kind: "shortcuts" } | { kind: "table" };
+
+/** A choice this person made about how they see documents, kept in the browser. */
+function useLocalFlag(key: string, fallback: boolean): [boolean, () => void] {
+  const [on, setOn] = useState(() => {
+    try {
+      const v = localStorage.getItem(key);
+      return v == null ? fallback : v === "1";
+    } catch {
+      return fallback;
+    }
+  });
+  const toggle = useCallback(() => {
+    setOn((v) => {
+      try {
+        localStorage.setItem(key, v ? "0" : "1");
+      } catch {
+        /* not kept */
+      }
+      return !v;
+    });
+  }, [key]);
+  return [on, toggle];
+}
+
+/** Whether the window is a phone's width, where the page fills it instead. */
+function useNarrow() {
+  const query = "(max-width: 720px)";
+  const [narrow, setNarrow] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const on = () => setNarrow(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return narrow;
+}
 
 /** The page as the person last zoomed it; their own, not the document's. */
 function savedZoom(): number {
@@ -130,23 +168,12 @@ function Writer({
   }, []);
   const [page, setPage] = useState<PageSetup>(DEFAULT_PAGE);
   const [find, setFind] = useState<{ replace: boolean; n: number } | null>(null);
-  const [outline, setOutline] = useState(() => {
-    try {
-      return localStorage.getItem("pp-doc-outline") === "1";
-    } catch {
-      return false;
-    }
-  });
-  const toggleOutline = useCallback(() => {
-    setOutline((v) => {
-      try {
-        localStorage.setItem("pp-doc-outline", v ? "0" : "1");
-      } catch {
-        /* not kept */
-      }
-      return !v;
-    });
-  }, []);
+  const [outline, toggleOutline] = useLocalFlag("pp-doc-outline", false);
+  // Print layout: the page shown as sheets of paper.
+  const [pagedChoice, togglePaged] = useLocalFlag("pp-doc-paged", true);
+  const narrow = useNarrow();
+  const paged = pagedChoice && !narrow;
+  const [cellMenu, setCellMenu] = useState<Anchor | null>(null);
   useEffect(() => watchPage(session.doc, setPage), [session]);
 
   const downloadDocx = useCallback(async () => {
@@ -243,6 +270,27 @@ function Writer({
   );
   editorRef.current = editor;
 
+  useEffect(() => {
+    if (!editor) return;
+    editor.commands.setPageMetrics(
+      paged ? { height: px(page.height - page.top - page.bottom), top: px(page.top), right: px(page.right), bottom: px(page.bottom), left: px(page.left), zoom: zoom / 100 } : null,
+    );
+  }, [editor, paged, page, zoom]);
+
+  // Right-click in a table: Google Docs' table menu instead of the browser's.
+  const tableMenu = (e: React.MouseEvent) => {
+    const ed = editorRef.current;
+    if (!ed || !ed.isEditable || !(e.target as Element).closest?.(".doc-body td, .doc-body th")) return;
+    e.preventDefault();
+    const sel = ed.state.selection;
+    const at = ed.view.posAtCoords({ left: e.clientX, top: e.clientY });
+    if (at && !(sel instanceof CellSelection) && (at.pos < sel.from || at.pos > sel.to)) {
+      ed.view.dispatch(ed.state.tr.setSelection(TextSelection.near(ed.state.doc.resolve(at.pos))));
+    }
+    ed.view.focus();
+    setCellMenu({ x: e.clientX, y: e.clientY });
+  };
+
   // A closed dialog hands the caret back to the page, where it was.
   const hadDialog = useRef(false);
   useEffect(() => {
@@ -328,6 +376,9 @@ function Writer({
         wordCount: () => setDialog({ kind: "wordCount" }),
         specialChars: () => setDialog({ kind: "special" }),
         shortcuts: () => setDialog({ kind: "shortcuts" }),
+        tableProps: () => setDialog({ kind: "table" }),
+        paged: pagedChoice,
+        togglePaged,
       }
     : null;
 
@@ -446,14 +497,14 @@ function Writer({
         </div>
       )}
       {editor && editable && (
-        <TextToolbar editor={editor} onLink={openLink} onImage={() => fileInput.current?.click()} onComment={openComment} onSpacing={() => setDialog({ kind: "spacing" })} zoom={zoom} setZoom={setZoom} />
+        <TextToolbar editor={editor} onLink={openLink} onImage={() => fileInput.current?.click()} onComment={openComment} onSpacing={() => setDialog({ kind: "spacing" })} onTableProps={() => setDialog({ kind: "table" })} zoom={zoom} setZoom={setZoom} />
       )}
       <div className="main">
         {outline && editor && <OutlinePanel editor={editor} onClose={toggleOutline} />}
         {find && editor && <FindBar key="find" editor={editor} replace={find.replace} focusKey={find.n} onClose={() => setFind(null)} />}
-        <div className="doc-scroll" onMouseDown={(e) => e.target === e.currentTarget && editor?.commands.focus("end")}>
+        <div className="doc-scroll" onMouseDown={(e) => e.target === e.currentTarget && editor?.commands.focus("end")} onContextMenu={tableMenu}>
           <div
-            className="doc-page"
+            className={`doc-page${paged ? " paged" : ""}`}
             style={{ width: px(page.width), padding: `${px(page.top)}px ${px(page.right)}px ${px(page.bottom)}px ${px(page.left)}px`, zoom: zoom / 100 }}
           >
             <EditorContent editor={editor} />
@@ -528,6 +579,12 @@ function Writer({
       {dialog?.kind === "wordCount" && editor && <WordCountDialog editor={editor} onClose={() => setDialog(null)} />}
       {dialog?.kind === "special" && editor && <SpecialCharsDialog editor={editor} onClose={() => setDialog(null)} />}
       {dialog?.kind === "shortcuts" && <ShortcutsDialog onClose={() => setDialog(null)} />}
+      {dialog?.kind === "table" && editor && <TableDialog editor={editor} onClose={() => setDialog(null)} />}
+      {cellMenu && editor && (
+        <Popover anchor={cellMenu} onClose={() => setCellMenu(null)}>
+          <MenuList items={tableItems(editor, () => setDialog({ kind: "table" }))} onClose={() => setCellMenu(null)} />
+        </Popover>
+      )}
       {editor && !dialog && <LinkBubble editor={editor} onEdit={openLink} />}
       {toast && (
         <div className="toast" role="status" key={toast.n}>

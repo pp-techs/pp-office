@@ -9,14 +9,15 @@ import Highlight from "@tiptap/extension-highlight";
 import Image from "@tiptap/extension-image";
 import Link from "@tiptap/extension-link";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
-import { TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
+import { TableRow } from "@tiptap/extension-table";
 import TextAlign from "@tiptap/extension-text-align";
 import { Color, FontSize, TextStyle } from "@tiptap/extension-text-style";
 import { CharacterCount, Placeholder } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
 import { FIELD, imageUrl, type TextSession } from "../textSync";
-import { DocFontFamily, DocTable, FormatKeys, PageBreak, ParagraphLayout, Subscript, Superscript } from "./format";
+import { DocFontFamily, DocTable, DocTableCell, DocTableHeader, FormatKeys, PageBreak, ParagraphLayout, Subscript, Superscript } from "./format";
 import { Find } from "./find";
+import { Pages } from "./pages";
 import { DocKeys, TRAILING_NOT_NEEDED } from "./keys";
 
 declare module "@tiptap/core" {
@@ -108,14 +109,16 @@ export function extensions(session: TextSession, user: { name: string; color: st
     PageBreak.extend({ priority: 110 }),
     FormatKeys,
     Find,
+    Pages,
     Highlight.configure({ multicolor: true }),
     TextAlign.configure({ types: ["heading", "paragraph"] }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    DocTable.configure({ resizable: false }),
+    // Column borders can be dragged; the widths stay with the cells.
+    DocTable.configure({ resizable: true, cellMinWidth: 25 }),
     TableRow,
-    TableHeader,
-    TableCell,
+    DocTableHeader,
+    DocTableCell,
     assetImage(session.id),
     CommentMark,
     Placeholder.configure({ placeholder: "Bắt đầu soạn thảo…" }),

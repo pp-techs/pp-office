@@ -114,6 +114,19 @@ fn cell(c: &Cell, image: &dyn Fn(&str) -> String) -> String {
     if c.rowspan > 1 {
         attrs.push_str(&format!(" rowspan=\"{}\"", c.rowspan));
     }
+    let mut style = String::new();
+    if !c.width.is_empty() {
+        style.push_str(&format!("width:{}px;", c.width.iter().sum::<u32>()));
+    }
+    if let Some(bg) = &c.background {
+        style.push_str(&format!("background:{bg};"));
+    }
+    if let Some(v) = &c.valign {
+        style.push_str(&format!("vertical-align:{v};"));
+    }
+    if !style.is_empty() {
+        attrs.push_str(&format!(" style=\"{}\"", esc(&style)));
+    }
     format!("<{tag}{attrs}>{}</{tag}>", blocks(&c.blocks, image))
 }
 
@@ -152,10 +165,18 @@ pub fn blocks(v: &[Block], image: &dyn Fn(&str) -> String) -> String {
                 format!("<p><img src=\"{}\" alt=\"{}\"{title}{width}></p>\n", esc(&image(src)), esc(alt.as_deref().unwrap_or("")))
             }
             Block::PageBreak => "<div class=\"page-break\"></div>\n".into(),
-            Block::Table { rows, borderless } => {
+            Block::Table { rows, look } => {
                 let rows: String = rows.iter().map(|r| format!("<tr>{}</tr>", r.iter().map(|c| cell(c, image)).collect::<String>())).collect();
-                let class = if *borderless { " class=\"borderless\"" } else { "" };
-                format!("<table{class}>{rows}</table>\n")
+                let class = if look.borderless { " class=\"borderless\"" } else { "" };
+                let mut style = String::new();
+                if let Some(c) = &look.border_color {
+                    style.push_str(&format!("--tb-color:{c};"));
+                }
+                if let Some(w) = look.border_width {
+                    style.push_str(&format!("--tb-width:{w}pt;"));
+                }
+                let style = if style.is_empty() { String::new() } else { format!(" style=\"{}\"", esc(&style)) };
+                format!("<table{class}{style}>{rows}</table>\n")
             }
             Block::Other(_) => String::new(),
         });
@@ -165,7 +186,7 @@ pub fn blocks(v: &[Block], image: &dyn Fn(&str) -> String) -> String {
 
 pub fn page(title: &str, v: &[Block], setup: &PageSetup, image: &dyn Fn(&str) -> String) -> String {
     format!(
-        "<!doctype html>\n<html lang=\"vi\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\nbody{{max-width:800px;margin:40px auto;padding:0 16px;font:11pt/1.323 Arial,Helvetica,sans-serif;color:#000}}\np{{margin:0}}\nh1,h2,h3,h4,h5,h6{{font-weight:400;line-height:1.323}}h1{{font-size:20pt;margin:20pt 0 6pt}}h2{{font-size:16pt;margin:18pt 0 6pt}}h3{{font-size:14pt;margin:16pt 0 4pt;color:#434343}}h4{{font-size:12pt;margin:14pt 0 4pt;color:#666}}h5{{font-size:11pt;margin:12pt 0 4pt;color:#666}}h6{{font-size:11pt;margin:12pt 0 4pt;color:#666;font-style:italic}}\nimg{{max-width:100%;height:auto}}\ntable{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #bbb;padding:5px 8px;vertical-align:top}}th{{background:#f1f3f2;text-align:left}}\nblockquote{{margin:0;padding-left:14px;border-left:3px solid #ccc;color:#555}}\npre{{background:#f4f6f5;padding:10px 14px;white-space:pre-wrap}}ul.tasks{{list-style:none;padding-left:.2em}}\ntable.borderless td,table.borderless th{{border:none}}p{{white-space:pre-wrap;tab-size:48px}}\n.page-break{{break-after:page}}\n@page{{size:{}mm {}mm;margin:{}mm {}mm {}mm {}mm}}\n@media print{{body{{max-width:none;margin:0;padding:0}}}}\n</style>\n</head>\n<body>\n{}</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"vi\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\nbody{{max-width:800px;margin:40px auto;padding:0 16px;font:11pt/1.323 Arial,Helvetica,sans-serif;color:#000}}\np{{margin:0}}\nh1,h2,h3,h4,h5,h6{{font-weight:400;line-height:1.323}}h1{{font-size:20pt;margin:20pt 0 6pt}}h2{{font-size:16pt;margin:18pt 0 6pt}}h3{{font-size:14pt;margin:16pt 0 4pt;color:#434343}}h4{{font-size:12pt;margin:14pt 0 4pt;color:#666}}h5{{font-size:11pt;margin:12pt 0 4pt;color:#666}}h6{{font-size:11pt;margin:12pt 0 4pt;color:#666;font-style:italic}}\nimg{{max-width:100%;height:auto}}\ntable{{border-collapse:collapse;width:100%}}td,th{{border:var(--tb-width,1pt) solid var(--tb-color,#000);padding:5px 8px;vertical-align:top}}th{{background:#f1f3f2;text-align:left}}\nblockquote{{margin:0;padding-left:14px;border-left:3px solid #ccc;color:#555}}\npre{{background:#f4f6f5;padding:10px 14px;white-space:pre-wrap}}ul.tasks{{list-style:none;padding-left:.2em}}\ntable.borderless td,table.borderless th{{border:none}}p{{white-space:pre-wrap;tab-size:48px}}\n.page-break{{break-after:page}}\n@page{{size:{}mm {}mm;margin:{}mm {}mm {}mm {}mm}}\n@media print{{body{{max-width:none;margin:0;padding:0}}}}\n</style>\n</head>\n<body>\n{}</body>\n</html>\n",
         esc(title),
         setup.width,
         setup.height,

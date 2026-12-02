@@ -24,6 +24,7 @@ import {
   Redo2,
   RemoveFormatting,
   Table,
+  TableProperties,
   Underline,
   Undo2,
   UnfoldVertical,
@@ -41,6 +42,7 @@ export function TextToolbar({
   onImage,
   onComment,
   onSpacing,
+  onTableProps,
   zoom,
   setZoom,
 }: {
@@ -49,6 +51,7 @@ export function TextToolbar({
   onImage: () => void;
   onComment: () => void;
   onSpacing: () => void;
+  onTableProps: () => void;
   zoom: number;
   setZoom: (z: number) => void;
 }) {
@@ -173,7 +176,10 @@ export function TextToolbar({
       <Btn icon={<MessageSquarePlus size={17} />} title="Nhận xét (Ctrl+Alt+M)" onClick={onComment} />
       <Btn icon={<ImageIcon size={17} />} title="Chèn ảnh" onClick={onImage} />
       {s.table ? (
-        <Drop label={<Table size={17} />} title="Bảng" className="on" items={() => tableItems(editor)} />
+        <>
+          <Drop label={<Table size={17} />} title="Bảng" className="on" items={() => tableItems(editor, onTableProps)} />
+          <Btn icon={<TableProperties size={17} />} title="Thuộc tính bảng" onClick={onTableProps} />
+        </>
       ) : (
         <Btn icon={<Table size={17} />} title="Chèn bảng" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run()} />
       )}

@@ -15,7 +15,7 @@ use yrs::types::text::YChange;
 use yrs::types::Attrs;
 use yrs::{Any, Out, ReadTxn, Text, TransactionMut, Xml, XmlElementPrelim, XmlElementRef, XmlFragment, XmlOut, XmlTextPrelim, XmlTextRef};
 
-use crate::model::{tidy, Block, Cell, Inline, Item, Layout, ListKind, Marks};
+use crate::model::{tidy, Block, Cell, Inline, Item, Layout, ListKind, Marks, TableLook};
 
 /// A stable id for a top-level element: the Yjs id of the item that created it.
 pub fn element_id(el: &XmlElementRef) -> String {
@@ -206,7 +206,11 @@ pub fn read_block<T: ReadTxn>(txn: &T, el: &XmlElementRef) -> Block {
             height: attr_num(txn, el, "height").filter(|v| *v >= 1.0).map(|v| v.round() as u32),
         },
         "table" => Block::Table {
-            borderless: matches!(attr(txn, el, "borderless"), Some(Any::Bool(true))),
+            look: TableLook {
+                borderless: matches!(attr(txn, el, "borderless"), Some(Any::Bool(true))),
+                border_color: attr_str(txn, el, "borderColor"),
+                border_width: attr_num(txn, el, "borderWidth"),
+            },
             rows: child_elements(txn, el)
                 .into_iter()
                 .map(|row| {
@@ -216,6 +220,12 @@ pub fn read_block<T: ReadTxn>(txn: &T, el: &XmlElementRef) -> Block {
                             header: cell.tag().as_ref() == "tableHeader",
                             colspan: attr_num(txn, &cell, "colspan").unwrap_or(1.0).max(1.0) as u32,
                             rowspan: attr_num(txn, &cell, "rowspan").unwrap_or(1.0).max(1.0) as u32,
+                            width: match attr(txn, &cell, "colwidth") {
+                                Some(Any::Array(ws)) => ws.iter().map(|w| if let Any::Number(n) = w { n.as_f64().unwrap_or(0.0).round().max(0.0) as u32 } else { 0 }).collect(),
+                                _ => vec![],
+                            },
+                            background: attr_str(txn, &cell, "background"),
+                            valign: attr_str(txn, &cell, "verticalAlign"),
                             blocks: read_blocks(txn, &cell),
                         })
                         .collect()
@@ -432,14 +442,33 @@ pub fn write_block<F: XmlFragment>(txn: &mut TransactionMut, parent: &F, index: 
             }
             element(txn, parent, index, "image", &attrs);
         }
-        Block::Table { rows, borderless } => {
-            let attrs = if *borderless { vec![("borderless", Any::Bool(true))] } else { vec![] };
+        Block::Table { rows, look } => {
+            let mut attrs = vec![];
+            if look.borderless {
+                attrs.push(("borderless", Any::Bool(true)));
+            }
+            if let Some(c) = &look.border_color {
+                attrs.push(("borderColor", s(c)));
+            }
+            if let Some(w) = look.border_width {
+                attrs.push(("borderWidth", num(w)));
+            }
             let table = element(txn, parent, index, "table", &attrs);
             for (r, row) in rows.iter().enumerate() {
                 let tr = element(txn, &table, r as u32, "tableRow", &[]);
                 for (c, cell) in row.iter().enumerate() {
                     let tag = if cell.header { "tableHeader" } else { "tableCell" };
-                    let td = element(txn, &tr, c as u32, tag, &[("colspan", int(cell.colspan as i64)), ("rowspan", int(cell.rowspan as i64))]);
+                    let mut attrs = vec![("colspan", int(cell.colspan as i64)), ("rowspan", int(cell.rowspan as i64))];
+                    if !cell.width.is_empty() {
+                        attrs.push(("colwidth", Any::Array(cell.width.iter().map(|w| int(*w as i64)).collect::<Vec<_>>().into())));
+                    }
+                    if let Some(b) = &cell.background {
+                        attrs.push(("background", s(b)));
+                    }
+                    if let Some(v) = &cell.valign {
+                        attrs.push(("verticalAlign", s(v)));
+                    }
+                    let td = element(txn, &tr, c as u32, tag, &attrs);
                     write_children(txn, &td, &cell.blocks);
                 }
             }

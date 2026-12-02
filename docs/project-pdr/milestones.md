@@ -104,6 +104,8 @@ Agreed on 2026-12-02: fix bugs first, then the Google Docs look and formatting, 
 - [x] Menu bar and Google-style toolbar; Google Docs defaults and shortcuts
 - [x] Font, size, superscript, subscript, line and paragraph spacing, indent, paint format, borderless tables, image resize, page breaks, page setup; all through `.docx`
 - [x] Find and replace, outline, word count, special characters, link bubble, list of shortcuts
-- [ ] Table of contents, suggesting mode, on-screen pages with headers and footers
+- [x] Print layout: sheets of paper on screen, text flowing onto the next one (2026-12-03)
+- [x] Table properties: line width and colour, cell fill, vertical alignment, column widths (dialog, drag, right-click menu); all through `.docx` (2026-12-03)
+- [ ] Table of contents, suggesting mode, headers, footers and page numbers
 
 Slides and Forms: not planned.

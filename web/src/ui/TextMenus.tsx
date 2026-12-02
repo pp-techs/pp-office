@@ -4,7 +4,7 @@ import type { Editor } from "@tiptap/react";
 import { useRef, useState } from "react";
 import { DEFAULT_LINE_HEIGHT, LINE_HEIGHTS, stepSize } from "../text/format";
 import { clearFormatting } from "../text/keys";
-import { keepFocus, MenuList, Popover, type Anchor, type MenuItem } from "./kit";
+import { ColorGrid, keepFocus, MenuList, Popover, type Anchor, type MenuItem } from "./kit";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 export const K = isMac ? "⌘" : "Ctrl+";
@@ -34,6 +34,9 @@ export interface DocActions {
   wordCount: () => void;
   specialChars: () => void;
   shortcuts: () => void;
+  tableProps: () => void;
+  paged: boolean;
+  togglePaged: () => void;
 }
 
 export const STYLES: { label: string; level: number }[] = [
@@ -86,11 +89,32 @@ export function spacingItems(editor: Editor, custom: () => void): MenuItem[] {
   ];
 }
 
-export function tableItems(editor: Editor): MenuItem[] {
+/** The fill colour of the cell at the caret (or the first selected one). */
+export function cellBackground(editor: Editor): string | null {
+  const a = editor.isActive("tableHeader") ? editor.getAttributes("tableHeader") : editor.getAttributes("tableCell");
+  return (a.background as string | undefined) ?? null;
+}
+
+export function tableItems(editor: Editor, onProps?: () => void): MenuItem[] {
   const c = () => editor.chain().focus();
   const inTable = editor.isActive("table");
   const borderless = !!editor.getAttributes("table").borderless;
   return [
+    ...(onProps ? [{ label: "Thuộc tính bảng…", disabled: !inTable, onClick: onProps }] : []),
+    {
+      label: "Màu nền ô",
+      disabled: !inTable,
+      render: (close: () => void) => (
+        <ColorGrid
+          value={cellBackground(editor)}
+          onPick={(color) => {
+            c().setCellAttribute("background", color).run();
+            close();
+          }}
+        />
+      ),
+    },
+    "sep",
     { label: "Thêm hàng phía trên", disabled: !inTable, onClick: () => c().addRowBefore().run() },
     { label: "Thêm hàng phía dưới", disabled: !inTable, onClick: () => c().addRowAfter().run() },
     { label: "Thêm cột bên trái", disabled: !inTable, onClick: () => c().addColumnBefore().run() },
@@ -161,6 +185,7 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
       label: "Xem",
       items: () => [
         { label: "Thu phóng", children: ZOOMS.map((z) => ({ label: `${z}%`, checked: a.zoom === z, onClick: () => a.setZoom(z) })) },
+        { label: "Bố cục in", checked: a.paged, onClick: a.togglePaged },
         { label: "Hiện dàn ý", checked: a.outline, onClick: a.toggleOutline },
         { label: "Nhận xét", onClick: a.comments },
         "sep",
@@ -214,7 +239,7 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
             { label: "Danh sách việc cần làm", hint: `${K}${SHIFT}9`, checked: e.isActive("taskList"), onClick: () => c().toggleTaskList().run() },
           ],
         },
-        { label: "Bảng", children: tableItems(e) },
+        { label: "Bảng", children: tableItems(e, a.tableProps) },
         { label: "Trích dẫn", checked: e.isActive("blockquote"), onClick: () => c().toggleBlockquote().run() },
         "sep",
         { label: "Xoá định dạng", hint: `${K}\\`, onClick: () => clearFormatting(e) },

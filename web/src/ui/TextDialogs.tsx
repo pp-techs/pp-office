@@ -1,11 +1,12 @@
-// Dialogs for the page and for paragraph spacing.
+// Dialogs for the page, paragraph spacing and tables.
 
+import { selectedRect } from "@tiptap/pm/tables";
 import type { Editor } from "@tiptap/react";
 import { useState } from "react";
-import { DEFAULT_LINE_HEIGHT } from "../text/format";
+import { columnWidths, DEFAULT_BORDER, DEFAULT_LINE_HEIGHT } from "../text/format";
 import { DEFAULT_PAGE, PAPERS, type PageSetup } from "../text/page";
 import { Dialog } from "./kit";
-import { paragraphAttrs } from "./TextMenus";
+import { cellBackground, paragraphAttrs } from "./TextMenus";
 
 const cm = (mm: number) => String(Math.round(mm * 100) / 1000).replace(".", ",");
 const mm = (text: string) => {
@@ -147,6 +148,102 @@ export function SpacingDialog({ editor, onClose }: { editor: Editor; onClose: ()
       {field("Giãn dòng (lần)", line, setLine, true)}
       {field("Trước đoạn (pt)", before, setBefore)}
       {field("Sau đoạn (pt)", after, setAfter)}
+    </Dialog>
+  );
+}
+
+const BORDER_WIDTHS = [0, 0.5, 1, 1.5, 2, 3, 4.5, 6];
+const PX_PER_CM = 96 / 2.54;
+
+/** Google Docs' table properties: lines, the cells' fill and alignment, column width. */
+export function TableDialog({ editor, onClose }: { editor: Editor; onClose: () => void }) {
+  const table = editor.getAttributes("table");
+  const cell = editor.isActive("tableHeader") ? editor.getAttributes("tableHeader") : editor.getAttributes("tableCell");
+  const [width, setWidth] = useState<number>(table.borderless ? 0 : ((table.borderWidth as number | null) ?? DEFAULT_BORDER.width));
+  const [color, setColor] = useState<string>((table.borderColor as string | null) ?? DEFAULT_BORDER.color);
+  const [fill, setFill] = useState<string | null>(cellBackground(editor));
+  const [valign, setValign] = useState<string>((cell.verticalAlign as string | null) ?? "top");
+  const column = (() => {
+    try {
+      const rect = selectedRect(editor.state);
+      return columnWidths(editor.view, rect.tableStart - 1)[rect.left] ?? null;
+    } catch {
+      return null;
+    }
+  })();
+  const cmText = (px: number) => String(Math.round((px / PX_PER_CM) * 100) / 100).replace(".", ",");
+  const [colText, setColText] = useState(column ? cmText(column) : "");
+  const colCm = parseFloat(colText.replace(",", "."));
+  const colOk = !colText || (Number.isFinite(colCm) && colCm >= 0.7 && colCm <= 100);
+  const save = () => {
+    if (!colOk) return;
+    onClose();
+    let chain = editor
+      .chain()
+      .focus()
+      .setTableBorders(width, color)
+      .setCellAttribute("background", fill)
+      .setCellAttribute("verticalAlign", valign === "top" ? null : valign);
+    if (column && colText && cmText(column) !== colText) chain = chain.setColumnWidth(colCm * PX_PER_CM);
+    chain.run();
+  };
+  return (
+    <Dialog
+      title="Thuộc tính bảng"
+      onClose={onClose}
+      width={400}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Huỷ
+          </button>
+          <button type="button" className="btn primary" disabled={!colOk} onClick={save}>
+            OK
+          </button>
+        </>
+      }
+    >
+      <div className="table-props">
+        <h3>Đường viền</h3>
+        <label className="field">
+          <span>Độ dày</span>
+          <select value={width} onChange={(e) => setWidth(Number(e.target.value))}>
+            {BORDER_WIDTHS.map((w) => (
+              <option key={w} value={w}>
+                {w === 0 ? "Không có viền" : `${String(w).replace(".", ",")} pt`}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>Màu viền</span>
+          <input type="color" value={color} disabled={width === 0} onChange={(e) => setColor(e.target.value)} />
+        </label>
+        <h3>Ô</h3>
+        <div className="field">
+          <span>Màu nền ô</span>
+          <div className="table-fill">
+            <input type="color" aria-label="Màu nền ô" value={fill ?? "#ffffff"} onChange={(e) => setFill(e.target.value)} />
+            <label className="radio">
+              <input type="checkbox" checked={!fill} onChange={(e) => setFill(e.target.checked ? null : "#f3f3f3")} /> Không có màu
+            </label>
+          </div>
+        </div>
+        <label className="field">
+          <span>Căn dọc</span>
+          <select value={valign} onChange={(e) => setValign(e.target.value)}>
+            <option value="top">Trên</option>
+            <option value="middle">Giữa</option>
+            <option value="bottom">Dưới</option>
+          </select>
+        </label>
+        {column != null && (
+          <label className="field">
+            <span>Độ rộng cột (cm)</span>
+            <input value={colText} inputMode="decimal" aria-invalid={!colOk} onChange={(e) => setColText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), save())} />
+          </label>
+        )}
+      </div>
     </Dialog>
   );
 }

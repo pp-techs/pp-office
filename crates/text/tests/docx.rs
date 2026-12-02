@@ -5,7 +5,7 @@ use std::io::Write;
 
 use base64::Engine;
 use pp_office_text::docx::{self, Image};
-use pp_office_text::model::{Block, Cell, Inline, Layout, ListKind, Marks, PageSetup};
+use pp_office_text::model::{Block, Cell, Inline, Layout, ListKind, Marks, PageSetup, TableLook};
 use pp_office_text::TextDoc;
 
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -230,7 +230,7 @@ fn formatting_survives_docx() {
         Block::Paragraph { align: Some("justify".into()), layout: layout.clone(), inlines: vec![Inline::Text("Hợp đồng".into(), styled.clone()), Inline::Text("2".into(), sup.clone())] },
         Block::PageBreak,
         Block::Image { src: "asset:abc123".into(), alt: None, title: None, width: Some(120), height: Some(80) },
-        Block::Table { rows: vec![vec![cell("a"), cell("b")]], borderless: true },
+        Block::Table { rows: vec![vec![cell("a"), cell("b")]], look: TableLook { borderless: true, ..TableLook::default() } },
         Block::paragraph(vec![Inline::Text("cuối".into(), Marks::default())]),
     ];
     let setup = PageSetup { width: 297.0, height: 210.0, top: 20.0, right: 15.0, bottom: 20.0, left: 30.0 };
@@ -267,7 +267,7 @@ fn reads_word_layout() {
     let bytes = package(&[("word/document.xml", document), ("word/styles.xml", styles)], &[]);
     let (blocks, page, report) = docx::import(&bytes, &mut store()).unwrap();
     assert!(report.is_empty(), "{report:?}");
-    assert!(matches!(&blocks[0], Block::Table { borderless: true, .. }), "{blocks:?}");
+    assert!(matches!(&blocks[0], Block::Table { look: TableLook { borderless: true, .. }, .. }), "{blocks:?}");
     let Block::Paragraph { layout, inlines, .. } = &blocks[1] else { panic!("{blocks:?}") };
     assert_eq!(layout, &Layout { line_height: Some(1.5), space_before: Some(6.0), space_after: Some(3.0), indent: Some(36.0) });
     let Inline::Text(_, m) = &inlines[0] else { panic!() };
@@ -317,4 +317,24 @@ fn reads_fonts_from_styles_and_theme() {
     let Inline::Text(_, m) = &inlines[0] else { panic!() };
     assert_eq!((m.font_size, m.bold, m.italic, m.highlight.as_deref(), m.color.as_deref()), (Some(11), true, true, None, Some("#1f3864")));
     assert_eq!((layout.space_before, layout.space_after), (Some(12.0), Some(0.0)));
+}
+
+/// Column widths, cell colours, vertical alignment and table lines reach Word and come back.
+#[test]
+fn table_look_survives_docx() {
+    let cell = |t: &str, w: u32| {
+        let mut c = Cell::new(false, vec![Block::paragraph(vec![Inline::Text(t.into(), Marks::default())])]);
+        c.width = vec![w];
+        c
+    };
+    let mut a = cell("a", 200);
+    a.background = Some("#fff2cc".into());
+    a.valign = Some("bottom".into());
+    let table = Block::Table { rows: vec![vec![a, cell("b", 100)], vec![cell("c", 200), cell("d", 100)]], look: TableLook { borderless: false, border_color: Some("#1155cc".into()), border_width: Some(2.0) } };
+    let (bytes, _) = docx::export("t", &[table.clone()], &PageSetup::default(), &images).unwrap();
+    if let Ok(dir) = std::env::var("PP_DOCX_OUT") {
+        std::fs::write(format!("{dir}/table.docx"), &bytes).unwrap();
+    }
+    let (back, _, _) = docx::import(&bytes, &mut store()).unwrap();
+    assert_eq!(back, vec![table]);
 }
