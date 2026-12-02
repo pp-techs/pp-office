@@ -114,6 +114,8 @@ pub struct CreateBody {
     name: Option<String>,
     /// `sheet` (the default) or `text`.
     kind: Option<String>,
+    /// First content of a text document.
+    markdown: Option<String>,
 }
 
 pub async fn create(State(app): State<App>, headers: HeaderMap, Query(q): Q, body: Option<Json<CreateBody>>) -> ApiResult<Json<Value>> {
@@ -130,7 +132,7 @@ pub async fn create(State(app): State<App>, headers: HeaderMap, Query(q): Q, bod
     let name = body.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| fallback.into());
     let created = match kind {
         Kind::Sheet => create_sheet(&app, &name, Doc::new(&name).map_err(internal)?),
-        Kind::Text => create_doc(&app, &name, Kind::Text, &TextDoc::new().snapshot()),
+        Kind::Text => create_doc(&app, &name, Kind::Text, &TextDoc::from_markdown(body.markdown.as_deref().unwrap_or("")).snapshot()),
     };
     Ok(Json(created.map_err(internal)?))
 }
@@ -216,6 +218,133 @@ pub async fn rename(State(app): State<App>, headers: HeaderMap, Path(id): Path<S
         .map_err(room_err)?
         .map_err(bad)?;
     Ok(Json(json!(app.store().meta(&id).map_err(internal)?)))
+}
+
+// ---- text documents: reading and editing as Markdown ----
+
+fn text_only(app: &App, id: &str) -> ApiResult<()> {
+    let meta = app.store().meta(id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "document not found".into()))?;
+    if meta.kind != Kind::Text {
+        return Err(bad("this document is not a text document"));
+    }
+    Ok(())
+}
+
+/// A text document for agents: Markdown, or top-level blocks with ids to edit by.
+pub fn text_content(s: &RoomState, format: &str) -> Result<Value, String> {
+    let doc = s.text()?;
+    let comments = doc.threads();
+    Ok(match format {
+        "markdown" | "md" => json!({"rev": s.rev(), "markdown": doc.markdown(), "comments": comments}),
+        "blocks" => {
+            let blocks: Vec<Value> = doc
+                .blocks_with_ids()
+                .into_iter()
+                .map(|(id, b)| json!({"id": id, "type": b.kind(), "markdown": pp_office_text::markdown::block_md(&b)}))
+                .collect();
+            json!({"rev": s.rev(), "blocks": blocks, "comments": comments})
+        }
+        other => return Err(format!("unknown format '{other}'; use 'markdown' or 'blocks'")),
+    })
+}
+
+pub async fn content(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Json<Value>> {
+    app.reader(&headers, &q, &id)?;
+    text_only(&app, &id)?;
+    let format = q.get("format").cloned().unwrap_or_else(|| "markdown".into());
+    Ok(Json(app.rooms.with(&id, move |s| text_content(s, &format)).await.map_err(room_err)?.map_err(bad)?))
+}
+
+#[derive(Deserialize)]
+pub struct EditBody {
+    edits: Vec<pp_office_text::Edit>,
+    /// Makes a retried request harmless: a key already applied is not applied again.
+    key: Option<String>,
+}
+
+/// Applies agent edits to a text document as one update through the room.
+pub fn apply_text_edits(s: &mut RoomState, author: &str, edits: &[pp_office_text::Edit], key: Option<&str>) -> Result<Value, String> {
+    if edits.is_empty() {
+        return Err("no edits".into());
+    }
+    let cid = key.map(|k| format!("api:{k}"));
+    if let Some(cid) = &cid {
+        if cid.len() > 200 {
+            return Err("key is longer than 190 characters".into());
+        }
+        if let Some(rev) = s.rev_of(cid)? {
+            return Ok(json!({"rev": rev, "repeated": true}));
+        }
+    }
+    let now = crate::store::now_ms();
+    let mut new_id = || format!("c{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    let update = pp_office_text::edit::update_for(s.text()?, edits, author, now, &mut new_id)?;
+    let Some(update) = update else { return Ok(json!({"rev": s.rev(), "changed": false})) };
+    let rev = s.submit_text(author, None, cid.as_deref(), &update).map_err(|e| e.to_string())?;
+    Ok(json!({"rev": rev, "changed": true}))
+}
+
+pub async fn edit_text(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, Json(body): Json<EditBody>) -> ApiResult<Json<Value>> {
+    let who = app.writer(&headers, &q, &id)?;
+    text_only(&app, &id)?;
+    let out = app
+        .rooms
+        .with(&id, move |s| apply_text_edits(s, &who.name, &body.edits, body.key.as_deref()))
+        .await
+        .map_err(room_err)?
+        .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    Ok(Json(out))
+}
+
+fn file_name(name: &str) -> String {
+    let n: String = name.chars().map(|c| if c.is_alphanumeric() || " -_.".contains(c) { c } else { '_' }).collect();
+    if n.trim().is_empty() {
+        "document".into()
+    } else {
+        n
+    }
+}
+
+fn attachment(mime: &str, name: &str, ext: &str, bytes: Vec<u8>) -> Response {
+    let file = file_name(name);
+    // ASCII fallback plus the UTF-8 name, so Vietnamese names survive.
+    let ascii: String = file.chars().map(|c| if c.is_ascii() { c } else { '_' }).collect();
+    let encoded: String = file.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    (
+        [
+            (header::CONTENT_TYPE, mime.to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{ascii}.{ext}\"; filename*=UTF-8''{encoded}.{ext}")),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+pub async fn export_md(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
+    app.reader(&headers, &q, &id)?;
+    text_only(&app, &id)?;
+    let name = app.store().meta(&id).map_err(internal)?.map(|m| m.name).unwrap_or_default();
+    let md = app.rooms.with(&id, |s| s.text().map(|d| d.markdown())).await.map_err(room_err)?.map_err(bad)?;
+    Ok(attachment("text/markdown; charset=utf-8", &name, "md", (md + "\n").into_bytes()))
+}
+
+/// Stored images as data URIs, so an exported page stands alone.
+fn inline_image(store: &Store, id: &str, src: &str) -> String {
+    use base64::Engine;
+    match src.strip_prefix("asset:").and_then(|h| store.asset(id, h).ok().flatten()) {
+        Some((mime, bytes)) => format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)),
+        None => src.to_string(),
+    }
+}
+
+pub async fn export_html(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
+    app.reader(&headers, &q, &id)?;
+    text_only(&app, &id)?;
+    let name = app.store().meta(&id).map_err(internal)?.map(|m| m.name).unwrap_or_default();
+    let blocks = app.rooms.with(&id, |s| s.text().map(|d| d.blocks())).await.map_err(room_err)?.map_err(bad)?;
+    let store = app.store().clone();
+    let page = pp_office_text::html::page(&name, &blocks, &|src| inline_image(&store, &id, src));
+    Ok(attachment("text/html; charset=utf-8", &name, "html", page.into_bytes()))
 }
 
 // ---- images of text documents ----

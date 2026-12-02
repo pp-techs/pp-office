@@ -59,6 +59,33 @@ fn tools() -> Value {
             }, "required": ["workbook", "ops"]}
         },
         {
+            "name": "list_documents",
+            "description": "List the text documents (word processing) with their ids.",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "create_document",
+            "description": "Create a text document, optionally with Markdown content. Returns its id.",
+            "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "markdown": {"type": "string"}}, "required": ["name"]}
+        },
+        {
+            "name": "read_document",
+            "description": "Read a text document. format 'markdown' (default) returns the whole document as Markdown; 'blocks' returns its top-level blocks, each with an id to use in edit_document, its type and its Markdown. Comment threads are included. People may be editing at the same time; this is the latest state.",
+            "inputSchema": {"type": "object", "properties": {
+                "document": {"type": "string", "description": "Document id"},
+                "format": {"type": "string", "enum": ["markdown", "blocks"]}
+            }, "required": ["document"]}
+        },
+        {
+            "name": "edit_document",
+            "description": "Edit a text document. All edits apply together or not at all, and people editing see them at once; nothing is locked. Content is Markdown (GitHub tables and task lists; <u> underline, <mark> highlight). Edits: {\"op\":\"append\",\"markdown\"}, {\"op\":\"insert\",\"after\":blockId|null (start),\"markdown\"}, {\"op\":\"replace\",\"block\":blockId,\"markdown\"}, {\"op\":\"delete\",\"block\":blockId}, {\"op\":\"replaceText\",\"find\",\"replace\",\"all\"?} (keeps formatting; best for small changes), {\"op\":\"comment\",\"find\",\"text\"} (comment on the first match), {\"op\":\"reply\",\"thread\",\"text\"}, {\"op\":\"resolve\",\"thread\",\"resolved\"?}. Block ids come from read_document with format 'blocks'; read again after replacing a block. Give a 'key' to make a retry safe.",
+            "inputSchema": {"type": "object", "properties": {
+                "document": {"type": "string"},
+                "edits": {"type": "array", "items": {"type": "object"}},
+                "key": {"type": "string", "description": "Idempotency key: the same key is applied once"}
+            }, "required": ["document", "edits"]}
+        },
+        {
             "name": "export_csv",
             "description": "A sheet as CSV text, as people see it.",
             "inputSchema": {"type": "object", "properties": {"workbook": {"type": "string"}, "sheet": {"type": "string", "description": "Sheet name; the first sheet when absent"}}, "required": ["workbook"]}
@@ -140,6 +167,35 @@ async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Val
             let author = who.name.clone();
             app.rooms.with(doc, move |s| api::apply_ops(s, &author, None, ops).map_err(|e| e.to_string())).await?
         }
+        "list_documents" => {
+            if !who.admin {
+                return Err("not allowed".into());
+            }
+            let docs: Vec<_> = app.rooms.store().list()?.into_iter().filter(|d| d.kind == crate::store::Kind::Text).collect();
+            Ok(json!(docs))
+        }
+        "create_document" => {
+            if !who.admin {
+                return Err("not allowed".into());
+            }
+            let name = arg(args, "name")?;
+            let md = args.get("markdown").and_then(|v| v.as_str()).unwrap_or("");
+            api::create_doc(app, name, crate::store::Kind::Text, &pp_office_text::TextDoc::from_markdown(md).snapshot())
+        }
+        "read_document" => {
+            let doc = arg(args, "document")?;
+            need_read(doc)?;
+            let format = args.get("format").and_then(|v| v.as_str()).unwrap_or("markdown").to_string();
+            app.rooms.with(doc, move |s| api::text_content(s, &format)).await?
+        }
+        "edit_document" => {
+            let doc = arg(args, "document")?;
+            need_write(doc)?;
+            let edits: Vec<pp_office_text::Edit> = serde_json::from_value(args.get("edits").cloned().unwrap_or(Value::Null)).map_err(|e| format!("invalid edits: {e}"))?;
+            let key = args.get("key").and_then(|v| v.as_str()).map(str::to_string);
+            let author = who.name.clone();
+            app.rooms.with(doc, move |s| api::apply_text_edits(s, &author, &edits, key.as_deref())).await?
+        }
         "export_csv" => {
             let doc = arg(args, "workbook")?;
             need_read(doc)?;
@@ -174,7 +230,7 @@ pub async fn handle(State(app): State<App>, headers: HeaderMap, Query(q): Query<
             "protocolVersion": params.get("protocolVersion").and_then(|v| v.as_str()).unwrap_or("2025-06-18"),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "pp-office", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": "Spreadsheets that people and agents edit together. Reads return the latest state; writes are atomic edits that everyone sees immediately. Nothing is ever locked."
+            "instructions": "Spreadsheets (workbooks) and text documents that people and agents edit together. Reads return the latest state; writes are atomic edits that everyone sees immediately. Nothing is ever locked. Text documents are read and written as Markdown."
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": tools()})),

@@ -1,0 +1,168 @@
+//! Markdown, the Yjs layout and server-side edits.
+
+use pp_office_text::model::{Block, Inline, ListKind, Marks};
+use pp_office_text::{Edit, TextDoc, TextRoom};
+
+const SAMPLE: &str = "# Kế hoạch quý
+
+Mục tiêu **quan trọng** nhất là *giữ* khách, xem [trang](https://example.com) và `mã`.\\
+Dòng sau ngắt dòng, ~~bỏ~~ <u>gạch chân</u> <mark>tô sáng</mark>.
+
+- Việc một
+- Việc hai
+  - Việc con
+
+3. Ba
+4. Bốn
+
+- [ ] Chưa làm
+- [x] Đã làm
+
+> Trích dẫn
+>
+> Đoạn hai
+
+```rust
+fn main() {}
+```
+
+---
+
+![Biểu đồ](asset:abc123 \"Tiêu đề\")
+
+| Tên | Số |
+| --- | --- |
+| An | 1 |
+| Bình | 2 |";
+
+#[test]
+fn markdown_survives_the_yjs_document() {
+    let doc = TextDoc::from_markdown(SAMPLE);
+    let out = doc.markdown();
+    assert_eq!(out, SAMPLE, "\n--- got ---\n{out}\n");
+    // And again from what came out.
+    assert_eq!(TextDoc::from_markdown(&out).markdown(), out);
+    let xml = doc.xml();
+    assert!(xml.contains("<heading level=\"1\">"), "{xml}");
+    assert!(xml.contains("<taskItem checked=\"true\">") || xml.contains("checked=\"true\""), "{xml}");
+}
+
+#[test]
+fn neighbouring_lists_stay_apart() {
+    let blocks = vec![
+        Block::List { kind: ListKind::Bullet, items: vec![pp_office_text::model::Item { checked: false, blocks: vec![Block::paragraph(vec![Inline::Text("a".into(), Marks::default())])] }] },
+        Block::List { kind: ListKind::Task, items: vec![pp_office_text::model::Item { checked: true, blocks: vec![Block::paragraph(vec![Inline::Text("b".into(), Marks::default())])] }] },
+        Block::List { kind: ListKind::Bullet, items: vec![pp_office_text::model::Item { checked: false, blocks: vec![Block::paragraph(vec![Inline::Text("c".into(), Marks::default())])] }] },
+        Block::List { kind: ListKind::Ordered(1), items: vec![pp_office_text::model::Item { checked: false, blocks: vec![Block::paragraph(vec![Inline::Text("d".into(), Marks::default())])] }] },
+        Block::List { kind: ListKind::Ordered(1), items: vec![pp_office_text::model::Item { checked: false, blocks: vec![Block::paragraph(vec![Inline::Text("e".into(), Marks::default())])] }] },
+    ];
+    let md = pp_office_text::markdown::blocks_md(&blocks);
+    assert_eq!(md, "- a\n\n* [x] b\n\n- c\n\n1. d\n\n1) e");
+    assert_eq!(pp_office_text::markdown::parse(&md), blocks);
+}
+
+#[test]
+fn formatting_does_not_spill_into_the_next_run() {
+    let doc = TextDoc::from_markdown("a **b** c");
+    let blocks = doc.blocks();
+    let Block::Paragraph { inlines, .. } = &blocks[0] else { panic!("{blocks:?}") };
+    assert_eq!(
+        inlines,
+        &vec![
+            Inline::Text("a ".into(), Marks::default()),
+            Inline::Text("b".into(), Marks { bold: true, ..Marks::default() }),
+            Inline::Text(" c".into(), Marks::default()),
+        ]
+    );
+}
+
+#[test]
+fn invalid_shapes_are_made_valid() {
+    // A list item that starts with an image and an empty quote.
+    let doc = TextDoc::from_markdown("- ![x](asset:1)\n\n>\n");
+    let blocks = doc.blocks();
+    let Block::List { kind: ListKind::Bullet, items } = &blocks[0] else { panic!("{blocks:?}") };
+    assert!(matches!(items[0].blocks[0], Block::Paragraph { .. }), "{blocks:?}");
+    assert!(matches!(&blocks[1], Block::Quote(inner) if !inner.is_empty()), "{blocks:?}");
+}
+
+fn ids() -> impl FnMut() -> String {
+    let mut n = 0;
+    move || {
+        n += 1;
+        format!("c{n}")
+    }
+}
+
+fn edit(room: &mut TextRoom, edits: Vec<Edit>) -> Result<Option<u64>, String> {
+    let update = pp_office_text::edit::update_for(&room.doc, &edits, "Trợ lý", 1_700_000_000_000, &mut ids())?;
+    match update {
+        Some(u) => room.submit(&u).map_err(|e| e.to_string()),
+        None => Ok(None),
+    }
+}
+
+#[test]
+fn agent_edits() {
+    let mut room = TextRoom::new(TextDoc::from_markdown("# Tiêu đề\n\nĐoạn một.\n\nĐoạn hai."), 0);
+    let ids0: Vec<String> = room.doc.blocks_with_ids().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(ids0.len(), 3);
+
+    edit(&mut room, vec![Edit::Append { markdown: "Cuối **cùng**.".into() }]).unwrap();
+    edit(&mut room, vec![Edit::Insert { after: Some(ids0[0].clone()), markdown: "> Chèn".into() }]).unwrap();
+    edit(&mut room, vec![Edit::Replace { block: ids0[2].clone(), markdown: "- a\n- b".into() }]).unwrap();
+    edit(&mut room, vec![Edit::ReplaceText { find: "Đoạn".into(), replace: "Phần".into(), all: true }]).unwrap();
+    assert_eq!(room.doc.markdown(), "# Tiêu đề\n\n> Chèn\n\nPhần một.\n\n- a\n- b\n\nCuối **cùng**.");
+
+    // Ids of untouched blocks stay; a replaced block's id is gone.
+    let now: Vec<String> = room.doc.blocks_with_ids().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(now[0], ids0[0]);
+    assert_eq!(now[2], ids0[1]);
+    let err = edit(&mut room, vec![Edit::Delete { block: ids0[2].clone() }]).unwrap_err();
+    assert!(err.contains("no block"), "{err}");
+
+    // A failing edit leaves the others undone too.
+    let rev = room.rev;
+    let err = edit(&mut room, vec![Edit::Delete { block: now[0].clone() }, Edit::ReplaceText { find: "không có".into(), replace: "x".into(), all: false }]).unwrap_err();
+    assert!(err.starts_with("edit 2:"), "{err}");
+    assert_eq!(room.rev, rev);
+    assert!(room.doc.markdown().starts_with("# Tiêu đề"));
+
+    // Formatting kept by a replacement inside a bold run.
+    edit(&mut room, vec![Edit::ReplaceText { find: "cùng".into(), replace: "hết".into(), all: false }]).unwrap();
+    assert!(room.doc.markdown().ends_with("Cuối **hết**."), "{}", room.doc.markdown());
+    edit(&mut room, vec![Edit::Delete { block: now[0].clone() }]).unwrap();
+    assert!(!room.doc.markdown().contains("Tiêu đề"));
+}
+
+#[test]
+fn agent_comments() {
+    let mut room = TextRoom::new(TextDoc::from_markdown("Doanh thu tăng mạnh trong quý."), 0);
+    edit(&mut room, vec![Edit::Comment { find: "tăng mạnh".into(), text: "Nguồn số liệu?".into() }]).unwrap();
+    let threads = room.doc.threads();
+    assert_eq!(threads.len(), 1);
+    let t = &threads[0];
+    assert_eq!((t.quote.as_str(), t.author.as_str(), t.resolved), ("tăng mạnh", "Trợ lý", false));
+    assert_eq!(t.messages[0].text, "Nguồn số liệu?");
+    let Block::Paragraph { inlines, .. } = &room.doc.blocks()[0] else { panic!() };
+    assert!(inlines.iter().any(|i| matches!(i, Inline::Text(s, m) if s == "tăng mạnh" && m.comment.as_deref() == Some(t.id.as_str()))), "{inlines:?}");
+
+    edit(&mut room, vec![Edit::Reply { thread: t.id.clone(), text: "Báo cáo tháng 9".into() }, Edit::Resolve { thread: t.id.clone(), resolved: true }]).unwrap();
+    let t = &room.doc.threads()[0];
+    assert_eq!(t.messages.len(), 2);
+    assert!(t.resolved);
+    // Comments do not show in Markdown.
+    assert_eq!(room.doc.markdown(), "Doanh thu tăng mạnh trong quý.");
+}
+
+#[test]
+fn html_export_escapes_and_drops_script_links() {
+    let doc = TextDoc::from_markdown("<script>x</script>\n\n[a](javascript:alert(1)) **b**\n\n![i](asset:h)");
+    let html = pp_office_text::html::page("T <1>", &doc.blocks(), &|src| src.replace("asset:", "data:image/png;base64,"));
+    assert!(!html.contains("<script>"), "{html}");
+    assert!(!html.contains("href=\"javascript"), "{html}");
+    assert!(html.contains("&lt;script&gt;"), "{html}");
+    assert!(html.contains("<strong>b</strong>"));
+    assert!(html.contains("src=\"data:image/png;base64,h\""));
+    assert!(html.contains("<title>T &lt;1&gt;</title>"));
+}

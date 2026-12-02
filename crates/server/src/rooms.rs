@@ -164,6 +164,21 @@ impl RoomState {
         }
     }
 
+    pub fn text(&self) -> Result<&TextDoc, String> {
+        match &self.content {
+            Content::Text(room) => Ok(&room.doc),
+            _ => Err("this document is not a text document".into()),
+        }
+    }
+
+    /// The revision a client id was given, if it has been seen (here or in the log).
+    pub fn rev_of(&self, cid: &str) -> Result<Option<u64>, String> {
+        if let Some(rev) = self.seen.get(cid) {
+            return Ok(Some(*rev));
+        }
+        self.store.rev_of_cid(&self.id, cid)
+    }
+
     pub fn rev(&self) -> u64 {
         self.content.rev()
     }

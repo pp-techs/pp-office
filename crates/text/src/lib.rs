@@ -6,6 +6,15 @@
 //! job is the same as for workbooks: give every update a revision and write it
 //! down before anybody hears about it.
 
+pub mod edit;
+pub mod html;
+pub mod markdown;
+pub mod model;
+pub mod yjs;
+
+pub use edit::{Edit, Message, Thread};
+pub use model::Block;
+
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{Doc, GetString, ReadTxn, StateVector, Transact, Update};
@@ -83,6 +92,44 @@ impl TextDoc {
     /// The underlying Yrs document, for reading and for server-side edits.
     pub fn yrs(&self) -> &Doc {
         &self.doc
+    }
+
+    /// A new document holding `blocks`.
+    pub fn from_blocks(blocks: Vec<Block>) -> TextDoc {
+        let text = TextDoc::new();
+        let fragment = text.doc.get_or_insert_xml_fragment(FIELD);
+        yjs::write(&mut text.doc.transact_mut(), &fragment, 0, blocks);
+        text
+    }
+
+    pub fn from_markdown(md: &str) -> TextDoc {
+        TextDoc::from_blocks(markdown::parse(md))
+    }
+
+    /// The top-level blocks with their ids.
+    pub fn blocks_with_ids(&self) -> Vec<(String, Block)> {
+        let txn = self.doc.transact();
+        match txn.get_xml_fragment(FIELD) {
+            Some(fragment) => yjs::read(&txn, &fragment),
+            None => vec![],
+        }
+    }
+
+    pub fn blocks(&self) -> Vec<Block> {
+        self.blocks_with_ids().into_iter().map(|(_, b)| b).collect()
+    }
+
+    pub fn markdown(&self) -> String {
+        markdown::blocks_md(&self.blocks())
+    }
+
+    /// Comment threads, oldest first.
+    pub fn threads(&self) -> Vec<Thread> {
+        let txn = self.doc.transact();
+        match txn.get_map("comments") {
+            Some(comments) => edit::read_threads(&txn, &comments),
+            None => vec![],
+        }
     }
 }
 
