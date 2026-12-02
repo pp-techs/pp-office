@@ -37,7 +37,7 @@ _Avoid_: Pagination (for the stored document)
 The other way to see a text document (Xem › Bố cục in off, and on phones): one continuous sheet, no page boundaries on screen.
 
 **Page setup**:
-The paper size, orientation and margins a text document is printed and exported with.
+The paper size, orientation, margins and page colour a text document is printed and exported with.
 
 **Page break**:
 A mark in a text document that starts a new page when printed or exported.

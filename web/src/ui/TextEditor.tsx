@@ -16,6 +16,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import { Dialog, keepFocus, MenuList, Popover, Prompt, type Anchor } from "./kit";
 import { PageSetupDialog, SpacingDialog, TableDialog } from "./TextDialogs";
 import { DocMenuBar, tableItems, type DocActions } from "./TextMenus";
+import { Ruler } from "./TextRuler";
 import { TextToolbar } from "./TextToolbar";
 import { FindBar, LinkBubble, OutlinePanel, ShortcutsDialog, SpecialCharsDialog, WordCountDialog } from "./TextTools";
 
@@ -173,6 +174,9 @@ function Writer({
   const [pagedChoice, togglePaged] = useLocalFlag("pp-doc-paged", true);
   const narrow = useNarrow();
   const paged = pagedChoice && !narrow;
+  const [rulerChoice, toggleRuler] = useLocalFlag("pp-doc-ruler", true);
+  const ruler = rulerChoice && !narrow;
+  const sheet = useRef<HTMLDivElement>(null);
   const [cellMenu, setCellMenu] = useState<Anchor | null>(null);
   useEffect(() => watchPage(session.doc, setPage), [session]);
 
@@ -379,6 +383,8 @@ function Writer({
         tableProps: () => setDialog({ kind: "table" }),
         paged: pagedChoice,
         togglePaged,
+        ruler: rulerChoice,
+        toggleRuler,
       }
     : null;
 
@@ -502,15 +508,28 @@ function Writer({
       <div className="main">
         {outline && editor && <OutlinePanel editor={editor} onClose={toggleOutline} />}
         {find && editor && <FindBar key="find" editor={editor} replace={find.replace} focusKey={find.n} onClose={() => setFind(null)} />}
-        <div className="doc-scroll" onMouseDown={(e) => e.target === e.currentTarget && editor?.commands.focus("end")} onContextMenu={tableMenu}>
-          <div
-            className={`doc-page${paged ? " paged" : ""}`}
-            style={{ width: px(page.width), padding: `${px(page.top)}px ${px(page.right)}px ${px(page.bottom)}px ${px(page.left)}px`, zoom: zoom / 100 }}
-          >
-            <EditorContent editor={editor} />
-            <OpenComments session={session} />
+        <div className="doc-col">
+          {ruler && editor && editable && <Ruler editor={editor} page={page} sheet={sheet} onPage={(next) => writePage(session.doc, next)} />}
+          <div className="doc-scroll" onMouseDown={(e) => e.target === e.currentTarget && editor?.commands.focus("end")} onContextMenu={tableMenu}>
+            <div
+              ref={sheet}
+              className={`doc-page${paged ? " paged" : ""}`}
+              style={{
+                // The paper inside the border: text width plus the margins.
+                width: px(page.width - page.left - page.right),
+                padding: `${px(page.top)}px ${px(page.right)}px ${px(page.bottom)}px ${px(page.left)}px`,
+                zoom: zoom / 100,
+                background: page.color ?? undefined,
+              }}
+            >
+              <EditorContent editor={editor} />
+              <OpenComments session={session} />
+            </div>
+            <style>
+              {`@page{size:${page.width}mm ${page.height}mm;margin:${page.top}mm ${page.right}mm ${page.bottom}mm ${page.left}mm}` +
+                (page.color ? `@media print{html,body,.doc-scroll,.doc-page{background:${page.color}!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}}` : "")}
+            </style>
           </div>
-          <style>{`@page{size:${page.width}mm ${page.height}mm;margin:${page.top}mm ${page.right}mm ${page.bottom}mm ${page.left}mm}`}</style>
         </div>
         {panel === "comments" && editor && (
           <CommentsPanel session={session} editor={editor} me={user.name} active={activeComment} onActive={setActiveComment} onClose={() => setPanel(null)} onAdd={openComment} />

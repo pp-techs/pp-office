@@ -182,10 +182,12 @@ fn formatting_survives_the_yjs_document() {
     ];
     let doc = TextDoc::from_blocks(blocks.clone());
     assert_eq!(doc.blocks(), blocks);
-    let setup = PageSetup { width: 216.0, height: 279.0, ..PageSetup::default() };
+    let setup = PageSetup { width: 216.0, height: 279.0, color: Some("#fff2cc".into()), ..PageSetup::default() };
     doc.set_page(&setup);
     assert_eq!(TextDoc::from_snapshot(&doc.snapshot()).unwrap().page(), setup);
     assert_eq!(TextDoc::new().page(), PageSetup::default());
+    let html = pp_office_text::html::page("t", &doc.blocks(), &doc.page(), &|s| s.to_string());
+    assert!(html.contains("html{background:#fff2cc;") && html.contains("size:216mm 279mm"), "{html}");
     let md = doc.markdown();
     assert!(md.contains("<!-- page break -->") && md.contains("<sub>x</sub>"), "{md}");
     assert_eq!(TextDoc::from_markdown(&md).blocks()[2], Block::PageBreak);

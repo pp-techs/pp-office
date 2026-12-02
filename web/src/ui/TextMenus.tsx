@@ -37,6 +37,8 @@ export interface DocActions {
   tableProps: () => void;
   paged: boolean;
   togglePaged: () => void;
+  ruler: boolean;
+  toggleRuler: () => void;
 }
 
 export const STYLES: { label: string; level: number }[] = [
@@ -186,6 +188,7 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
       items: () => [
         { label: "Thu phóng", children: ZOOMS.map((z) => ({ label: `${z}%`, checked: a.zoom === z, onClick: () => a.setZoom(z) })) },
         { label: "Bố cục in", checked: a.paged, onClick: a.togglePaged },
+        { label: "Hiện thước kẻ", checked: a.ruler, onClick: a.toggleRuler },
         { label: "Hiện dàn ý", checked: a.outline, onClick: a.toggleOutline },
         { label: "Nhận xét", onClick: a.comments },
         "sep",

@@ -52,7 +52,7 @@ impl Layout {
     }
 }
 
-/// Paper and margins for printing and export. Lengths in millimetres.
+/// Paper, margins and page colour for printing and export. Lengths in millimetres.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PageSetup {
     pub width: f64,
@@ -61,12 +61,14 @@ pub struct PageSetup {
     pub right: f64,
     pub bottom: f64,
     pub left: f64,
+    /// `#rrggbb`; none is white.
+    pub color: Option<String>,
 }
 
 impl Default for PageSetup {
     /// A4 with one-inch margins, as Google Docs starts.
     fn default() -> Self {
-        PageSetup { width: 210.0, height: 297.0, top: 25.4, right: 25.4, bottom: 25.4, left: 25.4 }
+        PageSetup { width: 210.0, height: 297.0, top: 25.4, right: 25.4, bottom: 25.4, left: 25.4, color: None }
     }
 }
 

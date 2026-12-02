@@ -151,6 +151,10 @@ impl TextDoc {
         if setup.width < 50.0 || setup.height < 50.0 {
             return model::PageSetup::default();
         }
+        setup.color = match map.get(&txn, "color") {
+            Some(Out::Any(Any::String(s))) => model::hex_color(&s).filter(|c| c != "#ffffff"),
+            _ => None,
+        };
         setup
     }
 
@@ -161,6 +165,9 @@ impl TextDoc {
         let mut txn = self.doc.transact_mut();
         for (key, v) in [("width", setup.width), ("height", setup.height), ("top", setup.top), ("right", setup.right), ("bottom", setup.bottom), ("left", setup.left)] {
             map.insert(&mut txn, key, Any::Number(yrs::Number::Float(v)));
+        }
+        if let Some(c) = &setup.color {
+            map.insert(&mut txn, "color", Any::String(c.as_str().into()));
         }
     }
 

@@ -233,7 +233,7 @@ fn formatting_survives_docx() {
         Block::Table { rows: vec![vec![cell("a"), cell("b")]], look: TableLook { borderless: true, ..TableLook::default() } },
         Block::paragraph(vec![Inline::Text("cuối".into(), Marks::default())]),
     ];
-    let setup = PageSetup { width: 297.0, height: 210.0, top: 20.0, right: 15.0, bottom: 20.0, left: 30.0 };
+    let setup = PageSetup { width: 297.0, height: 210.0, top: 20.0, right: 15.0, bottom: 20.0, left: 30.0, color: Some("#d9ead3".into()) };
     let (bytes, report) = docx::export("f", &blocks, &setup, &images).unwrap();
     assert!(report.is_empty(), "{report:?}");
     if let Ok(dir) = std::env::var("PP_DOCX_OUT") {

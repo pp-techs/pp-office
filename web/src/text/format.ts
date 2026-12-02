@@ -23,6 +23,8 @@ declare module "@tiptap/core" {
       setSpacing: (side: "spaceBefore" | "spaceAfter", value: number | null) => ReturnType;
       /** Moves paragraphs in or out by one step (36pt); lists nest instead. */
       indent: (direction: 1 | -1) => ReturnType;
+      /** The left indent of the selected paragraphs, in points; null or 0 removes it. */
+      setIndent: (pt: number | null) => ReturnType;
     };
     pageBreak: {
       setPageBreak: () => ReturnType;
@@ -147,6 +149,7 @@ export const ParagraphLayout = Extension.create({
     return {
       setLineHeight: (value) => each(() => ({ lineHeight: value })),
       setSpacing: (side, value) => each(() => ({ [side]: value })),
+      setIndent: (pt) => each(() => ({ indent: pt && pt > 0 ? Math.round(pt * 10) / 10 : null })),
       indent:
         (direction) =>
         ({ editor, ...props }) => {

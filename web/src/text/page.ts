@@ -1,5 +1,6 @@
-// Paper and margins, kept in the document's `page` map (millimetres) so the
-// server prints and exports with them (crates/text/src/lib.rs `TextDoc::page`).
+// Paper, margins (millimetres) and page colour, kept in the document's `page`
+// map so the server prints and exports with them (crates/text/src/lib.rs
+// `TextDoc::page`).
 
 import type * as Y from "yjs";
 
@@ -10,9 +11,17 @@ export interface PageSetup {
   right: number;
   bottom: number;
   left: number;
+  /** `#rrggbb`; null is white. */
+  color: string | null;
 }
 
-export const DEFAULT_PAGE: PageSetup = { width: 210, height: 297, top: 25.4, right: 25.4, bottom: 25.4, left: 25.4 };
+export const DEFAULT_PAGE: PageSetup = { width: 210, height: 297, top: 25.4, right: 25.4, bottom: 25.4, left: 25.4, color: null };
+
+/** Paper a person can type in, in millimetres. */
+export const PAPER_MIN = 50;
+export const PAPER_MAX = 1000;
+/** The narrowest the text between the margins may get. */
+export const MIN_TEXT = 20;
 
 export const PAPERS: { label: string; width: number; height: number }[] = [
   { label: "A4 (21 × 29,7 cm)", width: 210, height: 297 },
@@ -25,24 +34,30 @@ export const PAPERS: { label: string; width: number; height: number }[] = [
 const KEYS = ["width", "height", "top", "right", "bottom", "left"] as const;
 
 export function readPage(doc: Y.Doc): PageSetup {
-  const map = doc.getMap<number>("page");
+  const map = doc.getMap<unknown>("page");
   const out = { ...DEFAULT_PAGE };
   for (const k of KEYS) {
     const v = map.get(k);
     if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 2000) out[k] = v;
   }
-  return out.width < 50 || out.height < 50 ? { ...DEFAULT_PAGE } : out;
+  if (out.width < 50 || out.height < 50) return { ...DEFAULT_PAGE };
+  const c = map.get("color");
+  out.color = typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) && c.toLowerCase() !== "#ffffff" ? c.toLowerCase() : null;
+  return out;
 }
 
 export function writePage(doc: Y.Doc, setup: PageSetup) {
-  const map = doc.getMap<number>("page");
+  const map = doc.getMap<unknown>("page");
   doc.transact(() => {
     for (const k of KEYS) if (map.get(k) !== setup[k]) map.set(k, setup[k]);
+    const c = setup.color && setup.color.toLowerCase() !== "#ffffff" ? setup.color.toLowerCase() : null;
+    if (c && map.get("color") !== c) map.set("color", c);
+    else if (!c && map.has("color")) map.delete("color");
   });
 }
 
 export function watchPage(doc: Y.Doc, onChange: (setup: PageSetup) => void) {
-  const map = doc.getMap<number>("page");
+  const map = doc.getMap<unknown>("page");
   const fire = () => onChange(readPage(doc));
   fire();
   map.observe(fire);

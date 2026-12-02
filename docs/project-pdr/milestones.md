@@ -106,6 +106,7 @@ Agreed on 2026-12-02: fix bugs first, then the Google Docs look and formatting, 
 - [x] Find and replace, outline, word count, special characters, link bubble, list of shortcuts
 - [x] Print layout: sheets of paper on screen, text flowing onto the next one (2026-12-03)
 - [x] Table properties: line width and colour, cell fill, vertical alignment, column widths (dialog, drag, right-click menu); all through `.docx` (2026-12-03)
+- [x] Page size typed in, page colour, a ruler for the margins and indent (2026-12-03)
 - [ ] Table of contents, suggesting mode, headers, footers and page numbers
 
 Slides and Forms: not planned.

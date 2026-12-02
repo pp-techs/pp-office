@@ -193,3 +193,81 @@ test("right-click in a table opens the table menu", async ({ browser, page }) =>
   await a.getByRole("menuitem", { name: "Thuộc tính bảng…" }).click();
   await expect(a.getByRole("dialog", { name: "Thuộc tính bảng" })).toBeVisible();
 });
+
+test("page setup: a paper size typed in and a page colour reach the export", async ({ browser, page }) => {
+  const id = await newDoc(page, "x", "Thư mời");
+  const a = await open(browser, id, "An");
+  await menu(a, "Tệp", "Thiết lập trang");
+  const dialog = a.getByRole("dialog", { name: "Thiết lập trang" });
+  await dialog.getByLabel("Khổ giấy").selectOption({ label: "Tuỳ chỉnh" });
+  await dialog.getByLabel("Rộng").fill("15");
+  await dialog.getByLabel("Cao").fill("20");
+  await dialog.getByLabel("Màu trang").fill("#fff2cc");
+  await dialog.getByRole("button", { name: "OK" }).click();
+  const sheet = a.locator(".doc-page");
+  await expect(sheet).toHaveCSS("background-color", "rgb(255, 242, 204)");
+  expect((await sheet.boundingBox())!.width).toBeCloseTo(150 * MM + 2 * BORDER, 0);
+  expect((await sheet.boundingBox())!.height).toBeCloseTo(200 * MM + 2 * BORDER, 0);
+  await saved(a);
+  const html = await (await a.request.get(`/api/docs/${id}/export.html`)).text();
+  expect(html).toContain("size:150mm 200mm");
+  expect(html).toContain("html{background:#fff2cc;");
+  // Too small a paper is refused.
+  await menu(a, "Tệp", "Thiết lập trang");
+  await expect(dialog.getByLabel("Khổ giấy")).toHaveValue("-1");
+  await expect(dialog.getByLabel("Rộng")).toHaveValue("15");
+  await dialog.getByLabel("Rộng").fill("3");
+  await expect(dialog.getByRole("button", { name: "OK" })).toBeDisabled();
+  // White again.
+  await dialog.getByRole("button", { name: "Trắng" }).click();
+  await dialog.getByLabel("Khổ giấy").selectOption({ label: "A4 (21 × 29,7 cm)" });
+  await dialog.getByRole("button", { name: "OK" }).click();
+  await expect(sheet).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await saved(a);
+  expect(await (await a.request.get(`/api/docs/${id}/export.html`)).text()).not.toContain("html{background");
+});
+
+test("the ruler drags the page margins and the paragraph's indent", async ({ browser, page }) => {
+  const id = await newDoc(page, "x", "Đoạn một\n\nĐoạn hai");
+  const a = await open(browser, id, "An");
+  const drag = async (name: string, dx: number) => {
+    const box = (await a.getByRole("slider", { name, exact: true }).boundingBox())!;
+    const x = box.x + box.width / 2;
+    // Below the indent marker, which sits on the margin's top half.
+    const y = box.y + box.height * 0.75;
+    await a.mouse.move(x, y);
+    await a.mouse.down();
+    await a.mouse.move(x + dx / 2, y, { steps: 3 });
+    await expect(a.locator(".ruler-guide")).toBeVisible();
+    await a.mouse.move(x + dx, y, { steps: 3 });
+    await a.mouse.up();
+  };
+  const left = a.getByRole("slider", { name: "Lề trái", exact: true });
+  await expect(left).toHaveAttribute("aria-valuetext", "2,5 cm");
+  // One centimetre to the right: whole millimetres.
+  await drag("Lề trái", 10 * MM);
+  await expect(left).toHaveAttribute("aria-valuetext", "3,5 cm");
+  await expect(a.locator(".doc-page")).toHaveCSS("padding-left", "132.283px"); // 35mm
+  // The ruler stays lined up with the sheet's text.
+  const text = (await body(a).boundingBox())!;
+  const handle = (await left.boundingBox())!;
+  expect(handle.x + handle.width / 2).toBeCloseTo(text.x, 0);
+  // The indent of the paragraph at the caret, two centimetres in.
+  await body(a).getByText("Đoạn hai").click();
+  await drag("Thụt lề trái", 20 * MM);
+  await expect(body(a).locator("p").nth(1)).toHaveCSS("margin-left", "75.6px"); // 56.7pt: points kept to a tenth
+  await expect(body(a).locator("p").first()).toHaveCSS("margin-left", "0px");
+  // Typing goes on in the paragraph.
+  await a.keyboard.type("!");
+  await expect(body(a).locator("p").nth(1)).toHaveText(/!/);
+  // From the keyboard: a quarter centimetre a press.
+  await a.getByRole("slider", { name: "Lề phải" }).focus();
+  await a.keyboard.press("ArrowLeft");
+  await expect(a.getByRole("slider", { name: "Lề phải" })).toHaveAttribute("aria-valuetext", "2,8 cm");
+  await saved(a);
+  const html = await (await a.request.get(`/api/docs/${id}/export.html`)).text();
+  expect(html).toContain("margin:25.4mm 27.9mm 25.4mm 35mm");
+  // The ruler can be hidden.
+  await menu(a, "Xem", "Hiện thước kẻ");
+  await expect(left).toHaveCount(0);
+});

@@ -506,12 +506,15 @@ pub fn export(title: &str, blocks: &[Block], setup: &PageSetup, image: &dyn Fn(&
         tw(setup.bottom),
         tw(setup.left)
     );
+    // Word shows a page colour only when its settings say to.
+    let background = setup.color.as_deref().map(|c| format!("<w:background w:color=\"{}\"/>", c.trim_start_matches('#').to_ascii_uppercase())).unwrap_or_default();
     let document = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{WP}" xmlns:a="{A}" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>{}{sect}</w:body></w:document>"#,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{WP}" xmlns:a="{A}" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">{background}<w:body>{}{sect}</w:body></w:document>"#,
         w.body
     );
+    let settings = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="{W}">{}</w:settings>"#, if setup.color.is_some() { "<w:displayBackgroundShape/>" } else { "" });
     let mut rels = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>"#
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>"#
     );
     for (id, kind, target, external) in &w.rels {
         let mode = if *external { " TargetMode=\"External\"" } else { "" };
@@ -522,7 +525,7 @@ pub fn export(title: &str, blocks: &[Block], setup: &PageSetup, image: &dyn Fn(&
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{}</dc:title></cp:coreProperties>"#,
         esc(title)
     );
-    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>"#;
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>"#;
     let package_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>"#;
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -537,6 +540,7 @@ pub fn export(title: &str, blocks: &[Block], setup: &PageSetup, image: &dyn Fn(&
     put("word/document.xml", document.as_bytes())?;
     put("word/styles.xml", STYLES.as_bytes())?;
     put("word/numbering.xml", numbering(&w.nums).as_bytes())?;
+    put("word/settings.xml", settings.as_bytes())?;
     put("word/_rels/document.xml.rels", rels.as_bytes())?;
     for (name, bytes) in &w.media {
         put(&format!("word/media/{name}"), bytes)?;
@@ -1242,6 +1246,7 @@ fn page_setup(sect: Node) -> Option<PageSetup> {
         right: mm(mar, "right").unwrap_or(d.right),
         bottom: mm(mar, "bottom").map(f64::abs).unwrap_or(d.bottom),
         left: mm(mar, "left").unwrap_or(d.left),
+        color: None,
     };
     (setup.width > 50.0 && setup.height > 50.0).then_some(setup)
 }
@@ -1492,7 +1497,8 @@ pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, Str
     reader.pieces(body, &mut pieces);
     let numbering = std::mem::take(&mut reader.numbering);
     let mut report = std::mem::take(&mut reader.report);
-    let page = reader.page.clone().unwrap_or_default();
+    let mut page = reader.page.clone().unwrap_or_default();
+    page.color = doc.root_element().children().find(|n| is_w(n, "background")).and_then(|b| wattr(b, "color")).filter(|c| !c.eq_ignore_ascii_case("auto")).and_then(hex_color).filter(|c| c != "#ffffff");
     let blocks = assemble(pieces, &numbering);
     if has_header {
         report.add("page headers");

@@ -1476,8 +1476,16 @@ kbd {
   justify-content: space-between;
 }
 
+.doc-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .doc-scroll {
   flex: 1;
+  min-height: 0;
   min-width: 0;
   overflow: auto;
   background: var(--bg);
@@ -1485,7 +1493,7 @@ kbd {
 }
 
 .doc-page {
-  box-sizing: border-box;
+  box-sizing: content-box;
   max-width: none;
   min-height: calc(100% - 20px);
   margin: 0 auto;
@@ -1792,6 +1800,93 @@ kbd {
   outline: 2px solid var(--select);
 }
 
+/* The ruler (TextRuler.tsx): lined up with the sheet below it. */
+.ruler-bar {
+  position: relative;
+  flex: none;
+  height: 24px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+  user-select: none;
+}
+
+.ruler {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  background: #fff;
+  font: 10px/1 Inter, system-ui, sans-serif;
+  color: #5f6368;
+}
+
+.ruler-margin {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #dadce0;
+}
+
+.ruler-tick {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 3px;
+  transform: translateY(-50%);
+  background: #9aa0a6;
+}
+
+.ruler-tick.half {
+  height: 6px;
+}
+
+.ruler-num {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.ruler-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  margin-left: -4px;
+  cursor: ew-resize;
+  z-index: 2;
+}
+
+.ruler-handle:focus-visible {
+  outline: 2px solid var(--select);
+}
+
+/* The indent: a blue triangle pointing down, as in Google Docs. */
+.ruler-handle.indent {
+  bottom: auto;
+  height: 8px;
+  width: 11px;
+  margin-left: -5px;
+}
+
+.ruler-handle.indent::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-left: 5.5px solid transparent;
+  border-right: 5.5px solid transparent;
+  border-top: 7px solid var(--select);
+}
+
+.ruler-guide {
+  position: fixed;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dashed var(--select);
+  pointer-events: none;
+  z-index: 30;
+}
+
 /* Print layout: sheets of paper with a grey band between them (pages.ts). */
 .doc-page.paged {
   min-height: 0;
@@ -2045,6 +2140,7 @@ kbd {
   }
   .doc-app .titlebar,
   .doc-app .toolbar,
+  .ruler-bar,
   .doc-app .banner,
   .doc-app .panel,
   .doc-app .doc-foot,

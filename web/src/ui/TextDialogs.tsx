@@ -4,7 +4,7 @@ import { selectedRect } from "@tiptap/pm/tables";
 import type { Editor } from "@tiptap/react";
 import { useState } from "react";
 import { columnWidths, DEFAULT_BORDER, DEFAULT_LINE_HEIGHT } from "../text/format";
-import { DEFAULT_PAGE, PAPERS, type PageSetup } from "../text/page";
+import { DEFAULT_PAGE, MIN_TEXT, PAPER_MAX, PAPER_MIN, PAPERS, type PageSetup } from "../text/page";
 import { Dialog } from "./kit";
 import { cellBackground, paragraphAttrs } from "./TextMenus";
 
@@ -15,33 +15,53 @@ const mm = (text: string) => {
 };
 
 export function PageSetupDialog({ setup, onSave, onClose }: { setup: PageSetup; onSave: (s: PageSetup) => void; onClose: () => void }) {
-  const landscape0 = setup.width > setup.height;
   const short = Math.min(setup.width, setup.height);
   const long = Math.max(setup.width, setup.height);
   const known = PAPERS.findIndex((p) => Math.abs(p.width - short) < 0.6 && Math.abs(p.height - long) < 0.6);
-  const [paper, setPaper] = useState(known >= 0 ? known : 0);
-  const [landscape, setLandscape] = useState(landscape0);
+  // -1: a size typed in.
+  const [paper, setPaper] = useState(known);
+  const [landscape, setLandscape] = useState(setup.width > setup.height);
+  const [size, setSize] = useState({ width: cm(setup.width), height: cm(setup.height) });
   const [margins, setMargins] = useState({ top: cm(setup.top), bottom: cm(setup.bottom), left: cm(setup.left), right: cm(setup.right) });
+  const [color, setColor] = useState<string | null>(setup.color);
   const values = { top: mm(margins.top), bottom: mm(margins.bottom), left: mm(margins.left), right: mm(margins.right) };
-  const p = PAPERS[paper];
-  const [w, h] = landscape ? [p.height, p.width] : [p.width, p.height];
-  const fits = Object.values(values).every((v) => v != null) && values.left! + values.right! < w - 20 && values.top! + values.bottom! < h - 20;
+  let w: number | null;
+  let h: number | null;
+  if (paper >= 0) {
+    const p = PAPERS[paper];
+    [w, h] = landscape ? [p.height, p.width] : [p.width, p.height];
+  } else {
+    w = mm(size.width);
+    h = mm(size.height);
+  }
+  const sizeOk = w != null && h != null && w >= PAPER_MIN && h >= PAPER_MIN && w <= PAPER_MAX && h <= PAPER_MAX;
+  const fits = sizeOk && Object.values(values).every((v) => v != null) && values.left! + values.right! <= w! - MIN_TEXT && values.top! + values.bottom! <= h! - MIN_TEXT;
   const save = () => {
     if (!fits) return;
     onClose();
-    onSave({ width: w, height: h, top: values.top!, right: values.right!, bottom: values.bottom!, left: values.left! });
+    onSave({ width: w!, height: h!, top: values.top!, right: values.right!, bottom: values.bottom!, left: values.left!, color });
   };
+  const enter = (e: React.KeyboardEvent) => e.key === "Enter" && (e.preventDefault(), save());
   const margin = (key: keyof typeof margins, label: string) => (
     <label className="field">
       <span>{label}</span>
-      <input value={margins[key]} inputMode="decimal" aria-invalid={values[key] == null} onChange={(e) => setMargins({ ...margins, [key]: e.target.value })} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), save())} />
+      <input value={margins[key]} inputMode="decimal" aria-invalid={values[key] == null} onChange={(e) => setMargins({ ...margins, [key]: e.target.value })} onKeyDown={enter} />
     </label>
   );
+  const choosePaper = (i: number) => {
+    if (i < 0 && w != null && h != null) setSize({ width: cm(w), height: cm(h) });
+    setPaper(i);
+  };
+  const turn = (to: boolean) => {
+    // A typed size turns by swapping its sides.
+    if (paper < 0 && to !== landscape) setSize({ width: size.height, height: size.width });
+    setLandscape(to);
+  };
   return (
     <Dialog
       title="Thiết lập trang"
       onClose={onClose}
-      width={420}
+      width={440}
       footer={
         <>
           <button
@@ -52,6 +72,7 @@ export function PageSetupDialog({ setup, onSave, onClose }: { setup: PageSetup; 
               setLandscape(false);
               const d = DEFAULT_PAGE;
               setMargins({ top: cm(d.top), bottom: cm(d.bottom), left: cm(d.left), right: cm(d.right) });
+              setColor(null);
             }}
           >
             Mặc định
@@ -69,22 +90,36 @@ export function PageSetupDialog({ setup, onSave, onClose }: { setup: PageSetup; 
         <fieldset className="field">
           <legend>Hướng</legend>
           <label className="radio">
-            <input type="radio" name="orient" checked={!landscape} onChange={() => setLandscape(false)} /> Dọc
+            <input type="radio" name="orient" checked={!landscape} onChange={() => turn(false)} /> Dọc
           </label>
           <label className="radio">
-            <input type="radio" name="orient" checked={landscape} onChange={() => setLandscape(true)} /> Ngang
+            <input type="radio" name="orient" checked={landscape} onChange={() => turn(true)} /> Ngang
           </label>
         </fieldset>
         <label className="field">
           <span>Khổ giấy</span>
-          <select value={paper} onChange={(e) => setPaper(Number(e.target.value))}>
+          <select value={paper} onChange={(e) => choosePaper(Number(e.target.value))}>
             {PAPERS.map((x, i) => (
               <option key={x.label} value={i}>
                 {x.label}
               </option>
             ))}
+            <option value={-1}>Tuỳ chỉnh</option>
           </select>
         </label>
+        {paper < 0 && (
+          <div className="page-margins">
+            <span className="muted">Kích thước (cm)</span>
+            <label className="field">
+              <span>Rộng</span>
+              <input value={size.width} inputMode="decimal" aria-invalid={w == null} onChange={(e) => setSize({ ...size, width: e.target.value })} onKeyDown={enter} />
+            </label>
+            <label className="field">
+              <span>Cao</span>
+              <input value={size.height} inputMode="decimal" aria-invalid={h == null} onChange={(e) => setSize({ ...size, height: e.target.value })} onKeyDown={enter} />
+            </label>
+          </div>
+        )}
         <div className="page-margins">
           <span className="muted">Lề (cm)</span>
           {margin("top", "Trên")}
@@ -92,7 +127,19 @@ export function PageSetupDialog({ setup, onSave, onClose }: { setup: PageSetup; 
           {margin("left", "Trái")}
           {margin("right", "Phải")}
         </div>
-        {!fits && <p className="error-text">Lề quá lớn so với khổ giấy.</p>}
+        <div className="field">
+          <span>Màu trang</span>
+          <div className="table-fill">
+            <input type="color" aria-label="Màu trang" value={color ?? "#ffffff"} onChange={(e) => setColor(e.target.value.toLowerCase() === "#ffffff" ? null : e.target.value)} />
+            {color && (
+              <button type="button" className="btn" onClick={() => setColor(null)}>
+                Trắng
+              </button>
+            )}
+          </div>
+        </div>
+        {!sizeOk && <p className="error-text">Khổ giấy phải từ {PAPER_MIN / 10} đến {PAPER_MAX / 10} cm mỗi chiều.</p>}
+        {sizeOk && !fits && <p className="error-text">Lề quá lớn so với khổ giấy.</p>}
       </div>
     </Dialog>
   );

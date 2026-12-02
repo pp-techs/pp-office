@@ -172,7 +172,8 @@ test("page setup: paper, orientation and margins shape the page and the print", 
   const a = await open(browser, id, "An");
   const b = await open(browser, id, "Bình");
   const mm = (v: number) => Math.round((v * 96) / 25.4);
-  const width = (p: Page) => p.locator(".doc-page").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  // The paper, inside the sheet's border.
+  const width = (p: Page) => p.locator(".doc-page").evaluate((el) => Math.round(el.clientWidth));
   const left = (p: Page) => p.locator(".doc-page").evaluate((el) => Math.round(parseFloat(getComputedStyle(el).paddingLeft)));
   // A4 portrait by default.
   expect(await width(a)).toBe(mm(210));
