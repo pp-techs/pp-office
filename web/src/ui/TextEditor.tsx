@@ -16,7 +16,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import { Dialog, keepFocus, MenuList, Popover, Prompt, type Anchor } from "./kit";
 import { IndentDialog, PageSetupDialog, SpacingDialog, TableDialog } from "./TextDialogs";
 import { DocMenuBar, tableItems, type DocActions } from "./TextMenus";
-import { Ruler } from "./TextRuler";
+import { Ruler, VerticalRuler } from "./TextRuler";
 import { TextToolbar } from "./TextToolbar";
 import { FindBar, LinkBubble, OutlinePanel, ShortcutsDialog, SpecialCharsDialog, WordCountDialog } from "./TextTools";
 
@@ -511,6 +511,8 @@ function Writer({
         {find && editor && <FindBar key="find" editor={editor} replace={find.replace} focusKey={find.n} onClose={() => setFind(null)} />}
         <div className="doc-col">
           {ruler && editor && editable && <Ruler editor={editor} page={page} sheet={sheet} onPage={(next) => writePage(session.doc, next)} />}
+          <div className="doc-row">
+          {ruler && paged && editor && editable && <VerticalRuler page={page} sheet={sheet} zoom={zoom} onPage={(next) => writePage(session.doc, next)} />}
           <div className="doc-scroll" onMouseDown={(e) => e.target === e.currentTarget && editor?.commands.focus("end")} onContextMenu={tableMenu}>
             <div
               ref={sheet}
@@ -530,6 +532,7 @@ function Writer({
               {`@page{size:${page.width}mm ${page.height}mm;margin:${page.top}mm ${page.right}mm ${page.bottom}mm ${page.left}mm}` +
                 (page.color ? `@media print{html,body,.doc-scroll,.doc-page{background:${page.color}!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}}` : "")}
             </style>
+          </div>
           </div>
         </div>
         {panel === "comments" && editor && (

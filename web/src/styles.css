@@ -1483,6 +1483,70 @@ kbd {
   flex-direction: column;
 }
 
+.doc-row {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.vruler-bar {
+  position: relative;
+  flex: none;
+  width: 24px;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+  /* clip, not hidden: focusing a handle must not scroll the bar. */
+  overflow: clip;
+  user-select: none;
+}
+
+.ruler.vertical {
+  top: auto;
+  bottom: auto;
+  left: 2px;
+  right: 2px;
+}
+
+.ruler.vertical .ruler-margin {
+  left: 0;
+  right: 0;
+}
+
+.ruler.vertical .ruler-tick {
+  top: auto;
+  left: 50%;
+  width: 3px;
+  height: 1px;
+  transform: translateX(-50%);
+}
+
+.ruler.vertical .ruler-tick.half {
+  width: 6px;
+}
+
+.ruler.vertical .ruler-num {
+  left: 50%;
+}
+
+.ruler-handle.vertical {
+  left: 0;
+  right: 0;
+  bottom: auto;
+  width: auto;
+  height: 8px;
+  margin: -4px 0 0;
+  cursor: ns-resize;
+}
+
+.ruler-guide.horizontal {
+  bottom: auto;
+  right: 0;
+  width: auto;
+  height: 0;
+  border-left: 0;
+  border-top: 1px dashed var(--select);
+}
+
 .doc-scroll {
   flex: 1;
   min-height: 0;
@@ -1807,7 +1871,8 @@ kbd {
   height: 24px;
   background: var(--bg);
   border-bottom: 1px solid var(--line);
-  overflow: hidden;
+  /* clip, not hidden: focusing a handle must not scroll the bar. */
+  overflow: clip;
   user-select: none;
 }
 
@@ -2161,6 +2226,7 @@ kbd {
   .doc-app .titlebar,
   .doc-app .toolbar,
   .ruler-bar,
+  .vruler-bar,
   .doc-app .banner,
   .doc-app .panel,
   .doc-app .doc-foot,

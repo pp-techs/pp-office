@@ -342,3 +342,45 @@ test("the ruler drags the first-line and right indents", async ({ browser, page 
   await expect(a.getByRole("slider", { name: "Thụt lề phải", exact: true })).toHaveAttribute("aria-valuetext", "2 cm");
   await expect(body(a).locator("p").nth(1)).toHaveCSS("margin-right", "0px");
 });
+
+test("the vertical ruler drags the top and bottom margins of the page in view", async ({ browser, page }) => {
+  const lines = Array.from({ length: 70 }, (_, i) => `Dòng ${i + 1}`).join("\n\n");
+  const id = await newDoc(page, "x", lines);
+  const a = await open(browser, id, "An");
+  const top = a.getByRole("slider", { name: "Lề trên", exact: true });
+  const bottom = a.getByRole("slider", { name: "Lề dưới", exact: true });
+  await expect(top).toHaveAttribute("aria-valuetext", "2,5 cm");
+  // Lined up with the first line of text.
+  const center = async () => {
+    const b = (await top.boundingBox())!;
+    return b.y + b.height / 2;
+  };
+  expect(await center()).toBeCloseTo((await body(a).locator("p").first().boundingBox())!.y, 0);
+  // One centimetre down.
+  const b = (await top.boundingBox())!;
+  await a.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await a.mouse.down();
+  await a.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 5 * MM, { steps: 3 });
+  await expect(a.locator(".ruler-guide.horizontal")).toBeVisible();
+  await a.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 10 * MM, { steps: 3 });
+  await a.mouse.up();
+  await expect(top).toHaveAttribute("aria-valuetext", "3,5 cm");
+  await expect(a.locator(".doc-page")).toHaveCSS("padding-top", "132.283px");
+  // From the keyboard: the bottom margin grows upwards.
+  await bottom.focus();
+  await a.keyboard.press("ArrowUp");
+  await expect(bottom).toHaveAttribute("aria-valuetext", "2,8 cm");
+  await saved(a);
+  expect(await (await a.request.get(`/api/docs/${id}/export.html`)).text()).toContain("margin:35mm 25.4mm 27.9mm 25.4mm");
+  // Scrolled to the second sheet, the ruler shows that one.
+  const second = body(a).locator(".page-gap").first();
+  await second.evaluate((el) => {
+    const scroller = el.closest(".doc-scroll")!;
+    scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  });
+  const textTop = await body(a).locator(".page-gap").first().evaluate((el) => el.getBoundingClientRect().bottom);
+  await expect.poll(async () => Math.abs((await center()) - textTop)).toBeLessThan(2);
+  // Not in the pageless view.
+  await menu(a, "Xem", "Bố cục in");
+  await expect(top).toHaveCount(0);
+});

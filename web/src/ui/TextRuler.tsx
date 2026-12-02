@@ -3,7 +3,8 @@
 
 import { useEditorState, type Editor } from "@tiptap/react";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { MIN_TEXT, type PageSetup } from "../text/page";
+import { MIN_TEXT, px, type PageSetup } from "../text/page";
+import { SHEET_GAP } from "../text/pages";
 
 const PT_PER_MM = 72 / 25.4;
 /** Margins and indents move in whole millimetres. */
@@ -26,7 +27,6 @@ function useSheet(sheet: RefObject<HTMLElement | null>, bar: RefObject<HTMLEleme
     const el = sheet.current;
     const own = bar.current;
     if (!el || !own) return;
-    const scroller = el.closest(".doc-scroll");
     const measure = () => {
       const r = el.getBoundingClientRect();
       const o = own.getBoundingClientRect();
@@ -39,11 +39,12 @@ function useSheet(sheet: RefObject<HTMLElement | null>, bar: RefObject<HTMLEleme
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     ro.observe(own);
-    scroller?.addEventListener("scroll", measure, { passive: true });
+    // Any scroll may move the sheet.
+    document.addEventListener("scroll", measure, { passive: true, capture: true });
     window.addEventListener("resize", measure);
     return () => {
       ro.disconnect();
-      scroller?.removeEventListener("scroll", measure);
+      document.removeEventListener("scroll", measure, { capture: true });
       window.removeEventListener("resize", measure);
     };
   }, [sheet, bar]);
@@ -199,6 +200,136 @@ export function Ruler({ editor, page, sheet, onPage }: { editor: Editor; page: P
         </div>
       )}
       {guide && <div className="ruler-guide" style={{ left: guide.x, top: guide.y }} />}
+    </div>
+  );
+}
+
+type Side = "top" | "bottom";
+
+/** The ruler on the left in print layout: the top and bottom margins of the
+ * sheet in view. */
+export function VerticalRuler({ page, sheet, zoom, onPage }: { page: PageSetup; sheet: RefObject<HTMLElement | null>; zoom: number; onPage: (p: PageSetup) => void }) {
+  const bar = useRef<HTMLDivElement>(null);
+  // Where the sheet in view starts, relative to the ruler, and how tall it is.
+  const [at, setAt] = useState<{ top: number; height: number } | null>(null);
+  const [drag, setDrag] = useState<{ side: Side; mm: number } | null>(null);
+  const [guide, setGuide] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const el = sheet.current;
+    const own = bar.current;
+    if (!el || !own) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      const o = own.getBoundingClientRect();
+      const z = r.width / (el.offsetWidth || r.width);
+      const height = px(page.height) * z;
+      const step = height + SHEET_GAP * z;
+      const paper = r.top + el.clientTop * z;
+      const sheets = el.querySelectorAll(".page-gap").length + 1;
+      // The sheet across the middle of the window.
+      const i = Math.max(0, Math.min(sheets - 1, Math.floor((o.top + o.height / 2 - paper) / step)));
+      const next = { top: paper + i * step - o.top, height };
+      setAt((prev) => (prev && Math.abs(prev.top - next.top) < 0.5 && Math.abs(prev.height - next.height) < 0.5 ? prev : next));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    ro.observe(own);
+    // Any scroll may move the sheet.
+    document.addEventListener("scroll", measure, { passive: true, capture: true });
+    return () => {
+      ro.disconnect();
+      document.removeEventListener("scroll", measure, { capture: true });
+    };
+  }, [sheet, page.height, zoom]);
+
+  const scale = at ? at.height / page.height : 0;
+  const value = (s: Side) => (drag?.side === s ? drag.mm : page[s]);
+  const limit = (s: Side, mm: number) => Math.max(0, Math.min(mm, page.height - page[s === "top" ? "bottom" : "top"] - MIN_TEXT));
+  const commit = (s: Side, mm: number) => {
+    const v = limit(s, mm);
+    if (Math.abs(v - page[s]) > 0.01) onPage({ ...page, [s]: v });
+  };
+
+  useEffect(() => {
+    if (!drag || !at || !bar.current) return;
+    const origin = bar.current.getBoundingClientRect().top + at.top;
+    const toMm = (y: number) => snap(drag.side === "top" ? (y - origin) / scale : page.height - (y - origin) / scale);
+    const move = (e: PointerEvent) => {
+      const mm = limit(drag.side, toMm(e.clientY));
+      setDrag({ side: drag.side, mm });
+      setGuide({ x: bar.current!.getBoundingClientRect().right, y: origin + (drag.side === "top" ? mm : page.height - mm) * scale });
+    };
+    const up = (e: PointerEvent) => {
+      commit(drag.side, limit(drag.side, toMm(e.clientY)));
+      setDrag(null);
+      setGuide(null);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    // Only when a drag starts or ends.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drag?.side, at, scale]);
+
+  const top = value("top");
+  const bottom = value("bottom");
+  const handle = (s: Side, label: string, y: number) => (
+    <div
+      role="slider"
+      tabIndex={0}
+      aria-label={label}
+      aria-orientation="vertical"
+      aria-valuemin={0}
+      aria-valuenow={Math.round(value(s) * 10) / 100}
+      aria-valuetext={`${String(Math.round(value(s)) / 10).replace(".", ",")} cm`}
+      title={label}
+      className={`ruler-handle vertical${drag?.side === s ? " active" : ""}`}
+      style={{ top: y }}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        setDrag({ side: s, mm: value(s) });
+      }}
+      onKeyDown={(e) => {
+        const dir = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+        if (!dir) return;
+        e.preventDefault();
+        // The bottom margin grows upwards.
+        commit(s, value(s) + (s === "bottom" ? -dir : dir) * STEP);
+      }}
+    />
+  );
+  const ticks = [];
+  if (at) {
+    for (let q = -Math.floor(top / 2.5); top + q * 2.5 <= page.height + 0.01; q++) {
+      const y = (top + q * 2.5) * scale;
+      if (q % 4 === 0) {
+        if (q !== 0)
+          ticks.push(
+            <span key={q} className="ruler-num" style={{ top: y }}>
+              {Math.abs(q / 4)}
+            </span>,
+          );
+      } else ticks.push(<i key={q} className={q % 2 === 0 ? "ruler-tick half" : "ruler-tick"} style={{ top: y }} />);
+    }
+  }
+  return (
+    <div className="vruler-bar" ref={bar} aria-label="Thước dọc">
+      {at && (
+        <div className="ruler vertical" style={{ top: at.top, height: at.height }}>
+          <div className="ruler-margin" style={{ top: 0, height: top * scale }} />
+          <div className="ruler-margin" style={{ bottom: 0, height: bottom * scale }} />
+          {ticks}
+          {handle("top", "Lề trên", top * scale)}
+          {handle("bottom", "Lề dưới", (page.height - bottom) * scale)}
+        </div>
+      )}
+      {guide && <div className="ruler-guide horizontal" style={{ left: guide.x, top: guide.y }} />}
     </div>
   );
 }
