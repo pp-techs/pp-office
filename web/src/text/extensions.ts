@@ -18,6 +18,7 @@ import { FIELD, imageUrl, type TextSession } from "../textSync";
 import { DocFontFamily, DocTable, DocTableCell, DocTableHeader, FormatKeys, TextCaseCommand, PageBreak, ParagraphLayout, Subscript, Superscript } from "./format";
 import { Find } from "./find";
 import { Pages } from "./pages";
+import { TableOfContents } from "./toc";
 import { DocKeys, TRAILING_NOT_NEEDED } from "./keys";
 
 declare module "@tiptap/core" {
@@ -111,6 +112,7 @@ export function extensions(session: TextSession, user: { name: string; color: st
     TextCaseCommand,
     Find,
     Pages,
+    TableOfContents,
     Highlight.configure({ multicolor: true }),
     TextAlign.configure({ types: ["heading", "paragraph"] }),
     TaskList,

@@ -1972,6 +1972,60 @@ kbd {
   z-index: 30;
 }
 
+/* The table of contents (toc.ts): Google Docs' look with page numbers. */
+.doc-body .toc {
+  margin: 0.4em 0;
+  user-select: none;
+}
+
+.doc-body .toc-entry {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.doc-body .toc-entry:hover .toc-title {
+  color: var(--select);
+  text-decoration: underline;
+}
+
+.doc-body .toc-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-body .toc-entry .toc-page {
+  margin-left: auto;
+  padding-left: 8px;
+}
+
+.doc-body .toc-2 {
+  padding-left: 18pt;
+}
+
+.doc-body .toc-3 {
+  padding-left: 36pt;
+}
+
+.doc-body .toc-4,
+.doc-body .toc-5,
+.doc-body .toc-6 {
+  padding-left: 54pt;
+}
+
+.doc-body .toc-empty {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.doc-body .toc.ProseMirror-selectednode {
+  outline: 2px solid var(--select);
+}
+
 /* Print layout: sheets of paper with a grey band between them (pages.ts). */
 .doc-page.paged {
   min-height: 0;

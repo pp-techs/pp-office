@@ -154,6 +154,9 @@ pub enum Block {
     Table { rows: Vec<Vec<Cell>>, look: TableLook },
     /// The next block starts a new page when printed or exported.
     PageBreak,
+    /// A table of contents: the document's headings, worked out where it is
+    /// shown or exported.
+    Toc,
     /// A node this code does not know, by its name. Read, never written.
     Other(String),
 }
@@ -185,6 +188,7 @@ impl Block {
             Block::Image { .. } => "image",
             Block::Table { .. } => "table",
             Block::PageBreak => "pageBreak",
+            Block::Toc => "tableOfContents",
             Block::Other(name) => name,
         }
     }
@@ -217,7 +221,7 @@ pub fn plain_blocks(blocks: &[Block]) -> String {
                 }
             }
             Block::Image { alt, .. } => lines.push(alt.clone().unwrap_or_default()),
-            Block::Rule | Block::PageBreak | Block::Other(_) => {}
+            Block::Rule | Block::PageBreak | Block::Toc | Block::Other(_) => {}
         }
     }
     lines.join("\n")
@@ -285,7 +289,7 @@ fn normalize_block(block: Block) -> Option<Block> {
                 .map(|row| {
                     row.into_iter()
                         .map(|cell| {
-                            let mut blocks: Vec<Block> = normalize(cell.blocks).into_iter().filter(|b| !matches!(b, Block::Table { .. } | Block::PageBreak)).collect();
+                            let mut blocks: Vec<Block> = normalize(cell.blocks).into_iter().filter(|b| !matches!(b, Block::Table { .. } | Block::PageBreak | Block::Toc)).collect();
                             if blocks.is_empty() {
                                 blocks.push(Block::paragraph(vec![]));
                             }
@@ -316,6 +320,18 @@ fn normalize_block(block: Block) -> Option<Block> {
             Block::Image { src, alt, title, width, height }
         }
         Block::Other(_) => return None,
-        b @ (Block::Code { .. } | Block::Rule | Block::PageBreak) => b,
+        b @ (Block::Code { .. } | Block::Rule | Block::PageBreak | Block::Toc) => b,
     })
+}
+
+/// The top-level headings a table of contents lists: level and text.
+pub fn headings(blocks: &[Block]) -> Vec<(u8, String)> {
+    blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Heading { level, inlines, .. } => Some((*level, plain(inlines).replace('\n', " "))),
+            _ => None,
+        })
+        .filter(|(_, t)| !t.trim().is_empty())
+        .collect()
 }

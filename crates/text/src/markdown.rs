@@ -3,7 +3,8 @@
 //! Output is CommonMark with GitHub tables, strikethrough and task lists.
 //! Underline, highlight, superscript and subscript have no Markdown, so they
 //! are written as `<u>`, `<mark>`, `<sup>`, `<sub>` and read back the same way;
-//! a page break is `<!-- page break -->`. Colours, fonts, alignment, spacing,
+//! a page break is `<!-- page break -->` and a table of contents
+//! `<!-- table of contents -->`. Colours, fonts, alignment, spacing,
 //! image sizes and comments are not carried.
 
 use std::collections::VecDeque;
@@ -284,6 +285,7 @@ fn block_md_alt(block: &Block, alt: bool) -> String {
         Block::Rule => "---".into(),
         Block::Image { src, alt, title, .. } => image_md(src, alt, title),
         Block::PageBreak => PAGE_BREAK.into(),
+        Block::Toc => TOC.into(),
         Block::Table { rows, .. } => {
             let width = rows.iter().map(|r| r.len()).max().unwrap_or(0).max(1);
             let line = |cells: Vec<String>| format!("| {} |", cells.join(" | "));
@@ -397,10 +399,10 @@ impl Reader {
             "</sup>" => self.marks.superscript = false,
             "<sub>" => self.marks.subscript = true,
             "</sub>" => self.marks.subscript = false,
-            PAGE_BREAK => {
+            t @ (PAGE_BREAK | TOC) => {
                 // Lifted out of its paragraph like an image.
                 self.push_inline(Inline::Text(IMAGE_MARK.into(), Marks::default()));
-                self.images.push_back(Block::PageBreak);
+                self.images.push_back(if t == TOC { Block::Toc } else { Block::PageBreak });
             }
             "<br>" | "<br/>" | "<br />" => self.push_inline(Inline::Break),
             _ => self.text(h),
@@ -553,6 +555,8 @@ impl Reader {
 
 /// How a page break is written.
 const PAGE_BREAK: &str = "<!-- page break -->";
+/// How a table of contents is written: its entries are the headings.
+const TOC: &str = "<!-- table of contents -->";
 
 /// Stands for an image (or page break) inside a paragraph until the paragraph is split.
 const IMAGE_MARK: &str = "\u{fffc}";

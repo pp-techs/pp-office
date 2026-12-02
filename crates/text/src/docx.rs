@@ -92,6 +92,8 @@ struct Writer<'a> {
     next_pic: u32,
     /// Page width inside the margins, in EMU.
     text_width: u64,
+    /// The headings a table of contents lists.
+    toc: Vec<(u8, String)>,
 }
 
 const EMU_PER_MM: f64 = 36_000.0;
@@ -415,6 +417,24 @@ impl<'a> Writer<'a> {
         self.body.push_str("</w:tbl>");
     }
 
+    /// A TOC field Word can update, showing the headings as they are now
+    /// (levels 1 to 3, as Word's own table of contents takes).
+    fn toc(&mut self) {
+        let mut out = String::from("<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val=\"Table of Contents\"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>");
+        let begin = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h \z \u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#;
+        let entries: Vec<&(u8, String)> = self.toc.iter().filter(|(l, _)| *l <= 3).collect();
+        if entries.is_empty() {
+            out.push_str(&format!("<w:p>{begin}<w:r><w:t>Không có tiêu đề</w:t></w:r></w:p>"));
+        }
+        for (i, (level, text)) in entries.iter().enumerate() {
+            let ind = (*level as u32 - 1) * 220;
+            let field = if i == 0 { begin } else { "" };
+            out.push_str(&format!("<w:p><w:pPr><w:ind w:left=\"{ind}\"/></w:pPr>{field}<w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", esc(text)));
+        }
+        out.push_str("<w:p><w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p></w:sdtContent></w:sdt>");
+        self.body.push_str(&out);
+    }
+
     /// `indent` is the left indent the context adds (a list item's), in twips.
     fn block(&mut self, block: &Block, indent: u32, depth: u32) {
         let none = Layout::default();
@@ -433,6 +453,7 @@ impl<'a> Writer<'a> {
             Block::Code { text, .. } => self.para(&ppr(Some("Code"), None, &none, indent, &None), &[Inline::Text(text.clone(), Marks::default())]),
             Block::Rule => self.body.push_str("<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"BFBFBF\"/></w:pBdr></w:pPr></w:p>"),
             Block::PageBreak => self.body.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"),
+            Block::Toc => self.toc(),
             Block::Image { src, alt, width, height, .. } => self.image(src, alt, (*width, *height), &ppr(None, None, &none, indent, &None)),
             Block::Table { rows, look } => {
                 // Two tables in a row would merge into one.
@@ -504,7 +525,7 @@ fn numbering(nums: &[(u32, Option<u32>)]) -> String {
 /// stored image's `src`.
 pub fn export(title: &str, blocks: &[Block], setup: &PageSetup, image: &dyn Fn(&str) -> Option<Image>) -> Result<(Vec<u8>, Report), String> {
     let text_width = ((setup.width - setup.left - setup.right).max(20.0) * EMU_PER_MM) as u64;
-    let mut w = Writer { body: String::new(), rels: vec![], media: vec![], nums: vec![], image, report: Report::default(), next_pic: 0, text_width };
+    let mut w = Writer { body: String::new(), rels: vec![], media: vec![], nums: vec![], image, report: Report::default(), next_pic: 0, text_width, toc: crate::model::headings(blocks) };
     for b in blocks {
         w.block(b, 0, 0);
     }
@@ -766,6 +787,7 @@ struct Para {
 
 enum Piece {
     Para(Para),
+    /// A table or table of contents: a block as it is.
     Table(Block),
 }
 
@@ -1118,7 +1140,11 @@ impl<'a> Reader<'a> {
             } else if is_w(&c, "tbl") {
                 out.push(Piece::Table(self.table(c)));
             } else if is_w(&c, "sdt") {
-                if let Some(content) = child(c, "sdtContent") {
+                // Word's table of contents becomes one that keeps itself up to date.
+                let gallery = child(c, "sdtPr").and_then(|p| child(p, "docPartObj")).and_then(|o| child(o, "docPartGallery")).and_then(|g| wattr(g, "val"));
+                if gallery.is_some_and(|g| g.eq_ignore_ascii_case("Table of Contents")) {
+                    out.push(Piece::Table(Block::Toc));
+                } else if let Some(content) = child(c, "sdtContent") {
                     self.pieces(content, out);
                 }
             } else if is_w(&c, "customXml") || is_w(&c, "ins") {

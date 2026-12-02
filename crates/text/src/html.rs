@@ -138,11 +138,35 @@ fn cell(c: &Cell, image: &dyn Fn(&str) -> String) -> String {
 
 /// `image` turns a stored `src` into one the page can show.
 pub fn blocks(v: &[Block], image: &dyn Fn(&str) -> String) -> String {
+    render(v, image, false)
+}
+
+/// With `top`, the blocks are the whole document: if it has a table of
+/// contents, its headings get ids (`h1`, `h2`, … in order) to link to.
+fn render(v: &[Block], image: &dyn Fn(&str) -> String, top: bool) -> String {
+    let top = top && v.iter().any(|b| matches!(b, Block::Toc));
     let mut out = String::new();
+    let mut heading = 0;
     for b in v {
         out.push_str(&match b {
             Block::Paragraph { align: a, layout, inlines: i } => format!("<p{}>{}</p>\n", para_style(a, layout), inlines(i)),
-            Block::Heading { level, align: a, layout, inlines: i } => format!("<h{level}{}>{}</h{level}>\n", para_style(a, layout), inlines(i)),
+            Block::Heading { level, align: a, layout, inlines: i } => {
+                let id = if top && !crate::model::plain(i).trim().is_empty() {
+                    heading += 1;
+                    format!(" id=\"h{heading}\"")
+                } else {
+                    String::new()
+                };
+                format!("<h{level}{id}{}>{}</h{level}>\n", para_style(a, layout), inlines(i))
+            }
+            Block::Toc => {
+                let entries: String = crate::model::headings(v)
+                    .iter()
+                    .enumerate()
+                    .map(|(n, (level, text))| format!("<p class=\"toc-{level}\"><a href=\"#h{}\">{}</a></p>", n + 1, esc(text)))
+                    .collect();
+                format!("<nav class=\"toc\">{entries}</nav>\n")
+            }
             Block::List { kind, items } => {
                 let (open, close) = match kind {
                     ListKind::Bullet => ("<ul>".to_string(), "</ul>"),
@@ -192,7 +216,7 @@ pub fn blocks(v: &[Block], image: &dyn Fn(&str) -> String) -> String {
 
 pub fn page(title: &str, v: &[Block], setup: &PageSetup, image: &dyn Fn(&str) -> String) -> String {
     format!(
-        "<!doctype html>\n<html lang=\"vi\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\nbody{{max-width:800px;margin:40px auto;padding:0 16px;font:11pt/1.323 Arial,Helvetica,sans-serif;color:#000}}\np{{margin:0}}\nh1,h2,h3,h4,h5,h6{{font-weight:400;line-height:1.323}}h1{{font-size:20pt;margin:20pt 0 6pt}}h2{{font-size:16pt;margin:18pt 0 6pt}}h3{{font-size:14pt;margin:16pt 0 4pt;color:#434343}}h4{{font-size:12pt;margin:14pt 0 4pt;color:#666}}h5{{font-size:11pt;margin:12pt 0 4pt;color:#666}}h6{{font-size:11pt;margin:12pt 0 4pt;color:#666;font-style:italic}}\nimg{{max-width:100%;height:auto}}\ntable{{border-collapse:collapse;width:100%}}td,th{{border:var(--tb-width,1pt) solid var(--tb-color,#000);padding:5px 8px;vertical-align:top}}th{{background:#f1f3f2;text-align:left}}\nblockquote{{margin:0;padding-left:14px;border-left:3px solid #ccc;color:#555}}\npre{{background:#f4f6f5;padding:10px 14px;white-space:pre-wrap}}ul.tasks{{list-style:none;padding-left:.2em}}\ntable.borderless td,table.borderless th{{border:none}}p{{white-space:pre-wrap;tab-size:48px}}\n.page-break{{break-after:page}}\n@page{{size:{}mm {}mm;margin:{}mm {}mm {}mm {}mm}}\n@media print{{body{{max-width:none;margin:0;padding:0}}}}\n{}</style>\n</head>\n<body>\n{}</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"vi\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\nbody{{max-width:800px;margin:40px auto;padding:0 16px;font:11pt/1.323 Arial,Helvetica,sans-serif;color:#000}}\np{{margin:0}}\nh1,h2,h3,h4,h5,h6{{font-weight:400;line-height:1.323}}h1{{font-size:20pt;margin:20pt 0 6pt}}h2{{font-size:16pt;margin:18pt 0 6pt}}h3{{font-size:14pt;margin:16pt 0 4pt;color:#434343}}h4{{font-size:12pt;margin:14pt 0 4pt;color:#666}}h5{{font-size:11pt;margin:12pt 0 4pt;color:#666}}h6{{font-size:11pt;margin:12pt 0 4pt;color:#666;font-style:italic}}\nimg{{max-width:100%;height:auto}}\ntable{{border-collapse:collapse;width:100%}}td,th{{border:var(--tb-width,1pt) solid var(--tb-color,#000);padding:5px 8px;vertical-align:top}}th{{background:#f1f3f2;text-align:left}}\nblockquote{{margin:0;padding-left:14px;border-left:3px solid #ccc;color:#555}}\npre{{background:#f4f6f5;padding:10px 14px;white-space:pre-wrap}}ul.tasks{{list-style:none;padding-left:.2em}}\ntable.borderless td,table.borderless th{{border:none}}p{{white-space:pre-wrap;tab-size:48px}}\n.page-break{{break-after:page}}\n.toc p{{margin:0}}.toc-2{{padding-left:18pt}}.toc-3{{padding-left:36pt}}.toc-4,.toc-5,.toc-6{{padding-left:54pt}}\n@page{{size:{}mm {}mm;margin:{}mm {}mm {}mm {}mm}}\n@media print{{body{{max-width:none;margin:0;padding:0}}}}\n{}</style>\n</head>\n<body>\n{}</body>\n</html>\n",
         esc(title),
         setup.width,
         setup.height,
@@ -202,6 +226,6 @@ pub fn page(title: &str, v: &[Block], setup: &PageSetup, image: &dyn Fn(&str) ->
         setup.left,
         // The page colour, printed too.
         setup.color.as_deref().map(|c| format!("html{{background:{c};-webkit-print-color-adjust:exact;print-color-adjust:exact}}\n")).unwrap_or_default(),
-        blocks(v, image)
+        render(v, image, true)
     )
 }

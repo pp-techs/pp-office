@@ -85,3 +85,18 @@ test("Google Docs shortcuts: redo with Ctrl+Y, strikethrough", async ({ browser,
   await a.keyboard.press("Alt+Shift+5");
   await expect(body(a).locator("s")).toHaveText("abc");
 });
+
+test("Home and End go to the start and end of the line, on a Mac too", async ({ browser, page }) => {
+  const a = await open(browser, await newDoc(page, "x", "một hai ba\n\nbốn năm"), "An");
+  await body(a).getByText("một hai ba").click();
+  await a.keyboard.press("Home");
+  await a.keyboard.type("X");
+  await a.keyboard.press("End");
+  await a.keyboard.type("Y");
+  await expect(body(a).locator("p").first()).toHaveText("Xmột hai baY");
+  // With Shift, the selection grows to the start.
+  await a.keyboard.press("Shift+Home");
+  await a.keyboard.type("Z");
+  await expect(body(a).locator("p").first()).toHaveText("Z");
+  await expect(body(a).locator("p").nth(1)).toHaveText("bốn năm");
+});

@@ -376,3 +376,27 @@ fn indents_survive_docx() {
         Layout { indent: Some(18.0), indent_right: Some(10.0), ..Layout::default() },
     ]);
 }
+
+/// Word gets a TOC field it can update, with the headings as they are now;
+/// a table of contents from Word comes back as one.
+#[test]
+fn a_table_of_contents_survives_docx() {
+    let heading = |level, text: &str| Block::Heading { level, align: None, layout: Layout::default(), inlines: vec![Inline::Text(text.into(), Marks::default())] };
+    let blocks = vec![Block::Toc, heading(1, "Mở đầu"), heading(2, "Chi tiết")];
+    let (bytes, report) = docx::export("f", &blocks, &PageSetup::default(), &images).unwrap();
+    assert!(report.is_empty(), "{report:?}");
+    if let Ok(dir) = std::env::var("PP_DOCX_OUT") {
+        std::fs::write(format!("{dir}/toc.docx"), &bytes).unwrap();
+    }
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone())).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    assert!(xml.contains(r#"TOC \o "1-3" \h \z \u"#), "{xml}");
+    assert!(xml.contains("<w:docPartGallery w:val=\"Table of Contents\"/>"), "{xml}");
+    let (back, _, report) = docx::import(&bytes, &mut store()).unwrap();
+    assert!(report.is_empty(), "{report:?}");
+    // The headings come back with their Word style's spacing; the entries are not text.
+    assert_eq!(back[0], Block::Toc);
+    assert_eq!(pp_office_text::model::headings(&back), vec![(1, "Mở đầu".to_string()), (2, "Chi tiết".to_string())]);
+    assert_eq!(back.len(), 3);
+}

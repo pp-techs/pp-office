@@ -235,3 +235,21 @@ fn indents_survive_the_yjs_document() {
     let html = pp_office_text::html::page("t", &back.blocks(), &back.page(), &|s| s.to_string());
     assert!(html.contains("<p style=\"margin-left:36pt;text-indent:-18pt;margin-right:72pt;\">"), "{html}");
 }
+
+/// A table of contents is a block of its own: the headings it lists are
+/// worked out when it is shown.
+#[test]
+fn a_table_of_contents_survives() {
+    let md = "# Mở đầu\n\n<!-- table of contents -->\n\n# Chi tiết\n\n## Phụ lục";
+    let doc = TextDoc::from_markdown(md);
+    assert_eq!(doc.blocks()[1], Block::Toc);
+    assert_eq!(doc.markdown(), md);
+    let back = TextDoc::from_snapshot(&doc.snapshot()).unwrap();
+    assert_eq!(back.blocks(), doc.blocks());
+    let html = pp_office_text::html::page("t", &back.blocks(), &back.page(), &|s| s.to_string());
+    assert!(html.contains("<h1 id=\"h1\">Mở đầu</h1>") && html.contains("<h2 id=\"h3\">Phụ lục</h2>"), "{html}");
+    assert!(
+        html.contains("<nav class=\"toc\"><p class=\"toc-1\"><a href=\"#h1\">Mở đầu</a></p><p class=\"toc-1\"><a href=\"#h2\">Chi tiết</a></p><p class=\"toc-2\"><a href=\"#h3\">Phụ lục</a></p></nav>"),
+        "{html}"
+    );
+}

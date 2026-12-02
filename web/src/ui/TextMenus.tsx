@@ -226,6 +226,7 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
         "sep",
         { label: "Ký tự đặc biệt…", onClick: a.specialChars },
         { label: "Ngắt trang", hint: `${K}Enter`, onClick: () => c().setPageBreak().run() },
+        { label: "Mục lục", onClick: () => c().insertTableOfContents().run() },
         { label: "Khối mã", onClick: () => c().toggleCodeBlock().run() },
       ],
     },

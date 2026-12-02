@@ -200,6 +200,7 @@ pub fn read_block<T: ReadTxn>(txn: &T, el: &XmlElementRef) -> Block {
         "codeBlock" => Block::Code { language: attr_str(txn, el, "language"), text: read_code(txn, el) },
         "horizontalRule" => Block::Rule,
         "pageBreak" => Block::PageBreak,
+        "tableOfContents" => Block::Toc,
         "image" => Block::Image {
             src: attr_str(txn, el, "src").unwrap_or_default(),
             alt: attr_str(txn, el, "alt"),
@@ -427,6 +428,9 @@ pub fn write_block<F: XmlFragment>(txn: &mut TransactionMut, parent: &F, index: 
         }
         Block::PageBreak => {
             element(txn, parent, index, "pageBreak", &[]);
+        }
+        Block::Toc => {
+            element(txn, parent, index, "tableOfContents", &[]);
         }
         Block::Image { src, alt, title, width, height } => {
             let mut attrs = vec![("src", s(src))];

@@ -2,10 +2,29 @@
 
 import { Extension, type Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 
 /** Blocks the caret can leave on its own: the document needs no empty paragraph after them.
  * After anything else (a table, an image, a rule) it keeps one to type into. */
 export const TRAILING_NOT_NEEDED = ["paragraph", "heading", "bulletList", "orderedList", "taskList", "blockquote", "codeBlock"];
+
+/** Moves the caret (or the selection's end) to the edge of the line it is on,
+ * as the browser lays the line out, and tells the editor at once so that keys
+ * typed right after land there. */
+function toLineEdge(view: EditorView, direction: "backward" | "forward", alter: "move" | "extend") {
+  const sel = view.dom.ownerDocument.getSelection();
+  if (!sel?.modify || !sel.focusNode || !view.dom.contains(sel.focusNode)) return false;
+  sel.modify(alter, direction, "lineboundary");
+  if (!sel.focusNode || !sel.anchorNode || !view.dom.contains(sel.focusNode)) return true;
+  try {
+    const head = view.posAtDOM(sel.focusNode, sel.focusOffset);
+    const anchor = alter === "extend" ? view.state.selection.anchor : head;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head)).scrollIntoView());
+  } catch {
+    // The browser's selection stays; the editor reads it back by itself.
+  }
+  return true;
+}
 
 /** Marks that are formatting. Links and comments are content and stay. */
 export const FORMATTING = ["bold", "italic", "underline", "strike", "code", "textStyle", "highlight", "superscript", "subscript"];
@@ -29,6 +48,12 @@ export const DocKeys = Extension.create({
       Tab: () => (inList() ? true : this.editor.commands.insertContent("\t")),
       "Shift-Tab": () => true,
       "Mod-y": () => this.editor.commands.redo(),
+      // Start and end of the line, as everywhere in Google Docs; a Mac's
+      // browser would scroll the page instead.
+      Home: () => toLineEdge(this.editor.view, "backward", "move"),
+      End: () => toLineEdge(this.editor.view, "forward", "move"),
+      "Shift-Home": () => toLineEdge(this.editor.view, "backward", "extend"),
+      "Shift-End": () => toLineEdge(this.editor.view, "forward", "extend"),
       "Mod-\\": () => clearFormatting(this.editor),
       "Mod-Shift-x": () => this.editor.commands.toggleStrike(),
       "Alt-Shift-5": () => this.editor.commands.toggleStrike(),
