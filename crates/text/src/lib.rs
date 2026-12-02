@@ -1,0 +1,145 @@
+//! pp-office text: the word-processing document and how the server orders its edits.
+//!
+//! A document is a Yjs document. Browsers edit it with Yjs (JavaScript) and the
+//! server holds the same state with Yrs; the two share the binary update format,
+//! so replicas converge without the server transforming anything. The server's
+//! job is the same as for workbooks: give every update a revision and write it
+//! down before anybody hears about it.
+
+use yrs::updates::decoder::Decode;
+use yrs::updates::encoder::Encode;
+use yrs::{Doc, GetString, ReadTxn, StateVector, Transact, Update};
+
+/// The Yjs field the editor's content lives in. Tiptap's collaboration
+/// extension uses this name unless told otherwise.
+pub const FIELD: &str = "default";
+
+/// The largest update accepted in one piece. Images are stored outside the
+/// document, so ordinary edits are far below this.
+pub const MAX_UPDATE: usize = 4 << 20;
+
+#[derive(thiserror::Error, Debug, Clone, PartialEq)]
+pub enum TextError {
+    #[error("{0}")]
+    Invalid(String),
+    /// The update could not be written down, so it did not happen.
+    #[error("storage: {0}")]
+    Storage(String),
+}
+
+/// One word-processing document.
+pub struct TextDoc {
+    doc: Doc,
+}
+
+impl Default for TextDoc {
+    fn default() -> Self {
+        TextDoc::new()
+    }
+}
+
+impl TextDoc {
+    pub fn new() -> TextDoc {
+        let doc = Doc::new();
+        doc.get_or_insert_xml_fragment(FIELD);
+        TextDoc { doc }
+    }
+
+    pub fn from_snapshot(bytes: &[u8]) -> Result<TextDoc, String> {
+        let text = TextDoc::new();
+        let update = Update::decode_v1(bytes).map_err(|e| format!("cannot read document snapshot: {e}"))?;
+        text.doc.transact_mut().apply_update(update).map_err(|e| format!("cannot read document snapshot: {e}"))?;
+        Ok(text)
+    }
+
+    /// The whole state as one Yjs update (v1); also what a new replica loads.
+    pub fn snapshot(&self) -> Vec<u8> {
+        self.doc.transact().encode_state_as_update_v1(&StateVector::default())
+    }
+
+    /// What a replica that has `state_vector` (Yjs v1 encoding) is missing.
+    pub fn diff(&self, state_vector: &[u8]) -> Result<Vec<u8>, String> {
+        let sv = StateVector::decode_v1(state_vector).map_err(|e| format!("bad state vector: {e}"))?;
+        Ok(self.doc.transact().encode_diff_v1(&sv))
+    }
+
+    pub fn state_vector(&self) -> Vec<u8> {
+        self.doc.transact().state_vector().encode_v1()
+    }
+
+    fn apply(&self, update: Update) -> Result<(), String> {
+        self.doc.transact_mut().apply_update(update).map_err(|e| e.to_string())
+    }
+
+    /// The content as the editor's XML, for tests and debugging.
+    pub fn xml(&self) -> String {
+        let txn = self.doc.transact();
+        match txn.get_xml_fragment(FIELD) {
+            Some(fragment) => fragment.get_string(&txn),
+            None => String::new(),
+        }
+    }
+
+    /// The underlying Yrs document, for reading and for server-side edits.
+    pub fn yrs(&self) -> &Doc {
+        &self.doc
+    }
+}
+
+/// Checks that bytes are one Yjs update (v1) of a sensible size.
+pub fn decode(update: &[u8]) -> Result<Update, TextError> {
+    if update.len() > MAX_UPDATE {
+        return Err(TextError::Invalid(format!("update is larger than {} MB", MAX_UPDATE >> 20)));
+    }
+    Update::decode_v1(update).map_err(|e| TextError::Invalid(format!("not a Yjs update: {e}")))
+}
+
+/// The server's side of a document being edited: one order for everybody.
+pub struct TextRoom {
+    pub doc: TextDoc,
+    /// The number of updates applied since the document was created.
+    pub rev: u64,
+}
+
+impl TextRoom {
+    pub fn new(doc: TextDoc, rev: u64) -> TextRoom {
+        TextRoom { doc, rev }
+    }
+
+    /// Gives an update its place in the order. `persist` runs before the
+    /// update touches the document: if it fails nothing has changed. Returns
+    /// `None` for an update that carries nothing, which is not logged.
+    ///
+    /// Unlike workbook edits there is no base revision: a Yjs update means the
+    /// same thing whatever it is applied after.
+    pub fn submit_with(&mut self, update: &[u8], persist: impl FnOnce(u64) -> Result<(), String>) -> Result<Option<u64>, TextError> {
+        let decoded = decode(update)?;
+        if decoded.is_empty() {
+            return Ok(None);
+        }
+        persist(self.rev + 1).map_err(TextError::Storage)?;
+        self.rev += 1;
+        // Written down, so it is applied exactly as a replay of the log will
+        // apply it: an update Yrs refuses is kept in the order and has no effect.
+        if let Err(e) = self.doc.apply(decoded) {
+            return Err(TextError::Invalid(format!("update at revision {} was logged but not applied: {e}", self.rev)));
+        }
+        Ok(Some(self.rev))
+    }
+
+    pub fn submit(&mut self, update: &[u8]) -> Result<Option<u64>, TextError> {
+        self.submit_with(update, |_| Ok(()))
+    }
+
+    /// Applies an update that already has its place: replaying a log.
+    pub fn replay(&mut self, rev: u64, update: &[u8]) -> Result<(), String> {
+        if rev != self.rev + 1 {
+            return Err(format!("log gap: at {} got {}", self.rev, rev));
+        }
+        if let Ok(decoded) = decode(update) {
+            let _ = self.doc.apply(decoded);
+        }
+        self.rev = rev;
+        Ok(())
+    }
+}

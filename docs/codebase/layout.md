@@ -2,6 +2,7 @@
 
 ```
 crates/core     workbook model, operations, sync — native and wasm32
+crates/text     text document (Yrs), server-side ordering — native only
 crates/server   HTTP + WebSocket + MCP server, SQLite
 crates/wasm     browser binding of core
 web             Vite + React + TypeScript client
@@ -31,8 +32,8 @@ Tests (`crates/core/tests`): `converge.rs` random concurrent replicas, `trace.rs
 | `main.rs` | configuration, routes, data-directory lock, shutdown |
 | `api.rs` | HTTP handlers |
 | `ws.rs` | live editing socket |
-| `rooms.rs` | one thread per open workbook |
-| `store.rs` | SQLite: `docs`, `ops`, `snapshots` |
+| `rooms.rs` | one thread per open document; `Content` is a workbook `Room` or a `TextRoom` |
+| `store.rs` | SQLite: `docs` (with `kind`), `ops` (`tx` JSON or `bin` bytes), `snapshots`, `assets` |
 | `auth.rs` | JWT, API key, open mode |
 | `mcp.rs` | MCP tools |
 
@@ -52,6 +53,10 @@ Tests (`crates/core/tests`): `converge.rs` random concurrent replicas, `trace.rs
 
 Largest files, first candidates to split: `grid/GridView.ts` (~1800 lines), `core/src/doc.rs` (~1300).
 
-## Where Docs would touch existing code
+## `crates/text`
 
-`rooms.rs`, `api.rs`, `ws.rs` and `mcp.rs` use the spreadsheet `Doc`/`Op`/`Room` types directly. A second document type needs that layer separated first; `store.rs` and `auth.rs` do not depend on those types.
+`lib.rs`: `TextDoc` (a Yrs document whose content is the XML fragment `default`), `TextRoom` (revision, write-then-apply, replay). Tests in `tests/sync.rs`; `tests/fixtures/yjs.json` comes from `web/scripts/text-fixture.ts`.
+
+## Two document kinds in the server
+
+`RoomState::sheet()` returns the workbook or an error for a text document; workbook-only handlers call it, so they answer `400` for text documents. Joining, presence, durability, snapshots and closing are shared.

@@ -54,15 +54,44 @@ Dates and order of planned milestones are not committed. "Done" means implemente
 - [ ] Google-only functions (`QUERY`, `IMPORTRANGE`, `ARRAYFORMULA`, `SPLIT`, `REGEXMATCH`, `SPARKLINE`)
 - [ ] Charts and tables through `.xlsx`
 
-## Docs (word processor) — not started
+## Docs (word processor) — in progress
 
-Status: proposed on 2026-12-02, awaiting confirmation. Native document, `.docx` only for import/export.
+Confirmed on 2026-12-02: Docs goes before S3, pageless (PDF through print CSS, no print-accurate pagination), Yrs on the server with Yjs and Tiptap in the browser. Native document; `.docx` only for import/export. Design: [text-documents.md](../architecture/text-documents.md).
 
-- [ ] D1 — separate the server's document layer so it can host two types
-- [ ] D2 — collaborative editor: headings, formatting, lists, tables, images, links, remote cursors
-- [ ] D3 — comments, version history, agent read/write over API and MCP
-- [ ] D4 — `.docx` import and export
+Versions checked on 2026-12-02: `yrs` 0.28.2, `yjs` 13.6.33, Tiptap 3.35.1 (`@tiptap/y-tiptap` 3.3.1). The Tiptap extensions planned below are MIT; Tiptap's comments and pagination extensions are paid and not used.
 
-Proposed technology: Yrs (Rust Yjs) for sync, Tiptap/ProseMirror for editing; verify current versions before starting. Proposed scope: pageless first. Open question: is print-accurate pagination required?
+### D1 — Server hosts two document kinds (done 2026-12-02)
+
+- [x] `crates/text`: Yrs document, ordering, replay
+- [x] `docs.kind`, `ops.bin`, `assets` table; old databases migrate on start
+- [x] Rooms hold a workbook or a text document; text updates over the same WebSocket
+- [x] `POST /docs {"kind":"text"}`; workbook-only routes and MCP tools refuse text documents
+- [x] Tests: convergence, replay, failed write, updates written by JavaScript Yjs; end to end with two clients, `kill -9` and restart
+
+### D2 — Collaborative editor
+
+- [ ] Tiptap 3: StarterKit, Table, Image, Link, Underline, TextAlign, Highlight/Color, Placeholder, TaskList, Collaboration, CollaborationCaret
+- [ ] `textSync.ts` provider over the existing socket: unacknowledged updates resent on reconnect; consider `y-indexeddb` for edits made while the tab closes offline
+- [ ] `/d/{id}` opens the sheet or text editor by `kind`; home list shows the kind and "Tài liệu mới"
+- [ ] Image upload into `assets`; rename; word count
+- [ ] Undo with `Y.UndoManager` (own edits only)
+- [ ] Vietnamese IME (Telex/VNI) with a real input method while another person edits the same paragraph
+- [ ] Playwright tests in the repository
+- Done when: two people edit one document in two browsers, see each other's cursors, and nothing is lost across a server restart.
+
+### D3 — Comments, history, agents
+
+- [ ] Comments: `comment{id}` mark plus threads in `Y.Map("comments")`
+- [ ] History panel and read-only view of a revision
+- [ ] Stable block ids (UniqueID extension)
+- [ ] `GET /docs/{id}/content?format=markdown|blocks`, `POST /docs/{id}/edit` (append, insert after, replace, delete, replace text), with an idempotency key
+- [ ] MCP: `list_documents`, `create_document`, `read_document`, `edit_document`
+
+### D4 — `.docx`
+
+- [ ] Import and export: headings, inline formatting, links, lists, tables, images
+- [ ] Report of what was dropped, from the start
+- [ ] `export.md`, `export.html`
+- [ ] Round trip test; open exports in Word or LibreOffice
 
 Slides and Forms: not planned.

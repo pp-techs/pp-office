@@ -78,19 +78,21 @@ async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Val
             if !who.admin {
                 return Err("not allowed".into());
             }
-            Ok(json!(app.rooms.store().list()?))
+            // Text documents get their own tools; these are the workbooks.
+            let docs: Vec<_> = app.rooms.store().list()?.into_iter().filter(|d| d.kind == crate::store::Kind::Sheet).collect();
+            Ok(json!(docs))
         }
         "create_workbook" => {
             if !who.admin {
                 return Err("not allowed".into());
             }
             let name = arg(args, "name")?;
-            api::create_doc(app, name, Doc::new(name)?)
+            api::create_sheet(app, name, Doc::new(name)?)
         }
         "get_workbook" => {
             let doc = arg(args, "workbook")?;
             need_read(doc)?;
-            app.rooms.with(doc, |s| json!({"rev": s.rev(), "name": s.doc().name(), "sheets": s.doc().sheets_json()["sheets"]})).await
+            app.rooms.with(doc, |s| s.sheet().map(|d| json!({"rev": s.rev(), "name": d.name(), "sheets": d.sheets_json()["sheets"]}))).await?
         }
         "read_range" => {
             let doc = arg(args, "workbook")?;
@@ -100,11 +102,12 @@ async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Val
             app.rooms
                 .with(doc, move |s| {
                     let (named, rect) = pp_office_core::a1::parse_ref(&range).ok_or_else(|| format!("cannot read '{range}' as a range"))?;
+                    let d = s.sheet()?;
                     let sid = match named {
-                        Some(n) => s.doc().sheet_id_by_name(&n).ok_or_else(|| format!("no sheet named '{n}'"))?,
-                        None => s.doc().sheet_id_at(0).ok_or("the workbook has no sheet")?,
+                        Some(n) => d.sheet_id_by_name(&n).ok_or_else(|| format!("no sheet named '{n}'"))?,
+                        None => d.sheet_id_at(0).ok_or("the workbook has no sheet")?,
                     };
-                    let mut v = s.doc().range_json(sid, &rect, formatted);
+                    let mut v = d.range_json(sid, &rect, formatted);
                     v["rev"] = json!(s.rev());
                     Ok::<Value, String>(v)
                 })
@@ -119,7 +122,7 @@ async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Val
             let author = who.name.clone();
             app.rooms
                 .with(doc, move |s| {
-                    let ops = api::values_to_ops(s.doc(), &range, None, &values, parse)?;
+                    let ops = api::values_to_ops(s.sheet()?, &range, None, &values, parse)?;
                     if ops.is_empty() {
                         return Err("no values".to_string());
                     }
@@ -143,11 +146,12 @@ async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Val
             let sheet = args.get("sheet").and_then(|v| v.as_str()).map(str::to_string);
             app.rooms
                 .with(doc, move |s| {
+                    let d = s.sheet()?;
                     let sid = match sheet.as_deref() {
-                        Some(n) => s.doc().sheet_id_by_name(n).ok_or_else(|| format!("no sheet named '{n}'"))?,
-                        None => s.doc().sheet_id_at(0).ok_or("the workbook has no sheet")?,
+                        Some(n) => d.sheet_id_by_name(n).ok_or_else(|| format!("no sheet named '{n}'"))?,
+                        None => d.sheet_id_at(0).ok_or("the workbook has no sheet")?,
                     };
-                    Ok::<Value, String>(json!(s.doc().csv(sid)))
+                    Ok::<Value, String>(json!(d.csv(sid)))
                 })
                 .await?
         }

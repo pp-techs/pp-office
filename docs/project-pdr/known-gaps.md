@@ -32,6 +32,14 @@ No security review has been done.
 
 Sharing UI, pivot tables, filter views, slicers, moving rows/columns, CSV import, split to columns, print/PDF, touch UI, `@` mentions and notifications, scripting, several Google functions. `.xlsx` limits are in [xlsx-interchange.md](../architecture/xlsx-interchange.md).
 
+## Docs (text documents)
+
+- No editor in the browser yet (D2): text documents exist only through the API; the web client opens every document with the spreadsheet editor, which cannot show one.
+- No limit on a whole document's size, only 4 MB per update.
+- The server cannot check that an update keeps the document valid for the editor's schema; a client can write any Yjs content.
+- An update that is logged but then refused by Yrs keeps its revision and is not sent to others; its author is told `invalid`.
+- `assets` table exists but nothing writes to it yet.
+
 ## Not verified
 
 - Real Vietnamese IME input (only simulated).

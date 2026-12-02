@@ -1,0 +1,13 @@
+[package]
+name = "pp-office-text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+yrs = "0.28.2"
+thiserror.workspace = true
+
+[dev-dependencies]
+base64 = "0.23.1"
+serde_json.workspace = true

@@ -1,7 +1,9 @@
-//! Where workbooks live: an append-only log of transactions and snapshots.
+//! Where documents live: an append-only log of transactions and snapshots.
 //!
-//! A transaction is on disk before anybody is told it happened. A workbook is
-//! loaded from its latest snapshot plus the log entries after it.
+//! A transaction is on disk before anybody is told it happened. A document is
+//! loaded from its latest snapshot plus the log entries after it. Workbooks log
+//! their transactions as JSON (`ops.tx`); text documents log Yjs updates as
+//! bytes (`ops.bin`).
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -15,9 +17,34 @@ pub struct Store {
     conn: Arc<Mutex<Connection>>,
 }
 
+/// What a document is; fixed when it is created.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    Sheet,
+    Text,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Sheet => "sheet",
+            Kind::Text => "text",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Kind> {
+        match s {
+            "sheet" => Some(Kind::Sheet),
+            "text" => Some(Kind::Text),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct DocMeta {
     pub id: String,
+    pub kind: Kind,
     pub name: String,
     pub rev: u64,
     pub created_at: i64,
@@ -32,6 +59,47 @@ pub struct LogEntry {
     /// The client's own id for the transaction, when it gave one.
     pub cid: Option<String>,
     pub tx: serde_json::Value,
+    /// A text document's Yjs update.
+    #[serde(skip)]
+    pub bin: Option<Vec<u8>>,
+}
+
+const META_COLS: &str = "id, kind, name, rev, created_at, updated_at";
+
+fn meta_row(r: &rusqlite::Row) -> rusqlite::Result<DocMeta> {
+    let kind: String = r.get(1)?;
+    // An unknown kind is a newer server's document: refuse it rather than
+    // open it as something it is not.
+    let kind = Kind::parse(&kind).ok_or_else(|| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, format!("unknown document kind '{kind}'").into()))?;
+    Ok(DocMeta {
+        id: r.get(0)?,
+        kind,
+        name: r.get(2)?,
+        rev: r.get::<_, i64>(3)? as u64,
+        created_at: r.get(4)?,
+        updated_at: r.get(5)?,
+    })
+}
+
+fn log_row(r: &rusqlite::Row) -> rusqlite::Result<LogEntry> {
+    let tx: String = r.get(4)?;
+    Ok(LogEntry {
+        rev: r.get::<_, i64>(0)? as u64,
+        author: r.get(1)?,
+        ts: r.get(2)?,
+        cid: r.get(3)?,
+        tx: serde_json::from_str(&tx).unwrap_or(serde_json::Value::Null),
+        bin: r.get(5)?,
+    })
+}
+
+/// Adds a column to a table created by an older server.
+fn add_column(conn: &Connection, table: &str, column: &str, decl: &str) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"))?;
+    if !stmt.exists(params![column])? {
+        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))?;
+    }
+    Ok(())
 }
 
 pub fn now_ms() -> i64 {
@@ -83,9 +151,20 @@ impl Store {
                 label TEXT,
                 bytes BLOB NOT NULL,
                 PRIMARY KEY (doc_id, rev)
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS assets (
+                doc_id TEXT NOT NULL,
+                hash TEXT NOT NULL,
+                mime TEXT NOT NULL,
+                ts INTEGER NOT NULL,
+                bytes BLOB NOT NULL,
+                PRIMARY KEY (doc_id, hash)
             ) WITHOUT ROWID;",
         )
         .map_err(e)?;
+        // Databases written before text documents existed hold only workbooks.
+        add_column(&conn, "docs", "kind", "TEXT NOT NULL DEFAULT 'sheet'").map_err(e)?;
+        add_column(&conn, "ops", "bin", "BLOB").map_err(e)?;
         Ok(Store { conn: Arc::new(Mutex::new(conn)) })
     }
 
@@ -94,12 +173,12 @@ impl Store {
         f(&mut conn).map_err(e)
     }
 
-    /// Creates a workbook from its first snapshot.
-    pub fn create(&self, id: &str, name: &str, snapshot: &[u8]) -> Res<()> {
+    /// Creates a document from its first snapshot.
+    pub fn create(&self, id: &str, kind: Kind, name: &str, snapshot: &[u8]) -> Res<()> {
         let now = now_ms();
         self.with(|c| {
             let t = c.transaction()?;
-            t.execute("INSERT INTO docs (id, name, rev, created_at, updated_at) VALUES (?1, ?2, 0, ?3, ?3)", params![id, name, now])?;
+            t.execute("INSERT INTO docs (id, kind, name, rev, created_at, updated_at) VALUES (?1, ?2, ?3, 0, ?4, ?4)", params![id, kind.as_str(), name, now])?;
             t.execute("INSERT INTO snapshots (doc_id, rev, ts, bytes) VALUES (?1, 0, ?2, ?3)", params![id, now, snapshot])?;
             t.commit()
         })
@@ -107,23 +186,14 @@ impl Store {
 
     pub fn meta(&self, id: &str) -> Res<Option<DocMeta>> {
         self.with(|c| {
-            c.query_row(
-                "SELECT id, name, rev, created_at, updated_at FROM docs WHERE id = ?1 AND deleted_at IS NULL",
-                params![id],
-                |r| Ok(DocMeta { id: r.get(0)?, name: r.get(1)?, rev: r.get::<_, i64>(2)? as u64, created_at: r.get(3)?, updated_at: r.get(4)? }),
-            )
-            .optional()
+            c.query_row(&format!("SELECT {META_COLS} FROM docs WHERE id = ?1 AND deleted_at IS NULL"), params![id], meta_row).optional()
         })
     }
 
     pub fn list(&self) -> Res<Vec<DocMeta>> {
         self.with(|c| {
-            let mut stmt = c.prepare(
-                "SELECT id, name, rev, created_at, updated_at FROM docs WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1000",
-            )?;
-            let rows = stmt.query_map([], |r| {
-                Ok(DocMeta { id: r.get(0)?, name: r.get(1)?, rev: r.get::<_, i64>(2)? as u64, created_at: r.get(3)?, updated_at: r.get(4)? })
-            })?;
+            let mut stmt = c.prepare(&format!("SELECT {META_COLS} FROM docs WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1000"))?;
+            let rows = stmt.query_map([], meta_row)?;
             rows.collect()
         })
     }
@@ -140,12 +210,21 @@ impl Store {
     /// Writes one transaction to the log. When this returns the transaction
     /// is durable.
     pub fn append(&self, id: &str, rev: u64, author: &str, cid: Option<&str>, tx: &str) -> Res<i64> {
+        self.append_entry(id, rev, author, cid, tx, None)
+    }
+
+    /// Writes one text-document update to the log; durable when this returns.
+    pub fn append_bin(&self, id: &str, rev: u64, author: &str, cid: Option<&str>, update: &[u8]) -> Res<i64> {
+        self.append_entry(id, rev, author, cid, "", Some(update))
+    }
+
+    fn append_entry(&self, id: &str, rev: u64, author: &str, cid: Option<&str>, tx: &str, bin: Option<&[u8]>) -> Res<i64> {
         let now = now_ms();
         self.with(|c| {
             let t = c.transaction()?;
             t.execute(
-                "INSERT INTO ops (doc_id, rev, author, ts, cid, tx) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![id, rev as i64, author, now, cid, tx],
+                "INSERT INTO ops (doc_id, rev, author, ts, cid, tx, bin) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![id, rev as i64, author, now, cid, tx, bin],
             )?;
             t.execute("UPDATE docs SET rev = ?2, updated_at = ?3 WHERE id = ?1", params![id, rev as i64, now])?;
             t.commit()
@@ -191,17 +270,8 @@ impl Store {
     /// Log entries after `after`, oldest first.
     pub fn log(&self, id: &str, after: u64, limit: u32) -> Res<Vec<LogEntry>> {
         self.with(|c| {
-            let mut stmt = c.prepare("SELECT rev, author, ts, cid, tx FROM ops WHERE doc_id = ?1 AND rev > ?2 ORDER BY rev ASC LIMIT ?3")?;
-            let rows = stmt.query_map(params![id, after as i64, limit], |r| {
-                let tx: String = r.get(4)?;
-                Ok(LogEntry {
-                    rev: r.get::<_, i64>(0)? as u64,
-                    author: r.get(1)?,
-                    ts: r.get(2)?,
-                    cid: r.get(3)?,
-                    tx: serde_json::from_str(&tx).unwrap_or(serde_json::Value::Null),
-                })
-            })?;
+            let mut stmt = c.prepare("SELECT rev, author, ts, cid, tx, bin FROM ops WHERE doc_id = ?1 AND rev > ?2 ORDER BY rev ASC LIMIT ?3")?;
+            let rows = stmt.query_map(params![id, after as i64, limit], log_row)?;
             rows.collect()
         })
     }
@@ -209,17 +279,9 @@ impl Store {
     /// The newest entries first: a workbook's history as people browse it.
     pub fn history(&self, id: &str, before: u64, limit: u32) -> Res<Vec<LogEntry>> {
         self.with(|c| {
-            let mut stmt = c.prepare("SELECT rev, author, ts, cid, tx FROM ops WHERE doc_id = ?1 AND rev < ?2 ORDER BY rev DESC LIMIT ?3")?;
-            let rows = stmt.query_map(params![id, before.min(i64::MAX as u64) as i64, limit], |r| {
-                let tx: String = r.get(4)?;
-                Ok(LogEntry {
-                    rev: r.get::<_, i64>(0)? as u64,
-                    author: r.get(1)?,
-                    ts: r.get(2)?,
-                    cid: r.get(3)?,
-                    tx: serde_json::from_str(&tx).unwrap_or(serde_json::Value::Null),
-                })
-            })?;
+            // The history list shows who and when; a text update's bytes stay out of it.
+            let mut stmt = c.prepare("SELECT rev, author, ts, cid, tx, NULL FROM ops WHERE doc_id = ?1 AND rev < ?2 ORDER BY rev DESC LIMIT ?3")?;
+            let rows = stmt.query_map(params![id, before.min(i64::MAX as u64) as i64, limit], log_row)?;
             rows.collect()
         })
     }

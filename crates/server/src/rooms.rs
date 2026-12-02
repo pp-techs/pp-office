@@ -1,17 +1,23 @@
-//! Open workbooks. Each one lives on a thread of its own, which is the only
+//! Open documents. Each one lives on a thread of its own, which is the only
 //! thing that touches it: sockets and HTTP handlers send it messages.
+//!
+//! A room holds either a workbook or a text document. Joining, presence,
+//! durability, snapshots and closing work the same for both; only how an edit
+//! is ordered and applied differs.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use base64::Engine;
 use pp_office_core::{Doc, Op, Room, Sequenced, SubmitError};
+use pp_office_text::{TextDoc, TextError, TextRoom};
 use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc as tmpsc, oneshot};
 
-use crate::store::Store;
+use crate::store::{Kind, Store};
 
 /// A room with nobody in it is saved and closed after this long.
 const IDLE: Duration = Duration::from_secs(120);
@@ -38,6 +44,7 @@ struct Conn {
 
 pub struct Joined {
     pub peer: Peer,
+    pub kind: Kind,
     pub rev: u64,
     pub peers: Vec<Value>,
     /// The transactions the client has not seen, or `None` when it is too
@@ -51,6 +58,8 @@ pub enum Msg {
     Join { user: String, name: String, can_write: bool, since: u64, out: tmpsc::Sender<String>, reply: oneshot::Sender<Result<Joined, String>> },
     Leave { peer: String },
     Submit { peer: String, id: u64, cid: String, base: u64, tx: Vec<Op> },
+    /// A text document's Yjs update.
+    Update { peer: String, id: u64, cid: String, update: Vec<u8> },
     Presence { peer: String, sel: Value },
     /// Runs on the room's thread with the workbook in hand.
     Job(Job),
@@ -58,9 +67,69 @@ pub enum Msg {
     Close,
 }
 
+/// What a room holds.
+pub enum Content {
+    Sheet(Room),
+    Text(TextRoom),
+}
+
+impl Content {
+    pub fn kind(&self) -> Kind {
+        match self {
+            Content::Sheet(_) => Kind::Sheet,
+            Content::Text(_) => Kind::Text,
+        }
+    }
+    pub fn rev(&self) -> u64 {
+        match self {
+            Content::Sheet(room) => room.rev,
+            Content::Text(room) => room.rev,
+        }
+    }
+    pub fn snapshot(&self) -> Vec<u8> {
+        match self {
+            Content::Sheet(room) => room.doc.snapshot(),
+            Content::Text(room) => room.doc.snapshot(),
+        }
+    }
+
+    /// The document from its snapshot at `rev` and the log after it, up to `until`.
+    pub fn load(kind: Kind, store: &Store, id: &str, rev: u64, bytes: &[u8], until: u64) -> Result<Content, String> {
+        let mut content = match kind {
+            Kind::Sheet => Content::Sheet(Room::new(Doc::from_snapshot(bytes)?, rev)),
+            Kind::Text => Content::Text(TextRoom::new(TextDoc::from_snapshot(bytes)?, rev)),
+        };
+        let mut after = rev;
+        while after < until {
+            let entries = store.log(id, after, 2000)?;
+            if entries.is_empty() {
+                break;
+            }
+            for entry in entries {
+                if entry.rev > until {
+                    return Ok(content);
+                }
+                match &mut content {
+                    Content::Sheet(room) => {
+                        let tx: Vec<Op> = serde_json::from_value(entry.tx).unwrap_or_default();
+                        room.replay(entry.rev, &tx)?;
+                    }
+                    Content::Text(room) => room.replay(entry.rev, entry.bin.as_deref().unwrap_or_default())?,
+                }
+                after = entry.rev;
+            }
+        }
+        Ok(content)
+    }
+}
+
+fn not_sheet() -> String {
+    "this document is not a spreadsheet".into()
+}
+
 pub struct RoomState {
     pub id: String,
-    pub room: Room,
+    pub content: Content,
     store: Store,
     conns: HashMap<String, Conn>,
     /// Client transaction ids seen lately, and the revision each became.
@@ -72,24 +141,12 @@ pub struct RoomState {
 
 impl RoomState {
     fn load(id: &str, store: &Store) -> Result<RoomState, String> {
-        let (rev, bytes) = store.snapshot(id, None)?.ok_or("workbook has no snapshot")?;
-        let doc = Doc::from_snapshot(&bytes)?;
-        let mut room = Room::new(doc, rev);
-        let mut after = rev;
-        loop {
-            let entries = store.log(id, after, 2000)?;
-            if entries.is_empty() {
-                break;
-            }
-            for entry in &entries {
-                let tx: Vec<Op> = serde_json::from_value(entry.tx.clone()).unwrap_or_default();
-                room.replay(entry.rev, &tx)?;
-                after = entry.rev;
-            }
-        }
+        let meta = store.meta(id)?.ok_or("not found")?;
+        let (rev, bytes) = store.snapshot(id, None)?.ok_or("document has no snapshot")?;
+        let content = Content::load(meta.kind, store, id, rev, &bytes, u64::MAX)?;
         Ok(RoomState {
             id: id.to_string(),
-            room,
+            content,
             store: store.clone(),
             conns: HashMap::new(),
             seen: HashMap::new(),
@@ -99,12 +156,49 @@ impl RoomState {
         })
     }
 
-    pub fn doc(&self) -> &Doc {
-        &self.room.doc
+    /// The workbook, or an error when this is another kind of document.
+    pub fn sheet(&self) -> Result<&Doc, String> {
+        match &self.content {
+            Content::Sheet(room) => Ok(&room.doc),
+            _ => Err(not_sheet()),
+        }
     }
 
     pub fn rev(&self) -> u64 {
-        self.room.rev
+        self.content.rev()
+    }
+
+    pub fn snapshot(&self) -> Vec<u8> {
+        self.content.snapshot()
+    }
+
+    fn remember(&mut self, cid: Option<&str>, rev: u64) {
+        if let Some(cid) = cid {
+            if self.seen.len() > 20_000 {
+                self.seen.clear();
+            }
+            self.seen.insert(cid.to_string(), rev);
+        }
+    }
+
+    /// Sends the author its ack and everybody else `frame`.
+    fn announce(&mut self, from: Option<(&str, u64)>, ack: impl Fn() -> String, frame: String) {
+        let mut dead = Vec::new();
+        for (pid, conn) in &self.conns {
+            let text = match from {
+                Some((p, _)) if p == pid => ack(),
+                _ => frame.clone(),
+            };
+            if conn.out.try_send(text).is_err() {
+                dead.push(pid.clone());
+            }
+        }
+        for pid in dead {
+            self.leave(&pid);
+        }
+        if self.rev() - self.saved_rev >= SNAPSHOT_EVERY {
+            self.save();
+        }
     }
 
     /// Orders a transaction, writes it down, applies it and tells everybody.
@@ -116,44 +210,66 @@ impl RoomState {
             return Ok(Sequenced { rev: *rev, tx: vec![], changed: true });
         }
         let (store, id) = (self.store.clone(), self.id.clone());
-        let seq = self.room.submit_with(base, tx, |rev, tx| {
+        let Content::Sheet(room) = &mut self.content else { return Err(SubmitError::Invalid(not_sheet())) };
+        let seq = room.submit_with(base, tx, |rev, tx| {
             let text = serde_json::to_string(tx).map_err(|e| e.to_string())?;
             store.append(&id, rev, author, cid, &text).map(|_| ())
         })?;
         if let Some(Op::WorkbookName { name }) = seq.tx.iter().rev().find(|op| matches!(op, Op::WorkbookName { .. })) {
             let _ = self.store.rename(&self.id, name);
         }
-        if let Some(cid) = cid {
-            if self.seen.len() > 20_000 {
-                self.seen.clear();
-            }
-            self.seen.insert(cid.to_string(), seq.rev);
-        }
+        self.remember(cid, seq.rev);
         let from_peer = from.map(|(p, _)| p);
         let frame = json!({"t": "op", "rev": seq.rev, "tx": seq.tx, "author": from_peer, "name": author, "cid": cid}).to_string();
-        let mut dead = Vec::new();
-        for (pid, conn) in &self.conns {
-            let text = match from {
-                Some((p, id)) if p == pid => {
-                    let mut ack = json!({"t": "ack", "id": id, "rev": seq.rev});
-                    if seq.changed {
-                        ack["tx"] = json!(seq.tx);
-                    }
-                    ack.to_string()
-                }
-                _ => frame.clone(),
-            };
-            if conn.out.try_send(text).is_err() {
-                dead.push(pid.clone());
+        let ack = || {
+            let mut ack = json!({"t": "ack", "id": from.map(|f| f.1), "rev": seq.rev});
+            if seq.changed {
+                ack["tx"] = json!(seq.tx);
             }
-        }
-        for pid in dead {
-            self.leave(&pid);
-        }
-        if self.room.rev - self.saved_rev >= SNAPSHOT_EVERY {
-            self.save();
-        }
+            ack.to_string()
+        };
+        self.announce(from, ack, frame);
         Ok(seq)
+    }
+
+    /// Orders a text document's update, writes it down, applies it and tells
+    /// everybody. Returns the revision the update has (or, for one that
+    /// carries nothing, the current revision).
+    pub fn submit_text(&mut self, author: &str, from: Option<(&str, u64)>, cid: Option<&str>, update: &[u8]) -> Result<u64, TextError> {
+        self.last_used = Instant::now();
+        if let Some(rev) = cid.and_then(|c| self.seen.get(c)) {
+            let rev = *rev;
+            if let Some((peer, id)) = from {
+                self.send_to(peer, json!({"t": "ack", "id": id, "rev": rev}).to_string());
+            }
+            return Ok(rev);
+        }
+        let (store, id) = (self.store.clone(), self.id.clone());
+        let Content::Text(room) = &mut self.content else { return Err(TextError::Invalid("this document is not a text document".into())) };
+        let applied = room.submit_with(update, |rev| store.append_bin(&id, rev, author, cid, update).map(|_| ()));
+        let rev = match applied {
+            Ok(Some(rev)) => rev,
+            Ok(None) => {
+                let rev = room.rev;
+                if let Some((peer, id)) = from {
+                    self.send_to(peer, json!({"t": "ack", "id": id, "rev": rev}).to_string());
+                }
+                return Ok(rev);
+            }
+            Err(e) => return Err(e),
+        };
+        self.remember(cid, rev);
+        let b64 = base64::engine::general_purpose::STANDARD.encode(update);
+        let frame = json!({"t": "update", "rev": rev, "u": b64, "author": from.map(|f| f.0), "name": author, "cid": cid}).to_string();
+        self.announce(from, || json!({"t": "ack", "id": from.map(|f| f.1), "rev": rev}).to_string(), frame);
+        Ok(rev)
+    }
+
+    fn send_to(&mut self, peer: &str, text: String) {
+        let failed = self.conns.get(peer).is_some_and(|c| c.out.try_send(text).is_err());
+        if failed {
+            self.leave(peer);
+        }
     }
 
     fn broadcast(&mut self, except: Option<&str>, text: String) {
@@ -180,12 +296,13 @@ impl RoomState {
 
     /// Writes a snapshot at the current revision.
     pub fn save(&mut self) {
-        if self.room.rev == self.saved_rev {
+        let rev = self.rev();
+        if rev == self.saved_rev {
             return;
         }
-        let bytes = self.room.doc.snapshot();
-        match self.store.save_snapshot(&self.id, self.room.rev, &bytes, None) {
-            Ok(()) => self.saved_rev = self.room.rev,
+        let bytes = self.snapshot();
+        match self.store.save_snapshot(&self.id, rev, &bytes, None) {
+            Ok(()) => self.saved_rev = rev,
             Err(e) => tracing::error!(doc = %self.id, "snapshot failed: {e}"),
         }
     }
@@ -194,17 +311,27 @@ impl RoomState {
         match msg {
             Msg::Join { user, name, can_write, since, out, reply } => {
                 self.last_used = Instant::now();
-                if since > self.room.rev {
+                let rev = self.rev();
+                if since > rev {
                     let _ = reply.send(Err("ahead of the server".into()));
                     return true;
                 }
-                let catch_up = if self.room.rev - since > MAX_CATCH_UP {
+                let catch_up = if rev - since > MAX_CATCH_UP {
                     None
-                } else if since == self.room.rev {
+                } else if since == rev {
                     Some(vec![])
                 } else {
+                    let b64 = base64::engine::general_purpose::STANDARD;
                     match self.store.log(&self.id, since, MAX_CATCH_UP as u32 + 1) {
-                        Ok(entries) => Some(entries.into_iter().map(|e| json!({"rev": e.rev, "tx": e.tx, "cid": e.cid, "name": e.author})).collect()),
+                        Ok(entries) => Some(
+                            entries
+                                .into_iter()
+                                .map(|e| match &e.bin {
+                                    Some(bin) => json!({"rev": e.rev, "u": b64.encode(bin), "cid": e.cid, "name": e.author}),
+                                    None => json!({"rev": e.rev, "tx": e.tx, "cid": e.cid, "name": e.author}),
+                                })
+                                .collect(),
+                        ),
                         Err(e) => {
                             let _ = reply.send(Err(e));
                             return true;
@@ -222,7 +349,7 @@ impl RoomState {
                 let peers: Vec<Value> = self.conns.values().map(|c| json!({"peer": c.peer, "sel": c.sel})).collect();
                 self.broadcast(None, json!({"t": "peer", "event": "join", "peer": peer}).to_string());
                 self.conns.insert(peer.id.clone(), Conn { peer: peer.clone(), out, sel: None });
-                let _ = reply.send(Ok(Joined { peer, rev: self.room.rev, peers, catch_up }));
+                let _ = reply.send(Ok(Joined { peer, kind: self.content.kind(), rev, peers, catch_up }));
             }
             Msg::Leave { peer } => self.leave(&peer),
             Msg::Submit { peer, id, cid, base, tx } => {
@@ -242,6 +369,23 @@ impl RoomState {
                     if matches!(e, SubmitError::Storage(_)) {
                         tracing::error!(doc = %self.id, "{e}");
                     }
+                    let _ = out.try_send(json!({"t": "reject", "id": id, "reason": reason, "detail": e.to_string()}).to_string());
+                }
+            }
+            Msg::Update { peer, id, cid, update } => {
+                let Some(conn) = self.conns.get(&peer) else { return true };
+                let (name, can_write, out) = (conn.peer.name.clone(), conn.peer.can_write, conn.out.clone());
+                let result = if can_write {
+                    self.submit_text(&name, Some((&peer, id)), Some(&cid), &update)
+                } else {
+                    Err(TextError::Invalid("read-only".into()))
+                };
+                if let Err(e) = result {
+                    let reason = match &e {
+                        TextError::Invalid(_) => "invalid",
+                        TextError::Storage(_) => "storage",
+                    };
+                    tracing::warn!(doc = %self.id, "update refused: {e}");
                     let _ = out.try_send(json!({"t": "reject", "id": id, "reason": reason, "detail": e.to_string()}).to_string());
                 }
             }

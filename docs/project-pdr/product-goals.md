@@ -32,3 +32,5 @@ A self-hosted suite that is convenient and complete in the way Google Docs/Sheet
 | IronCalc as formula engine | Rust, compiles to WebAssembly; avoids writing an engine |
 | Canvas grid | cost depends on what is visible, not sheet size |
 | Sheets before Docs | order chosen when work started |
+| Text documents are Yjs documents: Yrs on the server, Yjs in the browser | Rust has no ProseMirror to apply edits with; Yjs gives merging, offline edits and editor bindings. Replicas stay equal through the shared binary format, not one Rust core |
+| Docs pageless | print-accurate pagination costs far more than it is worth today |

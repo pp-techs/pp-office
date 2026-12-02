@@ -1,13 +1,18 @@
 //! The socket a browser tab (or any live replica) edits through.
 //!
-//! Client → server: `{"t":"op","id":N,"cid":"…","base":R,"tx":[…]}`,
+//! Client → server: `{"t":"op","id":N,"cid":"…","base":R,"tx":[…]}` (workbook),
+//! `{"t":"update","id":N,"cid":"…","u":"<base64 Yjs update>"}` (text document),
 //! `{"t":"presence","sel":…}`.
-//! Server → client: `welcome`, `ack`, `op`, `reject`, `presence`, `peer`,
-//! `reload`.
+//! Server → client: `welcome`, `ack`, `op` / `update`, `reject`, `presence`,
+//! `peer`, `reload`.
+//!
+//! Text updates travel as base64 inside the same JSON frames as everything
+//! else: edits are keystroke-sized, and one framing keeps one code path.
 
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket};
+use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use pp_office_core::Op;
 use serde::Deserialize;
@@ -21,6 +26,7 @@ use crate::rooms::{Msg, Rooms};
 #[serde(tag = "t", rename_all = "camelCase")]
 enum ClientFrame {
     Op { id: u64, cid: String, base: u64, tx: Vec<Op> },
+    Update { id: u64, cid: String, u: String },
     Presence { sel: Value },
     Ping,
 }
@@ -47,7 +53,7 @@ pub async fn serve(socket: WebSocket, rooms: Arc<Rooms>, doc: String, who: Ident
     };
     let peer_id = joined.peer.id.clone();
     let welcome = match &joined.catch_up {
-        Some(ops) => json!({"t": "welcome", "peer": joined.peer, "rev": joined.rev, "peers": joined.peers, "ops": ops}),
+        Some(ops) => json!({"t": "welcome", "kind": joined.kind, "peer": joined.peer, "rev": joined.rev, "peers": joined.peers, "ops": ops}),
         None => json!({"t": "reload", "reason": "behind"}),
     };
     let behind = joined.catch_up.is_none();
@@ -70,6 +76,22 @@ pub async fn serve(socket: WebSocket, rooms: Arc<Rooms>, doc: String, who: Ident
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<ClientFrame>(&text) {
                     Ok(ClientFrame::Op { id, cid, base, tx }) => {
                         if rooms.send(&doc, Msg::Submit { peer: peer_id.clone(), id, cid, base, tx }).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(ClientFrame::Update { id, cid, u }) => {
+                        let update = match base64::engine::general_purpose::STANDARD.decode(u.as_bytes()) {
+                            Ok(bytes) => bytes,
+                            Err(e) => {
+                                let detail = format!("update is not base64: {e}");
+                                let frame = json!({"t": "reject", "id": id, "reason": "invalid", "detail": detail});
+                                if sink.send(Message::Text(frame.to_string().into())).await.is_err() {
+                                    break;
+                                }
+                                continue;
+                            }
+                        };
+                        if rooms.send(&doc, Msg::Update { peer: peer_id.clone(), id, cid, update }).is_err() {
                             break;
                         }
                     }

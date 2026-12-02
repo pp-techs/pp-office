@@ -10,13 +10,14 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use pp_office_core::a1;
 use pp_office_core::ops::{CellWrite, Op};
-use pp_office_core::{Doc, Rect, Room, SubmitError};
+use pp_office_core::{Doc, Rect, SubmitError};
+use pp_office_text::TextDoc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::{AuthConfig, Identity};
-use crate::rooms::{RoomState, Rooms};
-use crate::store::Store;
+use crate::rooms::{Content, RoomState, Rooms};
+use crate::store::{Kind, Store};
 
 #[derive(Clone)]
 pub struct App {
@@ -42,7 +43,7 @@ fn internal(msg: impl Into<String>) -> ApiError {
 }
 fn room_err(msg: String) -> ApiError {
     if msg == "not found" {
-        ApiError(StatusCode::NOT_FOUND, "workbook not found".into())
+        ApiError(StatusCode::NOT_FOUND, "document not found".into())
     } else {
         internal(msg)
     }
@@ -88,10 +89,15 @@ pub fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..20].to_string()
 }
 
-pub fn create_doc(app: &App, name: &str, doc: Doc) -> Result<Value, String> {
+/// Stores a new document from its first snapshot.
+pub fn create_doc(app: &App, name: &str, kind: Kind, snapshot: &[u8]) -> Result<Value, String> {
     let id = new_id();
-    app.store().create(&id, name, &doc.snapshot())?;
+    app.store().create(&id, kind, name, snapshot)?;
     Ok(json!(app.store().meta(&id)?))
+}
+
+pub fn create_sheet(app: &App, name: &str, doc: Doc) -> Result<Value, String> {
+    create_doc(app, name, Kind::Sheet, &doc.snapshot())
 }
 
 pub async fn health() -> Json<Value> {
@@ -106,13 +112,27 @@ pub async fn list_docs(State(app): State<App>, headers: HeaderMap, Query(q): Q) 
 #[derive(Deserialize, Default)]
 pub struct CreateBody {
     name: Option<String>,
+    /// `sheet` (the default) or `text`.
+    kind: Option<String>,
 }
 
 pub async fn create(State(app): State<App>, headers: HeaderMap, Query(q): Q, body: Option<Json<CreateBody>>) -> ApiResult<Json<Value>> {
     app.admin(&headers, &q)?;
-    let name = body.and_then(|b| b.0.name).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Untitled spreadsheet".into());
-    let doc = Doc::new(&name).map_err(internal)?;
-    Ok(Json(create_doc(&app, &name, doc).map_err(internal)?))
+    let body = body.map(|b| b.0).unwrap_or_default();
+    let kind = match body.kind.as_deref() {
+        None => Kind::Sheet,
+        Some(k) => Kind::parse(k).ok_or_else(|| bad(format!("unknown kind '{k}'; use 'sheet' or 'text'")))?,
+    };
+    let fallback = match kind {
+        Kind::Sheet => "Untitled spreadsheet",
+        Kind::Text => "Untitled document",
+    };
+    let name = body.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| fallback.into());
+    let created = match kind {
+        Kind::Sheet => create_sheet(&app, &name, Doc::new(&name).map_err(internal)?),
+        Kind::Text => create_doc(&app, &name, Kind::Text, &TextDoc::new().snapshot()),
+    };
+    Ok(Json(created.map_err(internal)?))
 }
 
 pub async fn import(State(app): State<App>, headers: HeaderMap, Query(q): Q, body: Bytes) -> ApiResult<Json<Value>> {
@@ -125,14 +145,18 @@ pub async fn import(State(app): State<App>, headers: HeaderMap, Query(q): Q, bod
         .await
         .map_err(|e| internal(e.to_string()))?
         .map_err(|e| bad(format!("cannot read this file as .xlsx: {e}")))?;
-    Ok(Json(create_doc(&app, &name, doc).map_err(internal)?))
+    Ok(Json(create_sheet(&app, &name, doc).map_err(internal)?))
 }
 
 pub async fn get_doc(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Json<Value>> {
     app.reader(&headers, &q, &id)?;
-    let meta = app.store().meta(&id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "workbook not found".into()))?;
-    let info = app.rooms.with(&id, |s| json!({"rev": s.rev(), "workbook": s.doc().sheets_json()})).await.map_err(room_err)?;
-    Ok(Json(json!({"id": meta.id, "name": meta.name, "createdAt": meta.created_at, "updatedAt": meta.updated_at, "rev": info["rev"], "sheets": info["workbook"]["sheets"]})))
+    let meta = app.store().meta(&id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "document not found".into()))?;
+    let info = app.rooms.with(&id, |s| json!({"rev": s.rev(), "workbook": s.sheet().map(|d| d.sheets_json()).ok()})).await.map_err(room_err)?;
+    let mut out = json!({"id": meta.id, "kind": meta.kind, "name": meta.name, "createdAt": meta.created_at, "updatedAt": meta.updated_at, "rev": info["rev"]});
+    if meta.kind == Kind::Sheet {
+        out["sheets"] = info["workbook"]["sheets"].clone();
+    }
+    Ok(Json(out))
 }
 
 pub async fn delete_doc(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Json<Value>> {
@@ -144,14 +168,15 @@ pub async fn delete_doc(State(app): State<App>, headers: HeaderMap, Path(id): Pa
 
 pub async fn snapshot(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
     let who = app.reader(&headers, &q, &id)?;
-    let (rev, bytes) = app.rooms.with(&id, |s| (s.rev(), s.doc().snapshot())).await.map_err(room_err)?;
+    let (rev, kind, bytes) = app.rooms.with(&id, |s| (s.rev(), s.content.kind(), s.snapshot())).await.map_err(room_err)?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream".to_string()),
             (header::CACHE_CONTROL, "no-store".to_string()),
             (header::HeaderName::from_static("x-rev"), rev.to_string()),
             (header::HeaderName::from_static("x-can-write"), who.may_write(&id).to_string()),
-            (header::ACCESS_CONTROL_EXPOSE_HEADERS, "x-rev, x-can-write".to_string()),
+            (header::HeaderName::from_static("x-kind"), kind.as_str().to_string()),
+            (header::ACCESS_CONTROL_EXPOSE_HEADERS, "x-rev, x-can-write, x-kind".to_string()),
         ],
         bytes,
     )
@@ -186,8 +211,9 @@ pub async fn range(State(app): State<App>, headers: HeaderMap, Path(id): Path<St
     let out = app
         .rooms
         .with(&id, move |s| {
-            let (sid, rect) = resolve(s.doc(), &reference, sheet.as_deref())?;
-            let mut v = s.doc().range_json(sid, &rect, with_format);
+            let doc = s.sheet()?;
+            let (sid, rect) = resolve(doc, &reference, sheet.as_deref())?;
+            let mut v = doc.range_json(sid, &rect, with_format);
             v["rev"] = json!(s.rev());
             Ok::<Value, String>(v)
         })
@@ -199,7 +225,12 @@ pub async fn range(State(app): State<App>, headers: HeaderMap, Path(id): Path<St
 
 pub async fn export_xlsx(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
     app.reader(&headers, &q, &id)?;
-    let (name, bytes) = app.rooms.with(&id, |s| (s.doc().name(), pp_office_core::xlsx::export(s.doc()))).await.map_err(room_err)?;
+    let (name, bytes) = app
+        .rooms
+        .with(&id, |s| s.sheet().map(|doc| (doc.name(), pp_office_core::xlsx::export(doc))))
+        .await
+        .map_err(room_err)?
+        .map_err(bad)?;
     let bytes = bytes.map_err(internal)?;
     let file: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || " -_.".contains(c) { c } else { '_' }).collect();
     Ok((
@@ -218,11 +249,12 @@ pub async fn export_csv(State(app): State<App>, headers: HeaderMap, Path(id): Pa
     let csv = app
         .rooms
         .with(&id, move |s| {
+            let doc = s.sheet()?;
             let sid = match sheet.as_deref() {
-                Some(name) => s.doc().sheet_id_by_name(name).ok_or_else(|| format!("no sheet named '{name}'"))?,
-                None => s.doc().sheet_id_at(0).ok_or("the workbook has no sheet")?,
+                Some(name) => doc.sheet_id_by_name(name).ok_or_else(|| format!("no sheet named '{name}'"))?,
+                None => doc.sheet_id_at(0).ok_or("the workbook has no sheet")?,
             };
-            Ok::<String, String>(s.doc().csv(sid))
+            Ok::<String, String>(doc.csv(sid))
         })
         .await
         .map_err(room_err)?
@@ -305,7 +337,8 @@ pub async fn values(State(app): State<App>, headers: HeaderMap, Path(id): Path<S
     let out = app
         .rooms
         .with(&id, move |s| {
-            let ops = values_to_ops(s.doc(), &body.range, body.sheet.as_deref(), &body.values, body.parse).map_err(SubmitError::Invalid)?;
+            let doc = s.sheet().map_err(SubmitError::Invalid)?;
+            let ops = values_to_ops(doc, &body.range, body.sheet.as_deref(), &body.values, body.parse).map_err(SubmitError::Invalid)?;
             if ops.is_empty() {
                 return Err(SubmitError::Invalid("no values".into()));
             }
@@ -351,7 +384,7 @@ pub async fn name_version(State(app): State<App>, headers: HeaderMap, Path(id): 
         .rooms
         .with(&id, move |s| {
             let rev = s.rev();
-            store.save_snapshot(&doc_id, rev, &s.doc().snapshot(), Some(&label)).map(|_| rev)
+            store.save_snapshot(&doc_id, rev, &s.snapshot(), Some(&label)).map(|_| rev)
         })
         .await
         .map_err(room_err)?
@@ -359,26 +392,11 @@ pub async fn name_version(State(app): State<App>, headers: HeaderMap, Path(id): 
     Ok(Json(json!({"rev": rev})))
 }
 
-/// The workbook as it was at a revision: the snapshot before it plus the log.
-pub fn doc_at(store: &Store, id: &str, rev: u64) -> Result<Doc, String> {
-    let (snap_rev, bytes) = store.snapshot(id, Some(rev))?.ok_or("workbook not found")?;
-    let mut room = Room::new(Doc::from_snapshot(&bytes)?, snap_rev);
-    let mut after = snap_rev;
-    while after < rev {
-        let entries = store.log(id, after, 2000)?;
-        if entries.is_empty() {
-            break;
-        }
-        for entry in entries {
-            if entry.rev > rev {
-                return Ok(room.doc);
-            }
-            let tx: Vec<Op> = serde_json::from_value(entry.tx).unwrap_or_default();
-            room.replay(entry.rev, &tx)?;
-            after = entry.rev;
-        }
-    }
-    Ok(room.doc)
+/// The document as it was at a revision: the snapshot before it plus the log.
+pub fn doc_at(store: &Store, id: &str, rev: u64) -> Result<Content, String> {
+    let meta = store.meta(id)?.ok_or("document not found")?;
+    let (snap_rev, bytes) = store.snapshot(id, Some(rev))?.ok_or("document not found")?;
+    Content::load(meta.kind, store, id, snap_rev, &bytes, rev)
 }
 
 pub async fn version_snapshot(State(app): State<App>, headers: HeaderMap, Path((id, rev)): Path<(String, u64)>, Query(q): Q) -> ApiResult<Response> {
@@ -394,8 +412,8 @@ pub async fn version_snapshot(State(app): State<App>, headers: HeaderMap, Path((
 /// A new workbook holding what this one held at a revision.
 pub async fn version_copy(State(app): State<App>, headers: HeaderMap, Path((id, rev)): Path<(String, u64)>, Query(q): Q) -> ApiResult<Json<Value>> {
     app.admin(&headers, &q)?;
-    let meta = app.store().meta(&id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "workbook not found".into()))?;
+    let meta = app.store().meta(&id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "document not found".into()))?;
     let store = app.store().clone();
-    let doc = tokio::task::spawn_blocking(move || doc_at(&store, &id, rev)).await.map_err(|e| internal(e.to_string()))?.map_err(internal)?;
-    Ok(Json(create_doc(&app, &format!("{} (revision {rev})", meta.name), doc).map_err(internal)?))
+    let content = tokio::task::spawn_blocking(move || doc_at(&store, &id, rev)).await.map_err(|e| internal(e.to_string()))?.map_err(internal)?;
+    Ok(Json(create_doc(&app, &format!("{} (revision {rev})", meta.name), meta.kind, &content.snapshot()).map_err(internal)?))
 }

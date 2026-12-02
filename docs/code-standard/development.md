@@ -21,6 +21,7 @@ Stop a server by its process id. Pattern-based `pkill` can hit another instance.
 cargo test --workspace --release --features pp-office-core/xlsx
 SEEDS=40 cargo test -p pp-office-core --release      # more random cases
 cd web && bun run build                              # type check
+cd web && bun scripts/text-fixture.ts                # regenerate the Yjs fixture after a yjs upgrade
 ```
 
 There are no browser tests in the repository yet; UI behaviour was checked with throwaway headless-browser scripts.

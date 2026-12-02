@@ -1,6 +1,6 @@
 # Documentation Summary
 
-PP Office — a self-hosted, Google-Workspace-style office suite for people and agents. Today it ships **Sheets**; **Docs** is next.
+PP Office — a self-hosted, Google-Workspace-style office suite for people and agents. Today it ships **Sheets**; **Docs** is in progress (server side done, editor next).
 Rust core (native and WebAssembly), axum server, SQLite operation log, React + canvas web client.
 
 ## Agent Context Guide
@@ -14,6 +14,7 @@ System design, component interactions, data flows, deployment, and external inte
 | File | Description |
 | ---- | ----------- |
 | [sync-and-storage.md](architecture/sync-and-storage.md) | Operations, server ordering, concurrent editing, undo, persistence |
+| [text-documents.md](architecture/text-documents.md) | Docs: Yjs documents, how the server orders and stores them, the plan for editor and agents |
 | [xlsx-interchange.md](architecture/xlsx-interchange.md) | What `.xlsx` import/export carries and how |
 | [host-integration.md](architecture/host-integration.md) | Auth today, and the proposed contract with a host app such as a drive |
 
