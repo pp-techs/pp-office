@@ -105,3 +105,37 @@ test("Markdown and HTML downloads", async ({ request }) => {
   expect(html).toContain("<h1>Xin chào</h1>");
   expect(html).toContain("<strong>đậm</strong>");
 });
+
+test("a .docx goes out and comes back", async ({ page, request }) => {
+  const md = "# Kế hoạch\n\nMục tiêu **chính** và [liên kết](https://example.com).\n\n1. Một\n2. Hai\n\n| A | B |\n| --- | --- |\n| 1 | 2 |";
+  const made = await (await request.post("/api/docs", { data: { name: "Kế hoạch", kind: "text", markdown: md } })).json();
+  const asset = await (await request.post(`/api/docs/${made.id}/assets`, { data: PNG })).json();
+  await request.post(`/api/docs/${made.id}/edit`, { data: { edits: [{ op: "append", markdown: `![Hình](${asset.src})\n\nẢnh ![web](https://example.com/a.png)` }] } });
+
+  // Downloaded from the editor, with a note about what Word does not get.
+  await page.goto(`/d/${made.id}?user=An`);
+  await expect(page.locator(".doc-body h1")).toHaveText("Kế hoạch");
+  await page.getByRole("button", { name: "Tải xuống" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Word (.docx)" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("Kế hoạch.docx");
+  await expect(page.getByRole("status").filter({ hasText: "Đã xuất .docx" })).toContainText("ảnh từ trang khác");
+  const bytes = await (await request.get(`/api/docs/${made.id}/export.docx`)).body();
+
+  // Imported back as a new document, images and all.
+  const back = await (await request.post("/api/docs/import?name=Bản sao.docx", { data: bytes })).json();
+  expect(back.kind).toBe("text");
+  expect(back.name).toBe("Bản sao");
+  const original = await (await request.get(`/api/docs/${made.id}/content`)).json();
+  const content = await (await request.get(`/api/docs/${back.id}/content`)).json();
+  // The image from another site comes back as a link to it.
+  expect(content.markdown).toBe(original.markdown.replace("![web](https://example.com/a.png)", "[web](https://example.com/a.png)"));
+  expect(content.markdown).toContain(`${md}\n\n![Hình](${asset.src})`);
+  expect((await request.get(`/api/docs/${back.id}/assets/${asset.hash}`)).status()).toBe(200);
+
+  // A spreadsheet still imports as one.
+  const sheet = await (await request.post("/api/docs", { data: { name: "Bảng" } })).json();
+  const xlsx = await (await request.get(`/api/docs/${sheet.id}/export.xlsx`)).body();
+  expect((await (await request.post("/api/docs/import?name=b.xlsx", { data: xlsx })).json()).kind).toBe("sheet");
+});

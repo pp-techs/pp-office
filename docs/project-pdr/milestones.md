@@ -54,7 +54,7 @@ Dates and order of planned milestones are not committed. "Done" means implemente
 - [ ] Google-only functions (`QUERY`, `IMPORTRANGE`, `ARRAYFORMULA`, `SPLIT`, `REGEXMATCH`, `SPARKLINE`)
 - [ ] Charts and tables through `.xlsx`
 
-## Docs (word processor) — in progress
+## Docs (word processor) — done 2026-12-02
 
 Confirmed on 2026-12-02: Docs goes before S3, pageless (PDF through print CSS, no print-accurate pagination), Yrs on the server with Yjs and Tiptap in the browser. Native document; `.docx` only for import/export. Design: [text-documents.md](../architecture/text-documents.md).
 
@@ -68,30 +68,32 @@ Versions checked on 2026-12-02: `yrs` 0.28.2, `yjs` 13.6.33, Tiptap 3.35.1 (`@ti
 - [x] `POST /docs {"kind":"text"}`; workbook-only routes and MCP tools refuse text documents
 - [x] Tests: convergence, replay, failed write, updates written by JavaScript Yjs; end to end with two clients, `kill -9` and restart
 
-### D2 — Collaborative editor
+### D2 — Collaborative editor (done 2026-12-02)
 
-- [ ] Tiptap 3: StarterKit, Table, Image, Link, Underline, TextAlign, Highlight/Color, Placeholder, TaskList, Collaboration, CollaborationCaret
-- [ ] `textSync.ts` provider over the existing socket: unacknowledged updates resent on reconnect; consider `y-indexeddb` for edits made while the tab closes offline
-- [ ] `/d/{id}` opens the sheet or text editor by `kind`; home list shows the kind and "Tài liệu mới"
-- [ ] Image upload into `assets`; rename; word count
-- [ ] Undo with `Y.UndoManager` (own edits only)
-- [ ] Vietnamese IME (Telex/VNI) with a real input method while another person edits the same paragraph
-- [ ] Playwright tests in the repository
-- Done when: two people edit one document in two browsers, see each other's cursors, and nothing is lost across a server restart.
+- [x] Tiptap 3: StarterKit, Table, Image, Link, Underline, TextAlign, Highlight/Color, Placeholder, TaskList, Collaboration, CollaborationCaret
+- [x] `textSync.ts` provider over the existing socket: unacknowledged updates resent on reconnect
+- [x] `/d/{id}` opens the sheet or text editor by `kind`; home list shows the kind and "Tài liệu mới"
+- [x] Image upload into `assets` (paste, drop, toolbar); rename; word count
+- [x] Undo with `Y.UndoManager` (own edits only)
+- [x] Playwright tests in the repository (`web/tests`)
+- [ ] Vietnamese IME (Telex/VNI) with a real input method while another person edits the same paragraph — only simulated input tested
+- [ ] `y-indexeddb` for edits made while the tab closes offline — not done
+- Done: two browsers edit one document with each other's carets, and nothing is lost across a server restart (Playwright).
 
-### D3 — Comments, history, agents
+### D3 — Comments, history, agents (done 2026-12-02)
 
-- [ ] Comments: `comment{id}` mark plus threads in `Y.Map("comments")`
-- [ ] History panel and read-only view of a revision
-- [ ] Stable block ids (UniqueID extension)
-- [ ] `GET /docs/{id}/content?format=markdown|blocks`, `POST /docs/{id}/edit` (append, insert after, replace, delete, replace text), with an idempotency key
-- [ ] MCP: `list_documents`, `create_document`, `read_document`, `edit_document`
+- [x] Comments: `comment{id}` mark plus threads in `Y.Map("comments")`; reply, resolve, delete
+- [x] History panel and read-only view of a revision, copy of a revision
+- [x] Stable block ids: the Yjs id of each top-level element (no UniqueID extension needed)
+- [x] `GET /docs/{id}/content?format=markdown|blocks`, `POST /docs/{id}/edit` (append, insert after, replace, delete, replace text, comment, reply, resolve), with an idempotency key
+- [x] MCP: `list_documents`, `create_document`, `read_document`, `edit_document`
 
-### D4 — `.docx`
+### D4 — `.docx` (done 2026-12-02)
 
-- [ ] Import and export: headings, inline formatting, links, lists, tables, images
-- [ ] Report of what was dropped, from the start
-- [ ] `export.md`, `export.html`
-- [ ] Round trip test; open exports in Word or LibreOffice
+- [x] Import and export: headings, inline formatting, links, lists, tables (with spans), images
+- [x] Report of what was dropped, shown in the editor
+- [x] `export.md`, `export.html`
+- [x] Round trip tests (Rust and Playwright); exports pass `officecli validate` and read in `pandoc`
+- [ ] Open exports in Word or LibreOffice — not available on the development machine
 
 Slides and Forms: not planned.

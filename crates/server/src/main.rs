@@ -58,6 +58,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/docs/{id}/edit", post(api::edit_text))
         .route("/docs/{id}/export.md", get(api::export_md))
         .route("/docs/{id}/export.html", get(api::export_html))
+        .route("/docs/{id}/export.docx", get(api::export_docx))
         .route("/docs/{id}/snapshot", get(api::snapshot))
         .route("/docs/{id}/ws", get(api::socket))
         .route("/docs/{id}/range", get(api::range))

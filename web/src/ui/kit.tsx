@@ -104,7 +104,7 @@ export function MenuList({ items, onClose }: { items: MenuItem[]; onClose: () =>
   const [sub, setSub] = useState<{ index: number; anchor: Anchor } | null>(null);
   const hasIcons = items.some((i) => i !== "sep" && (i.icon || i.checked !== undefined));
   return (
-    <div className="menu" onMouseDown={keepFocus}>
+    <div className="menu" role="menu" onMouseDown={keepFocus}>
       {items.map((item, i) => {
         if (item === "sep") return <div key={i} className="menu-sep" />;
         if (item.render && !item.label) return <div key={i}>{item.render(onClose)}</div>;
@@ -112,6 +112,8 @@ export function MenuList({ items, onClose }: { items: MenuItem[]; onClose: () =>
         return (
           <div
             key={i}
+            role="menuitem"
+            aria-disabled={item.disabled || undefined}
             className={`menu-item${item.disabled ? " disabled" : ""}${item.danger ? " danger" : ""}${open ? " open" : ""}`}
             onMouseEnter={(e) => {
               if (item.children || item.render) setSub({ index: i, anchor: anchorOf(e.currentTarget, "right") });

@@ -1,0 +1,1128 @@
+//! `.docx` import and export. The native document is the source of truth;
+//! this is interchange, and fidelity with Word is not the goal. Whatever is
+//! not carried is counted in a [`Report`] instead of vanishing silently.
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::{Cursor, Read, Write};
+
+use roxmltree::{Document, Node};
+use zip::write::SimpleFileOptions;
+
+use crate::model::{normalize, Block, Cell, Inline, Item, ListKind, Marks};
+
+const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const WP: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+const REL_LINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+
+/// Limits for reading a package someone uploaded.
+const MAX_PART: u64 = 32 << 20;
+const MAX_IMAGE: u64 = 8 << 20;
+const MAX_IMAGES_TOTAL: u64 = 40 << 20;
+const MAX_ENTRIES: usize = 5000;
+
+/// What a conversion did not carry, by kind, with counts.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Report(pub BTreeMap<String, usize>);
+
+impl Report {
+    pub fn add(&mut self, what: &str) {
+        *self.0.entry(what.to_string()).or_default() += 1;
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// An image the document refers to, as bytes.
+pub struct Image {
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+// =====================================================================
+// Export
+// =====================================================================
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// Pixel size from the image header (PNG, JPEG, GIF).
+fn image_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() > 24 && bytes.starts_with(b"\x89PNG") {
+        let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+        let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+        return Some((w, h));
+    }
+    if bytes.len() > 10 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        return Some((u16::from_le_bytes([bytes[6], bytes[7]]) as u32, u16::from_le_bytes([bytes[8], bytes[9]]) as u32));
+    }
+    if bytes.starts_with(&[0xff, 0xd8]) {
+        let mut i = 2;
+        while i + 9 < bytes.len() {
+            if bytes[i] != 0xff {
+                i += 1;
+                continue;
+            }
+            let marker = bytes[i + 1];
+            let len = u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]) as usize;
+            // Start-of-frame markers carry the size.
+            if (0xc0..=0xcf).contains(&marker) && ![0xc4, 0xc8, 0xcc].contains(&marker) {
+                let h = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+                let w = u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]) as u32;
+                return Some((w, h));
+            }
+            i += 2 + len;
+        }
+    }
+    None
+}
+
+struct Writer<'a> {
+    body: String,
+    rels: Vec<(String, String, String, bool)>, // id, type, target, external
+    media: Vec<(String, Vec<u8>)>,
+    /// Numbering instances: (abstract id, start).
+    nums: Vec<(u32, Option<u32>)>,
+    image: &'a dyn Fn(&str) -> Option<Image>,
+    report: Report,
+    next_pic: u32,
+}
+
+/// Page width inside the margins, in EMU (A4, 2.54 cm margins).
+const TEXT_WIDTH_EMU: u64 = 5_731_510;
+
+impl<'a> Writer<'a> {
+    fn rel(&mut self, kind: &str, target: &str, external: bool) -> String {
+        let id = format!("rId{}", self.rels.len() + 10);
+        self.rels.push((id.clone(), kind.to_string(), target.to_string(), external));
+        id
+    }
+
+    fn run_props(m: &Marks) -> String {
+        let mut p = String::new();
+        if m.link.is_some() {
+            p.push_str("<w:rStyle w:val=\"Hyperlink\"/>");
+        }
+        if m.code {
+            p.push_str("<w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/>");
+        }
+        if m.bold {
+            p.push_str("<w:b/>");
+        }
+        if m.italic {
+            p.push_str("<w:i/>");
+        }
+        if m.strike {
+            p.push_str("<w:strike/>");
+        }
+        if let Some(c) = m.color.as_deref().and_then(hex) {
+            p.push_str(&format!("<w:color w:val=\"{c}\"/>"));
+        }
+        if m.underline {
+            p.push_str("<w:u w:val=\"single\"/>");
+        }
+        if let Some(c) = m.highlight.as_deref().and_then(hex) {
+            p.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{c}\"/>"));
+        } else if m.highlight_plain {
+            p.push_str("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"FFF2CC\"/>");
+        }
+        if p.is_empty() {
+            p
+        } else {
+            format!("<w:rPr>{p}</w:rPr>")
+        }
+    }
+
+    fn text_run(props: &str, text: &str) -> String {
+        let mut out = String::new();
+        for (i, line) in text.split('\n').enumerate() {
+            if i > 0 {
+                out.push_str(&format!("<w:r>{props}<w:br/></w:r>"));
+            }
+            for (j, part) in line.split('\t').enumerate() {
+                if j > 0 {
+                    out.push_str(&format!("<w:r>{props}<w:tab/></w:r>"));
+                }
+                if !part.is_empty() {
+                    out.push_str(&format!("<w:r>{props}<w:t xml:space=\"preserve\">{}</w:t></w:r>", esc(part)));
+                }
+            }
+        }
+        out
+    }
+
+    fn inlines(&mut self, inlines: &[Inline]) -> String {
+        let mut out = String::new();
+        for i in inlines {
+            match i {
+                Inline::Break => out.push_str("<w:r><w:br/></w:r>"),
+                Inline::Text(t, m) => {
+                    if m.comment.is_some() {
+                        self.report.add("comment marks (threads are not exported)");
+                    }
+                    let runs = Self::text_run(&Self::run_props(m), t);
+                    match m.link.as_deref() {
+                        Some(href) if href.starts_with('#') => out.push_str(&runs),
+                        Some(href) => {
+                            let id = self.rel(REL_LINK, href, true);
+                            out.push_str(&format!("<w:hyperlink r:id=\"{id}\">{runs}</w:hyperlink>"));
+                        }
+                        None => out.push_str(&runs),
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn para(&mut self, props: &str, inlines: &[Inline]) {
+        let content = self.inlines(inlines);
+        let props = if props.is_empty() { String::new() } else { format!("<w:pPr>{props}</w:pPr>") };
+        self.body.push_str(&format!("<w:p>{props}{content}</w:p>"));
+    }
+
+    fn jc(align: &Option<String>) -> String {
+        match align.as_deref() {
+            Some("center") => "<w:jc w:val=\"center\"/>".into(),
+            Some("right") => "<w:jc w:val=\"right\"/>".into(),
+            Some("justify") => "<w:jc w:val=\"both\"/>".into(),
+            _ => String::new(),
+        }
+    }
+
+    fn image(&mut self, src: &str, alt: &Option<String>, prefix: &str) {
+        let found = (self.image)(src);
+        let Some(img) = found.filter(|i| matches!(i.mime.as_str(), "image/png" | "image/jpeg" | "image/gif")) else {
+            self.report.add(if src.starts_with("asset:") { "images in a format .docx does not take (WebP)" } else { "images from other sites (kept as links)" });
+            let text = alt.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| src.to_string());
+            let link = (!src.starts_with("asset:")).then(|| src.to_string());
+            self.para(prefix, &[Inline::Text(text, Marks { link, ..Marks::default() })]);
+            return;
+        };
+        let (w, h) = image_size(&img.bytes).unwrap_or((600, 400));
+        let mut cx = w.max(1) as u64 * 9525;
+        let mut cy = h.max(1) as u64 * 9525;
+        if cx > TEXT_WIDTH_EMU {
+            cy = cy * TEXT_WIDTH_EMU / cx;
+            cx = TEXT_WIDTH_EMU;
+        }
+        self.next_pic += 1;
+        let n = self.next_pic;
+        let ext = match img.mime.as_str() {
+            "image/png" => "png",
+            "image/jpeg" => "jpeg",
+            _ => "gif",
+        };
+        let name = format!("image{n}.{ext}");
+        self.media.push((name.clone(), img.bytes));
+        let rid = self.rel(REL_IMAGE, &format!("media/{name}"), false);
+        let descr = esc(alt.as_deref().unwrap_or(""));
+        let drawing = format!(
+            "<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{n}\" name=\"Picture {n}\" descr=\"{descr}\"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"{n}\" name=\"{name}\" descr=\"{descr}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
+        );
+        let props = if prefix.is_empty() { String::new() } else { format!("<w:pPr>{prefix}</w:pPr>") };
+        self.body.push_str(&format!("<w:p>{props}{drawing}</w:p>"));
+    }
+
+    fn list(&mut self, kind: ListKind, items: &[Item], depth: u32) {
+        let depth = depth.min(8);
+        // One numbering instance per list, so each counts from its own start.
+        // A task list has no marker of its own: the box is the first character.
+        self.nums.push(match kind {
+            ListKind::Bullet => (0, None),
+            ListKind::Ordered(start) => (1, Some(start)),
+            ListKind::Task => (2, None),
+        });
+        let num = self.nums.len();
+        let indent = 720 * (depth + 1);
+        for item in items {
+            for (j, b) in item.blocks.iter().enumerate() {
+                match b {
+                    Block::Paragraph { align, inlines } if j == 0 => {
+                        let props = format!("<w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"{depth}\"/><w:numId w:val=\"{num}\"/></w:numPr>{}", Self::jc(align));
+                        let mut content = inlines.clone();
+                        if kind == ListKind::Task {
+                            content.insert(0, Inline::Text(if item.checked { "☑ " } else { "☐ " }.into(), Marks::default()));
+                        }
+                        self.para(&props, &content);
+                    }
+                    Block::List { kind, items } => self.list(*kind, items, depth + 1),
+                    other => self.block(other, &format!("<w:ind w:left=\"{indent}\"/>"), depth + 1),
+                }
+            }
+        }
+    }
+
+    fn table(&mut self, rows: &[Vec<Cell>]) {
+        // Grid positions, with cells covered by a row span from above.
+        let width = rows.iter().map(|r| r.iter().map(|c| c.colspan.max(1)).sum::<u32>()).max().unwrap_or(1).max(1);
+        let col = TEXT_WIDTH_EMU / 635 / width as u64; // twentieths of a point
+        let mut covered: HashMap<(usize, u32), u32> = HashMap::new(); // (row, gridcol) -> colspan of the merged cell
+        let mut out = format!("<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblLook w:val=\"04A0\" w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"1\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>");
+        for _ in 0..width {
+            out.push_str(&format!("<w:gridCol w:w=\"{col}\"/>"));
+        }
+        out.push_str("</w:tblGrid>");
+        self.body.push_str(&std::mem::take(&mut out));
+        for (r, row) in rows.iter().enumerate() {
+            let header = !row.is_empty() && row.iter().all(|c| c.header);
+            self.body.push_str(if header { "<w:tr><w:trPr><w:tblHeader/></w:trPr>" } else { "<w:tr>" });
+            let mut g = 0u32;
+            let mut cells = row.iter().peekable();
+            while g < width {
+                if let Some(span) = covered.get(&(r, g)).copied() {
+                    let gs = if span > 1 { format!("<w:gridSpan w:val=\"{span}\"/>") } else { String::new() };
+                    self.body.push_str(&format!("<w:tc><w:tcPr>{gs}<w:vMerge/></w:tcPr><w:p/></w:tc>"));
+                    g += span;
+                    continue;
+                }
+                let Some(cell) = cells.next() else {
+                    self.body.push_str("<w:tc><w:p/></w:tc>");
+                    g += 1;
+                    continue;
+                };
+                let span = cell.colspan.max(1).min(width - g);
+                let mut props = String::new();
+                if span > 1 {
+                    props.push_str(&format!("<w:gridSpan w:val=\"{span}\"/>"));
+                }
+                if cell.rowspan > 1 {
+                    props.push_str("<w:vMerge w:val=\"restart\"/>");
+                    for below in 1..cell.rowspan as usize {
+                        covered.insert((r + below, g), span);
+                    }
+                }
+                if cell.header {
+                    props.push_str("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F1F3F2\"/>");
+                }
+                self.body.push_str(&format!("<w:tc>{}", if props.is_empty() { String::new() } else { format!("<w:tcPr>{props}</w:tcPr>") }));
+                let start = self.body.len();
+                for b in &cell.blocks {
+                    self.block(b, "", 0);
+                }
+                // A cell must end with a paragraph.
+                if !self.body[start..].ends_with("</w:p>") {
+                    self.body.push_str("<w:p/>");
+                }
+                self.body.push_str("</w:tc>");
+                g += span;
+            }
+            self.body.push_str("</w:tr>");
+        }
+        self.body.push_str("</w:tbl>");
+    }
+
+    /// `extra` is paragraph properties added by the context (indentation).
+    fn block(&mut self, block: &Block, extra: &str, depth: u32) {
+        match block {
+            Block::Paragraph { align, inlines } => self.para(&format!("{extra}{}", Self::jc(align)), inlines),
+            Block::Heading { level, align, inlines } => self.para(&format!("<w:pStyle w:val=\"Heading{level}\"/>{extra}{}", Self::jc(align)), inlines),
+            Block::List { kind, items } => self.list(*kind, items, depth),
+            Block::Quote(inner) => {
+                for b in inner {
+                    match b {
+                        Block::Paragraph { align, inlines } => self.para(&format!("<w:pStyle w:val=\"Quote\"/>{extra}{}", Self::jc(align)), inlines),
+                        other => self.block(other, extra, depth),
+                    }
+                }
+            }
+            Block::Code { text, .. } => self.para(&format!("<w:pStyle w:val=\"Code\"/>{extra}"), &[Inline::Text(text.clone(), Marks { code: false, ..Marks::default() })]),
+            Block::Rule => self.body.push_str("<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"BFBFBF\"/></w:pBdr></w:pPr></w:p>"),
+            Block::Image { src, alt, .. } => self.image(src, alt, extra),
+            Block::Table(rows) => {
+                // Two tables in a row would merge into one.
+                if self.body.ends_with("</w:tbl>") {
+                    self.body.push_str("<w:p/>");
+                }
+                self.table(rows);
+            }
+            Block::Other(_) => {}
+        }
+    }
+}
+
+fn hex(c: &str) -> Option<String> {
+    let h = c.trim().trim_start_matches('#');
+    match h.len() {
+        6 if h.chars().all(|c| c.is_ascii_hexdigit()) => Some(h.to_ascii_uppercase()),
+        3 if h.chars().all(|c| c.is_ascii_hexdigit()) => Some(h.chars().flat_map(|c| [c, c]).collect::<String>().to_ascii_uppercase()),
+        _ => None,
+    }
+}
+
+const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="vi-VN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>
+<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="360" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:sz w:val="40"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="300" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:sz w:val="32"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:sz w:val="28"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="200" w:after="60"/><w:outlineLvl w:val="3"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:sz w:val="26"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading5"><w:name w:val="heading 5"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val="4"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:sz w:val="24"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading6"><w:name w:val="heading 6"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val="5"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:i/><w:sz w:val="24"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="40"/><w:contextualSpacing/></w:pPr></w:style>
+<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="C6CBC8"/></w:pBdr><w:ind w:left="284"/></w:pPr><w:rPr><w:color w:val="4A4F4D"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F4F6F5"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/><w:sz w:val="20"/></w:rPr></w:style>
+<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="1F56AD"/><w:u w:val="single"/></w:rPr></w:style>
+<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="B9BFBC"/><w:left w:val="single" w:sz="4" w:space="0" w:color="B9BFBC"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="B9BFBC"/><w:right w:val="single" w:sz="4" w:space="0" w:color="B9BFBC"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="B9BFBC"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="B9BFBC"/></w:tblBorders><w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>
+</w:styles>"#;
+
+fn numbering(nums: &[(u32, Option<u32>)]) -> String {
+    let mut out = String::from(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#);
+    let bullets = ["•", "◦", "▪"];
+    for (abs, fmt) in [(0, "bullet"), (1, "decimal"), (2, "none")] {
+        out.push_str(&format!("<w:abstractNum w:abstractNumId=\"{abs}\"><w:multiLevelType w:val=\"hybridMultilevel\"/>"));
+        for lvl in 0..9 {
+            let (fmt, text) = match fmt {
+                "bullet" => ("bullet", bullets[lvl % 3].to_string()),
+                "none" => ("none", String::new()),
+                _ => (["decimal", "lowerLetter", "lowerRoman"][lvl % 3], format!("%{}.", lvl + 1)),
+            };
+            let left = 720 * (lvl + 1);
+            out.push_str(&format!("<w:lvl w:ilvl=\"{lvl}\"><w:start w:val=\"1\"/><w:numFmt w:val=\"{fmt}\"/><w:lvlText w:val=\"{}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"{left}\" w:hanging=\"360\"/></w:pPr></w:lvl>", esc(&text)));
+        }
+        out.push_str("</w:abstractNum>");
+    }
+    for (i, (abs, start)) in nums.iter().enumerate() {
+        out.push_str(&format!("<w:num w:numId=\"{}\"><w:abstractNumId w:val=\"{abs}\"/>", i + 1));
+        if *abs == 1 {
+            // Every numbered list counts from its own start.
+            out.push_str(&format!("<w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"{}\"/></w:lvlOverride>", start.unwrap_or(1)));
+        }
+        out.push_str("</w:num>");
+    }
+    out.push_str("</w:numbering>");
+    out
+}
+
+/// A `.docx` package holding `blocks`. `image` gives the bytes behind a
+/// stored image's `src`.
+pub fn export(title: &str, blocks: &[Block], image: &dyn Fn(&str) -> Option<Image>) -> Result<(Vec<u8>, Report), String> {
+    let mut w = Writer { body: String::new(), rels: vec![], media: vec![], nums: vec![], image, report: Report::default(), next_pic: 0 };
+    for b in blocks {
+        w.block(b, "", 0);
+    }
+    let document = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{WP}" xmlns:a="{A}" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>{}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>"#,
+        w.body
+    );
+    let mut rels = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>"#
+    );
+    for (id, kind, target, external) in &w.rels {
+        let mode = if *external { " TargetMode=\"External\"" } else { "" };
+        rels.push_str(&format!("<Relationship Id=\"{id}\" Type=\"{kind}\" Target=\"{}\"{mode}/>", esc(target)));
+    }
+    rels.push_str("</Relationships>");
+    let core = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{}</dc:title></cp:coreProperties>"#,
+        esc(title)
+    );
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>"#;
+    let package_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>"#;
+
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut put = |name: &str, bytes: &[u8]| -> Result<(), String> {
+        zip.start_file(name, opts).map_err(|e| e.to_string())?;
+        zip.write_all(bytes).map_err(|e| e.to_string())
+    };
+    put("[Content_Types].xml", content_types.as_bytes())?;
+    put("_rels/.rels", package_rels.as_bytes())?;
+    put("docProps/core.xml", core.as_bytes())?;
+    put("word/document.xml", document.as_bytes())?;
+    put("word/styles.xml", STYLES.as_bytes())?;
+    put("word/numbering.xml", numbering(&w.nums).as_bytes())?;
+    put("word/_rels/document.xml.rels", rels.as_bytes())?;
+    for (name, bytes) in &w.media {
+        put(&format!("word/media/{name}"), bytes)?;
+    }
+    let bytes = zip.finish().map_err(|e| e.to_string())?.into_inner();
+    Ok((bytes, w.report))
+}
+
+// =====================================================================
+// Import
+// =====================================================================
+
+struct Package {
+    zip: zip::ZipArchive<Cursor<Vec<u8>>>,
+    images_read: u64,
+}
+
+impl Package {
+    fn part(&mut self, name: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
+        let mut file = match self.zip.by_name(name) {
+            Ok(f) => f,
+            Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
+        if file.size() > limit {
+            return Err(format!("{name} is larger than {} MB", limit >> 20));
+        }
+        let mut out = Vec::with_capacity(file.size() as usize);
+        file.by_ref().take(limit + 1).read_to_end(&mut out).map_err(|e| e.to_string())?;
+        if out.len() as u64 > limit {
+            return Err(format!("{name} is larger than {} MB", limit >> 20));
+        }
+        Ok(Some(out))
+    }
+
+    fn text(&mut self, name: &str) -> Result<Option<String>, String> {
+        Ok(self.part(name, MAX_PART)?.map(|b| String::from_utf8_lossy(&b).into_owned()))
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.zip.file_names().filter_map(|n| n.ok()).map(|n| n.into_owned()).collect()
+    }
+}
+
+fn wattr<'a>(n: Node<'a, '_>, name: &str) -> Option<&'a str> {
+    n.attribute((W, name))
+}
+
+fn child<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+    n.children().find(|c| c.is_element() && c.tag_name().namespace() == Some(W) && c.tag_name().name() == name)
+}
+
+fn is_w(n: &Node, name: &str) -> bool {
+    n.is_element() && n.tag_name().namespace() == Some(W) && n.tag_name().name() == name
+}
+
+/// A switch like `<w:b/>` or `<w:b w:val="0"/>`.
+fn on(rpr: Option<Node>, name: &str) -> bool {
+    match rpr.and_then(|r| child(r, name)) {
+        Some(n) => !matches!(wattr(n, "val"), Some("0" | "false" | "off" | "none")),
+        None => false,
+    }
+}
+
+#[derive(Default, Clone)]
+struct StyleInfo {
+    name: String,
+    based_on: Option<String>,
+    outline: Option<u8>,
+    bold: bool,
+    italic: bool,
+    /// Numbering the style gives its paragraphs (Word's "List Bullet").
+    num: Option<(String, Option<u32>)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ParaKind {
+    Normal,
+    Heading(u8),
+    Quote,
+    Code,
+}
+
+struct Reader<'a> {
+    rels: HashMap<String, (String, String)>, // id -> (type, target)
+    styles: HashMap<String, StyleInfo>,
+    default_para: Option<String>,
+    /// numId -> level -> (bullet?, start)
+    numbering: HashMap<String, HashMap<u32, (bool, u32)>>,
+    pkg: &'a mut Package,
+    store: &'a mut dyn FnMut(Vec<u8>) -> Result<String, String>,
+    report: Report,
+}
+
+/// One paragraph as read, before lists and quotes are put together.
+struct Para {
+    kind: ParaKind,
+    align: Option<String>,
+    list: Option<(String, u32)>, // numId, level
+    inlines: Vec<Inline>,
+    images: Vec<Block>,
+    rule: bool,
+}
+
+enum Piece {
+    Para(Para),
+    Table(Block),
+}
+
+fn image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+impl<'a> Reader<'a> {
+    fn style_chain(&self, id: &str) -> Vec<&StyleInfo> {
+        let mut out = Vec::new();
+        let mut cur = Some(id.to_string());
+        while let Some(s) = cur.and_then(|id| self.styles.get(&id)) {
+            if out.len() > 10 {
+                break;
+            }
+            out.push(s);
+            cur = s.based_on.clone();
+        }
+        out
+    }
+
+    fn para_kind(&self, style: Option<&str>, outline: Option<u8>) -> ParaKind {
+        if let Some(level) = outline.filter(|l| *l < 6) {
+            return ParaKind::Heading(level + 1);
+        }
+        let Some(style) = style.or(self.default_para.as_deref()) else { return ParaKind::Normal };
+        for s in self.style_chain(style) {
+            let name = s.name.to_ascii_lowercase();
+            if let Some(n) = name.strip_prefix("heading ").and_then(|n| n.trim().parse::<u8>().ok()) {
+                return ParaKind::Heading(n.clamp(1, 6));
+            }
+            if name == "title" {
+                return ParaKind::Heading(1);
+            }
+            if name == "subtitle" {
+                return ParaKind::Heading(2);
+            }
+            if name.contains("quote") || name == "block text" {
+                return ParaKind::Quote;
+            }
+            if name.contains("code") || name == "html preformatted" || name == "plain text" {
+                return ParaKind::Code;
+            }
+            if let Some(level) = s.outline.filter(|l| *l < 6) {
+                return ParaKind::Heading(level + 1);
+            }
+        }
+        ParaKind::Normal
+    }
+
+    fn image(&mut self, rid: &str, alt: Option<String>) -> Option<Block> {
+        let (kind, target) = self.rels.get(rid)?.clone();
+        if kind != REL_IMAGE {
+            return None;
+        }
+        let path = if let Some(t) = target.strip_prefix('/') { t.to_string() } else { format!("word/{target}") };
+        let bytes = match self.pkg.part(&path, MAX_IMAGE) {
+            Ok(Some(b)) => b,
+            _ => {
+                self.report.add("images that could not be read");
+                return None;
+            }
+        };
+        if image_mime(&bytes).is_none() {
+            self.report.add("images in a format the editor does not show (EMF, WMF, TIFF)");
+            return None;
+        }
+        self.pkg.images_read += bytes.len() as u64;
+        if self.pkg.images_read > MAX_IMAGES_TOTAL {
+            self.report.add("images over the 40 MB total");
+            return None;
+        }
+        match (self.store)(bytes) {
+            Ok(src) => Some(Block::Image { src, alt: alt.filter(|a| !a.is_empty()), title: None }),
+            Err(_) => {
+                self.report.add("images that could not be stored");
+                None
+            }
+        }
+    }
+
+    fn run_marks(&self, rpr: Option<Node>, style_marks: &Marks) -> Marks {
+        let mut m = style_marks.clone();
+        if let Some(style) = rpr.and_then(|r| child(r, "rStyle")).and_then(|s| wattr(s, "val")) {
+            for s in self.style_chain(style) {
+                m.bold |= s.bold;
+                m.italic |= s.italic;
+                if s.name.to_ascii_lowercase().contains("code") {
+                    m.code = true;
+                }
+            }
+        }
+        if rpr.and_then(|r| child(r, "b")).is_some() {
+            m.bold = on(rpr, "b");
+        }
+        if rpr.and_then(|r| child(r, "i")).is_some() {
+            m.italic = on(rpr, "i");
+        }
+        m.strike |= on(rpr, "strike") || on(rpr, "dstrike");
+        if let Some(u) = rpr.and_then(|r| child(r, "u")) {
+            m.underline = !matches!(wattr(u, "val"), Some("none" | "0"));
+        }
+        if let Some(c) = rpr.and_then(|r| child(r, "color")).and_then(|c| wattr(c, "val")) {
+            if c != "auto" && c.len() == 6 && !(m.link.is_some() && c.eq_ignore_ascii_case("0563C1")) {
+                m.color = Some(format!("#{}", c.to_ascii_lowercase()));
+            }
+        }
+        if let Some(h) = rpr.and_then(|r| child(r, "highlight")).and_then(|h| wattr(h, "val")) {
+            if h != "none" {
+                m.highlight = Some(highlight_hex(h).to_string());
+            }
+        } else if let Some(fill) = rpr.and_then(|r| child(r, "shd")).and_then(|s| wattr(s, "fill")) {
+            if fill != "auto" && fill.len() == 6 && !fill.eq_ignore_ascii_case("FFFFFF") {
+                m.highlight = Some(format!("#{}", fill.to_ascii_lowercase()));
+            }
+        }
+        if let Some(f) = rpr.and_then(|r| child(r, "rFonts")).and_then(|f| wattr(f, "ascii")) {
+            if ["consolas", "courier new", "courier", "menlo", "monaco"].contains(&f.to_ascii_lowercase().as_str()) {
+                m.code = true;
+            }
+        }
+        m
+    }
+
+    /// Reads the runs of a paragraph (or of something inside it).
+    fn runs(&mut self, n: Node, marks: &Marks, out: &mut Para, in_field: &mut bool) {
+        for c in n.children().filter(|c| c.is_element()) {
+            let ns = c.tag_name().namespace();
+            let name = c.tag_name().name();
+            if ns == Some("http://schemas.openxmlformats.org/officeDocument/2006/math") {
+                self.report.add("equations");
+                continue;
+            }
+            if ns != Some(W) {
+                continue;
+            }
+            match name {
+                "r" => {
+                    let m = self.run_marks(child(c, "rPr"), marks);
+                    for part in c.children().filter(|p| p.is_element()) {
+                        match part.tag_name().name() {
+                            "t" if !*in_field => out.inlines.push(Inline::Text(part.text().unwrap_or("").to_string(), m.clone())),
+                            "tab" | "ptab" => out.inlines.push(Inline::Text("\t".into(), m.clone())),
+                            "br" | "cr" => match wattr(part, "type") {
+                                Some("page") => self.report.add("page breaks"),
+                                Some("column") => self.report.add("column breaks"),
+                                _ => out.inlines.push(Inline::Break),
+                            },
+                            "noBreakHyphen" => out.inlines.push(Inline::Text("\u{2011}".into(), m.clone())),
+                            "softHyphen" => {}
+                            "sym" => {
+                                if let Some(ch) = wattr(part, "char").and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32) {
+                                    // Symbol fonts map into the private use area.
+                                    let ch = if (0xF000..=0xF0FF).contains(&(ch as u32)) { char::from_u32(ch as u32 - 0xF000).unwrap_or(ch) } else { ch };
+                                    out.inlines.push(Inline::Text(ch.to_string(), m.clone()));
+                                }
+                            }
+                            "fldChar" => match wattr(part, "fldCharType") {
+                                Some("begin") => *in_field = true,
+                                // The field's shown result follows `separate`.
+                                Some("separate") | Some("end") => *in_field = false,
+                                _ => {}
+                            },
+                            "drawing" => {
+                                let alt = part.descendants().find(|d| d.tag_name().name() == "docPr").and_then(|d| d.attribute("descr").or(d.attribute("title"))).map(str::to_string);
+                                let blip = part.descendants().find(|d| d.tag_name().namespace() == Some(A) && d.tag_name().name() == "blip");
+                                match blip.and_then(|b| b.attribute((R, "embed"))) {
+                                    Some(rid) => {
+                                        if let Some(img) = self.image(rid, alt) {
+                                            out.images.push(img);
+                                        }
+                                    }
+                                    None => self.report.add("drawings and shapes"),
+                                }
+                                if part.descendants().any(|d| d.tag_name().name() == "txbx" || d.tag_name().name() == "txbxContent") {
+                                    self.report.add("text boxes");
+                                }
+                            }
+                            "pict" | "object" => {
+                                let rid = part.descendants().find(|d| d.tag_name().name() == "imagedata").and_then(|d| d.attribute((R, "id")));
+                                match rid.and_then(|r| self.image(r, None)) {
+                                    Some(img) => out.images.push(img),
+                                    None => self.report.add("drawings and shapes"),
+                                }
+                            }
+                            "footnoteReference" => self.report.add("footnotes"),
+                            "endnoteReference" => self.report.add("endnotes"),
+                            "commentReference" => self.report.add("comments"),
+                            "AlternateContent" => {
+                                self.report.add("drawings and shapes");
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                "hyperlink" => {
+                    let href = c.attribute((R, "id")).and_then(|id| self.rels.get(id)).filter(|(k, _)| k == REL_LINK).map(|(_, t)| t.clone());
+                    let mut m = marks.clone();
+                    if let Some(href) = href {
+                        m.link = Some(href);
+                    }
+                    self.runs(c, &m, out, in_field);
+                }
+                // Tracked insertions count; tracked deletions are gone.
+                "ins" | "smartTag" | "customXml" | "fldSimple" | "dir" | "bdo" => self.runs(c, marks, out, in_field),
+                "sdt" => {
+                    if let Some(content) = child(c, "sdtContent") {
+                        self.runs(content, marks, out, in_field);
+                    }
+                }
+                "del" => self.report.add("tracked deletions (left out)"),
+                "moveFrom" => {}
+                "moveTo" => self.runs(c, marks, out, in_field),
+                _ => {}
+            }
+        }
+    }
+
+    fn paragraph(&mut self, p: Node) -> Para {
+        let ppr = child(p, "pPr");
+        let style = ppr.and_then(|x| child(x, "pStyle")).and_then(|s| wattr(s, "val"));
+        let outline = ppr.and_then(|x| child(x, "outlineLvl")).and_then(|o| wattr(o, "val")).and_then(|v| v.parse::<u8>().ok());
+        let kind = self.para_kind(style, outline);
+        let align = match ppr.and_then(|x| child(x, "jc")).and_then(|j| wattr(j, "val")) {
+            Some("center") => Some("center".to_string()),
+            Some("right" | "end") => Some("right".to_string()),
+            Some("both" | "distribute") => Some("justify".to_string()),
+            _ => None,
+        };
+        let numpr = ppr.and_then(|x| child(x, "numPr"));
+        let own_id = numpr.and_then(|n| child(n, "numId")).and_then(|i| wattr(i, "val")).map(str::to_string);
+        let own_lvl = numpr.and_then(|n| child(n, "ilvl")).and_then(|i| wattr(i, "val")).and_then(|v| v.parse::<u32>().ok());
+        let from_style = style.and_then(|st| self.style_chain(st).iter().find_map(|s| s.num.clone()));
+        let mut list = match (own_id, from_style) {
+            (Some(id), _) => Some((id, own_lvl.unwrap_or(0))),
+            (None, Some((id, lvl))) => Some((id, own_lvl.or(lvl).unwrap_or(0))),
+            (None, None) => None,
+        }
+        .filter(|(id, _)| id != "0");
+        if let Some((id, _)) = &list {
+            if !self.numbering.contains_key(id) {
+                list = None;
+            }
+        }
+        // Run formatting a paragraph style gives (a strong style, say).
+        let mut style_marks = Marks::default();
+        if let Some(style) = style {
+            for s in self.style_chain(style) {
+                style_marks.bold |= s.bold && !matches!(kind, ParaKind::Heading(_));
+                style_marks.italic |= s.italic && kind != ParaKind::Quote && !matches!(kind, ParaKind::Heading(_));
+            }
+        }
+        let rule = ppr.and_then(|x| child(x, "pBdr")).and_then(|b| child(b, "bottom")).is_some();
+        let mut out = Para { kind, align, list, inlines: vec![], images: vec![], rule };
+        let mut in_field = false;
+        self.runs(p, &style_marks, &mut out, &mut in_field);
+        if kind == ParaKind::Code {
+            for i in out.inlines.iter_mut() {
+                if let Inline::Text(_, m) = i {
+                    *m = Marks::default();
+                }
+            }
+        }
+        out
+    }
+
+    fn pieces(&mut self, parent: Node, out: &mut Vec<Piece>) {
+        for c in parent.children().filter(|c| c.is_element()) {
+            if is_w(&c, "p") {
+                let p = self.paragraph(c);
+                out.push(Piece::Para(p));
+            } else if is_w(&c, "tbl") {
+                out.push(Piece::Table(self.table(c)));
+            } else if is_w(&c, "sdt") {
+                if let Some(content) = child(c, "sdtContent") {
+                    self.pieces(content, out);
+                }
+            } else if is_w(&c, "customXml") || is_w(&c, "ins") {
+                self.pieces(c, out);
+            } else if is_w(&c, "sectPr") {
+            } else if is_w(&c, "del") || is_w(&c, "moveFrom") {
+                self.report.add("tracked deletions (left out)");
+            } else if is_w(&c, "tcPr") || is_w(&c, "bookmarkStart") || is_w(&c, "bookmarkEnd") || is_w(&c, "proofErr") || is_w(&c, "permStart") || is_w(&c, "permEnd") {
+            } else {
+                self.report.add(&format!("unsupported content ({})", c.tag_name().name()));
+            }
+        }
+    }
+
+    fn table(&mut self, tbl: Node) -> Block {
+        // Grid column where each cell starts, to match vertical merges.
+        let mut rows: Vec<Vec<(u32, Cell, Option<&str>)>> = Vec::new();
+        for tr in tbl.children().filter(|c| is_w(c, "tr")) {
+            let header = child(tr, "trPr").and_then(|p| child(p, "tblHeader")).is_some();
+            let mut g = child(tr, "trPr").and_then(|p| child(p, "gridBefore")).and_then(|x| wattr(x, "val")).and_then(|v| v.parse().ok()).unwrap_or(0u32);
+            let mut cells = Vec::new();
+            for tc in tr.children().filter(|c| is_w(c, "tc") || is_w(c, "sdt")) {
+                let tc = if is_w(&tc, "sdt") { child(tc, "sdtContent").and_then(|s| child(s, "tc")).unwrap_or(tc) } else { tc };
+                let tcpr = child(tc, "tcPr");
+                let span = tcpr.and_then(|p| child(p, "gridSpan")).and_then(|x| wattr(x, "val")).and_then(|v| v.parse().ok()).unwrap_or(1u32).max(1);
+                let vmerge = tcpr.and_then(|p| child(p, "vMerge")).map(|v| wattr(v, "val").unwrap_or("continue"));
+                let mut pieces = Vec::new();
+                self.pieces(tc, &mut pieces);
+                let blocks = assemble(pieces, &self.numbering);
+                // Tables in table cells become their text.
+                let blocks = blocks
+                    .into_iter()
+                    .flat_map(|b| match b {
+                        Block::Table(rows) => {
+                            self.report.add("tables inside tables (kept as text)");
+                            rows.iter().map(|r| Block::paragraph(vec![Inline::Text(r.iter().map(|c| crate::model::plain_blocks(&c.blocks)).collect::<Vec<_>>().join(" | "), Marks::default())])).collect()
+                        }
+                        b => vec![b],
+                    })
+                    .collect();
+                let mut cell = Cell::new(header, blocks);
+                cell.colspan = span;
+                cells.push((g, cell, vmerge));
+                g += span;
+            }
+            rows.push(cells);
+        }
+        // Vertical merges become row spans on the cell that starts them.
+        let mut out: Vec<Vec<Cell>> = Vec::new();
+        for r in 0..rows.len() {
+            let mut row = Vec::new();
+            for i in 0..rows[r].len() {
+                let (g, _, vm) = &rows[r][i];
+                if matches!(vm, Some("continue")) {
+                    continue;
+                }
+                let mut span = 1;
+                if matches!(vm, Some("restart")) {
+                    let g = *g;
+                    for below in rows.iter().skip(r + 1) {
+                        if below.iter().any(|(bg, _, bvm)| *bg == g && matches!(bvm, Some("continue"))) {
+                            span += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                let mut cell = rows[r][i].1.clone();
+                cell.rowspan = span;
+                row.push(cell);
+            }
+            out.push(row);
+        }
+        Block::Table(out)
+    }
+}
+
+fn highlight_hex(name: &str) -> &'static str {
+    match name {
+        "yellow" => "#ffff00",
+        "green" => "#00ff00",
+        "cyan" => "#00ffff",
+        "magenta" => "#ff00ff",
+        "blue" => "#0000ff",
+        "red" => "#ff0000",
+        "darkBlue" => "#000080",
+        "darkCyan" => "#008080",
+        "darkGreen" => "#008000",
+        "darkMagenta" => "#800080",
+        "darkRed" => "#800000",
+        "darkYellow" => "#808000",
+        "darkGray" => "#808080",
+        "lightGray" => "#c0c0c0",
+        "black" => "#000000",
+        _ => "#ffff00",
+    }
+}
+
+const TASK_MARKS: [(&str, bool); 4] = [("☐", false), ("☑", true), ("☒", true), ("✓", true)];
+
+/// Takes a leading checkbox character off a list item: it was a task.
+fn task_mark(inlines: &mut Vec<Inline>) -> Option<bool> {
+    let Some(Inline::Text(t, _)) = inlines.first_mut() else { return None };
+    for (mark, checked) in TASK_MARKS {
+        if let Some(rest) = t.strip_prefix(mark) {
+            *t = rest.trim_start().to_string();
+            return Some(checked);
+        }
+    }
+    None
+}
+
+/// Puts paragraphs together into lists, quotes and code blocks.
+fn assemble(pieces: Vec<Piece>, numbering: &HashMap<String, HashMap<u32, (bool, u32)>>) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::new();
+    // Open lists, outermost first: (numId, level, kind, items).
+    let mut lists: Vec<(String, u32, ListKind, Vec<Item>)> = Vec::new();
+
+    fn close_to(lists: &mut Vec<(String, u32, ListKind, Vec<Item>)>, out: &mut Vec<Block>, depth: usize) {
+        while lists.len() > depth {
+            let (_, _, kind, items) = lists.pop().unwrap();
+            let block = Block::List { kind, items };
+            match lists.last_mut().and_then(|l| l.3.last_mut()) {
+                Some(item) => item.blocks.push(block),
+                None => out.push(block),
+            }
+        }
+    }
+
+    fn push_plain(out: &mut Vec<Block>, b: Block) {
+        // Neighbouring quote paragraphs share one quote; code lines one block.
+        match (out.last_mut(), b) {
+            (Some(Block::Quote(inner)), Block::Quote(more)) => inner.extend(more),
+            (Some(Block::Code { text, .. }), Block::Code { text: more, .. }) => {
+                text.push('\n');
+                text.push_str(&more);
+            }
+            (_, b) => out.push(b),
+        }
+    }
+
+    for piece in pieces {
+        let p = match piece {
+            Piece::Table(t) => {
+                close_to(&mut lists, &mut out, 0);
+                out.push(t);
+                continue;
+            }
+            Piece::Para(p) => p,
+        };
+        let mut inlines = crate::model::tidy(p.inlines);
+        if let Some((num, level)) = p.list.clone() {
+            let (bullet, start) = numbering.get(&num).and_then(|l| l.get(&level).copied()).unwrap_or((true, 1));
+            let checked = task_mark(&mut inlines);
+            let kind = match checked {
+                Some(_) => ListKind::Task,
+                None if bullet => ListKind::Bullet,
+                None => ListKind::Ordered(start),
+            };
+            // Close deeper lists, or lists of another numbering at this depth.
+            let depth = lists.iter().position(|(n, l, k, _)| *l >= level && !(*n == num && *l == level && same_kind(*k, kind))).unwrap_or(lists.len());
+            close_to(&mut lists, &mut out, depth);
+            if lists.last().map(|(n, l, k, _)| (n.as_str(), *l, *k)) != Some((num.as_str(), level, kind)) && !matches!(lists.last(), Some((n, l, k, _)) if *n == num && *l == level && same_kind(*k, kind)) {
+                lists.push((num.clone(), level, kind, Vec::new()));
+            }
+            let mut blocks = vec![Block::Paragraph { align: p.align.clone(), inlines }];
+            blocks.extend(p.images);
+            lists.last_mut().unwrap().3.push(Item { checked: checked.unwrap_or(false), blocks });
+            continue;
+        }
+        close_to(&mut lists, &mut out, 0);
+        let text_empty = inlines.iter().all(|i| matches!(i, Inline::Text(t, _) if t.trim().is_empty()));
+        if p.rule && text_empty && p.images.is_empty() {
+            out.push(Block::Rule);
+            continue;
+        }
+        if !(text_empty && !p.images.is_empty()) {
+            let block = match p.kind {
+                ParaKind::Heading(level) => Block::Heading { level, align: p.align.clone(), inlines },
+                ParaKind::Quote => Block::Quote(vec![Block::Paragraph { align: p.align.clone(), inlines }]),
+                ParaKind::Code => Block::Code { language: None, text: crate::model::plain(&inlines) },
+                ParaKind::Normal => Block::Paragraph { align: p.align.clone(), inlines },
+            };
+            push_plain(&mut out, block);
+        }
+        out.extend(p.images);
+    }
+    close_to(&mut lists, &mut out, 0);
+    out
+}
+
+fn same_kind(a: ListKind, b: ListKind) -> bool {
+    matches!((a, b), (ListKind::Bullet, ListKind::Bullet) | (ListKind::Task, ListKind::Task) | (ListKind::Ordered(_), ListKind::Ordered(_)))
+}
+
+fn parse_xml(text: &str) -> Result<Document<'_>, String> {
+    roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: false, nodes_limit: 20_000_000 }).map_err(|e| format!("bad XML: {e}"))
+}
+
+/// Reads a `.docx`. `store` keeps an image's bytes and returns the `src` its
+/// node will use.
+pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, String>) -> Result<(Vec<Block>, Report), String> {
+    let zip = zip::ZipArchive::new(Cursor::new(bytes.to_vec())).map_err(|e| format!("not a .docx package: {e}"))?;
+    if zip.len() > MAX_ENTRIES {
+        return Err("the package has too many parts".into());
+    }
+    let mut pkg = Package { zip, images_read: 0 };
+    let document = pkg.text("word/document.xml")?.ok_or("not a .docx: word/document.xml is missing")?;
+    let rels_text = pkg.text("word/_rels/document.xml.rels")?.unwrap_or_default();
+    let styles_text = pkg.text("word/styles.xml")?.unwrap_or_default();
+    let numbering_text = pkg.text("word/numbering.xml")?.unwrap_or_default();
+
+    let mut rels = HashMap::new();
+    if !rels_text.is_empty() {
+        let doc = parse_xml(&rels_text)?;
+        for r in doc.descendants().filter(|n| n.tag_name().name() == "Relationship") {
+            if let (Some(id), Some(kind), Some(target)) = (r.attribute("Id"), r.attribute("Type"), r.attribute("Target")) {
+                rels.insert(id.to_string(), (kind.to_string(), target.to_string()));
+            }
+        }
+    }
+
+    let mut styles = HashMap::new();
+    let mut default_para = None;
+    if !styles_text.is_empty() {
+        let doc = parse_xml(&styles_text)?;
+        for s in doc.descendants().filter(|n| is_w(n, "style")) {
+            let Some(id) = wattr(s, "styleId") else { continue };
+            if wattr(s, "type") == Some("paragraph") && matches!(wattr(s, "default"), Some("1" | "true")) {
+                default_para = Some(id.to_string());
+            }
+            let rpr = child(s, "rPr");
+            styles.insert(
+                id.to_string(),
+                StyleInfo {
+                    name: child(s, "name").and_then(|n| wattr(n, "val")).unwrap_or(id).to_string(),
+                    based_on: child(s, "basedOn").and_then(|n| wattr(n, "val")).map(str::to_string),
+                    outline: child(s, "pPr").and_then(|p| child(p, "outlineLvl")).and_then(|o| wattr(o, "val")).and_then(|v| v.parse().ok()),
+                    bold: on(rpr, "b"),
+                    italic: on(rpr, "i"),
+                    num: child(s, "pPr").and_then(|p| child(p, "numPr")).and_then(|n| {
+                        let id = child(n, "numId").and_then(|i| wattr(i, "val"))?.to_string();
+                        Some((id, child(n, "ilvl").and_then(|i| wattr(i, "val")).and_then(|v| v.parse().ok())))
+                    }),
+                },
+            );
+        }
+    }
+
+    let mut numbering: HashMap<String, HashMap<u32, (bool, u32)>> = HashMap::new();
+    if !numbering_text.is_empty() {
+        let doc = parse_xml(&numbering_text)?;
+        let mut abstracts: HashMap<String, HashMap<u32, (bool, u32)>> = HashMap::new();
+        for a in doc.descendants().filter(|n| is_w(n, "abstractNum")) {
+            let Some(id) = wattr(a, "abstractNumId") else { continue };
+            let mut levels = HashMap::new();
+            for l in a.children().filter(|c| is_w(c, "lvl")) {
+                let ilvl = wattr(l, "ilvl").and_then(|v| v.parse().ok()).unwrap_or(0);
+                let fmt = child(l, "numFmt").and_then(|f| wattr(f, "val")).unwrap_or("decimal");
+                let start = child(l, "start").and_then(|f| wattr(f, "val")).and_then(|v| v.parse().ok()).unwrap_or(1);
+                levels.insert(ilvl, (matches!(fmt, "bullet" | "none"), start));
+            }
+            abstracts.insert(id.to_string(), levels);
+        }
+        for n in doc.descendants().filter(|n| is_w(n, "num")) {
+            let Some(id) = wattr(n, "numId") else { continue };
+            let Some(abs) = child(n, "abstractNumId").and_then(|a| wattr(a, "val")) else { continue };
+            let mut levels = abstracts.get(abs).cloned().unwrap_or_default();
+            for o in n.children().filter(|c| is_w(c, "lvlOverride")) {
+                let ilvl = wattr(o, "ilvl").and_then(|v| v.parse().ok()).unwrap_or(0);
+                if let Some(start) = child(o, "startOverride").and_then(|s| wattr(s, "val")).and_then(|v| v.parse().ok()) {
+                    levels.entry(ilvl).or_insert((false, 1)).1 = start;
+                }
+            }
+            numbering.insert(id.to_string(), levels);
+        }
+    }
+
+    let names = pkg.names();
+    let has_header = names.iter().any(|n| n.starts_with("word/header"));
+    let has_footer = names.iter().any(|n| n.starts_with("word/footer"));
+
+    let doc = parse_xml(&document)?;
+    let body = doc.descendants().find(|n| is_w(n, "body")).ok_or("the document has no body")?;
+    let mut reader = Reader { rels, styles, default_para, numbering, pkg: &mut pkg, store, report: Report::default() };
+    let mut pieces = Vec::new();
+    reader.pieces(body, &mut pieces);
+    let numbering = std::mem::take(&mut reader.numbering);
+    let mut report = std::mem::take(&mut reader.report);
+    let blocks = assemble(pieces, &numbering);
+    if has_header {
+        report.add("page headers");
+    }
+    if has_footer {
+        report.add("page footers");
+    }
+    Ok((normalize(blocks), report))
+}

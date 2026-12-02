@@ -53,9 +53,30 @@ Tests (`crates/core/tests`): `converge.rs` random concurrent replicas, `trace.rs
 
 Largest files, first candidates to split: `grid/GridView.ts` (~1800 lines), `core/src/doc.rs` (~1300).
 
-## `crates/text`
+## `crates/text/src`
 
-`lib.rs`: `TextDoc` (a Yrs document whose content is the XML fragment `default`), `TextRoom` (revision, write-then-apply, replay). Tests in `tests/sync.rs`; `tests/fixtures/yjs.json` comes from `web/scripts/text-fixture.ts`.
+| File | Responsibility |
+| ---- | -------------- |
+| `lib.rs` | `TextDoc` (a Yrs document whose content is the XML fragment `default`), `TextRoom` (revision, write-then-apply, replay) |
+| `model.rs` | `Block`/`Inline`/`Marks`, the plain view of a document; `normalize` to the editor schema |
+| `yjs.rs` | reading and writing that view in the y-tiptap layout; block ids |
+| `markdown.rs` | Markdown in (pulldown-cmark) and out |
+| `edit.rs` | agent edits and comment threads, made on a copy and returned as one update |
+| `html.rs` | standalone HTML export |
+| `docx.rs` | `.docx` import/export with a report (feature `docx`, native only) |
+
+Tests: `sync.rs`, `convert.rs`, `docx.rs`; `tests/fixtures/yjs.json` comes from `web/scripts/text-fixture.ts`.
+
+## Text editor in `web/src`
+
+| Path | Responsibility |
+| ---- | -------------- |
+| `textSync.ts` | `TextSession`: Yjs document, awareness, socket, unacknowledged updates, image upload |
+| `text/extensions.ts`, `text/comments.ts`, `text/report.ts` | Tiptap extensions and the comment mark; comment threads; `.docx` report wording |
+| `ui/TextEditor.tsx`, `TextToolbar.tsx`, `TextComments.tsx`, `TextHistory.tsx` | editor shell, toolbar, comments panel, history panel |
+| `ui/importFile.ts` | picking an `.xlsx` or `.docx` to import |
+
+Browser tests: `web/tests/*.spec.ts` (Playwright, `web/playwright.config.ts`).
 
 ## Two document kinds in the server
 

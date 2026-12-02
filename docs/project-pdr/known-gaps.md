@@ -34,15 +34,19 @@ Sharing UI, pivot tables, filter views, slicers, moving rows/columns, CSV import
 
 ## Docs (text documents)
 
-- No editor in the browser yet (D2): text documents exist only through the API; the web client opens every document with the spreadsheet editor, which cannot show one.
 - No limit on a whole document's size, only 4 MB per update.
 - The server cannot check that an update keeps the document valid for the editor's schema; a client can write any Yjs content.
 - An update that is logged but then refused by Yrs keeps its revision and is not sent to others; its author is told `invalid`.
-- `assets` table exists but nothing writes to it yet.
+- Images are kept forever: an image removed from a document stays in `assets`.
+- Edits made offline are kept only while the tab stays open (no `y-indexeddb`).
+- Agent edits address top-level blocks only; text inside a table or list is changed with `replaceText` or by replacing the whole block.
+- `.docx` limits (footnotes, headers, page breaks, equations, …) are listed in [text-documents.md](../architecture/text-documents.md#docx); they are reported, not silently dropped.
+- No pagination: printing uses the browser's page breaks.
 
 ## Not verified
 
-- Real Vietnamese IME input (only simulated).
+- Real Vietnamese IME input (only simulated), in Sheets and in Docs while another person edits the same paragraph.
+- `.docx` exports opened in Microsoft Word or LibreOffice (checked with `officecli validate` and `pandoc` only).
 - JWT mode through the UI.
 - Exports opened in Microsoft Excel or Google Sheets.
 - Use by anyone other than the developer.

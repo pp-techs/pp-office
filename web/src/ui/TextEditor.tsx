@@ -4,6 +4,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, apiUrl, credentials } from "../sync";
 import { addThread, newCommentId } from "../text/comments";
 import { extensions } from "../text/extensions";
+import { describeReport, takeReport, type Report } from "../text/report";
 import { TextSession, uploadImage } from "../textSync";
 import { initials, TitleInput } from "./Editor";
 import { CommentsPanel } from "./TextComments";
@@ -90,6 +91,30 @@ function Writer({
   const [activeComment, setActiveComment] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const notice = useCallback((text: string) => setToast({ text, n: Date.now() }), []);
+  // What a .docx import or export left out; stays until closed.
+  const [note, setNote] = useState<string | null>(() => describeReport(takeReport(session.id), "nhập"));
+
+  const downloadDocx = useCallback(async () => {
+    try {
+      const res = await fetch(apiUrl(`/docs/${session.id}/export.docx`));
+      if (!res.ok) throw new Error(`${res.status}`);
+      const blob = await res.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${name.trim() || "Tài liệu"}.docx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      let report: Report | null = null;
+      try {
+        report = JSON.parse(res.headers.get("x-report") ?? "null");
+      } catch {
+        /* no report */
+      }
+      setNote(describeReport(report, "xuất"));
+    } catch (e) {
+      notice(`Không xuất được .docx: ${(e as Error).message}`);
+    }
+  }, [session.id, name, notice]);
   const user = { name: session.me?.name ?? credentials().user, color: session.me?.color ?? "#0f7b55" };
   const editable = session.canWrite && !session.frozen;
 
@@ -268,7 +293,7 @@ function Writer({
             title="Tải xuống"
             className="btn"
             items={[
-              { label: "Word (.docx)", onClick: () => (location.href = apiUrl(`/docs/${session.id}/export.docx`)) },
+              { label: "Word (.docx)", onClick: () => void downloadDocx() },
               { label: "Markdown (.md)", onClick: () => (location.href = apiUrl(`/docs/${session.id}/export.md`)) },
               { label: "Trang web (.html)", onClick: () => (location.href = apiUrl(`/docs/${session.id}/export.html`)) },
               { label: "In hoặc lưu PDF", onClick: () => window.print() },
@@ -286,6 +311,14 @@ function Writer({
           )}
         </div>
       </header>
+      {note && (
+        <div className="banner" role="status">
+          {note}
+          <button type="button" className="btn" onClick={() => setNote(null)}>
+            Đóng
+          </button>
+        </div>
+      )}
       {session.frozen && (
         <div className="banner">
           Bạn đang xem phiên bản {revision}. Bản này chỉ để xem.

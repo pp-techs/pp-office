@@ -22,9 +22,15 @@ cargo test --workspace --release --features pp-office-core/xlsx
 SEEDS=40 cargo test -p pp-office-core --release      # more random cases
 cd web && bun run build                              # type check
 cd web && bun scripts/text-fixture.ts                # regenerate the Yjs fixture after a yjs upgrade
+cargo test -p pp-office-text --features docx         # .docx tests (included in --workspace via the server)
 ```
 
-There are no browser tests in the repository yet; UI behaviour was checked with throwaway headless-browser scripts.
+Browser tests (Playwright) run against the release server and `web/dist`, on port 8797 with a temporary data directory:
+
+```sh
+cd web && bunx playwright install chromium            # once
+cargo build --release -p pp-office-server && cd web && bun run build && bun run test:e2e
+```
 
 Use a separate `PP_OFFICE_ADDR` and `PP_OFFICE_DATA` for experiments so real data is not touched.
 

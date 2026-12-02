@@ -21,6 +21,8 @@ A self-hosted suite that is convenient and complete in the way Google Docs/Sheet
 - Staff edit shared tracking sheets together (for example, booking and campaign reports with dropdowns, comments and images).
 - Bring existing `.xlsx` files in, and hand `.xlsx` files out.
 - Agents read and update sheets over HTTP or MCP while people work in them.
+- Staff write documents together with comments; `.docx` files come in and go out.
+- Agents draft, edit and comment on documents while people work in them.
 - A drive application lists, opens and manages documents.
 
 ## Decisions

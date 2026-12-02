@@ -9,7 +9,14 @@ yrs = "0.28.2"
 thiserror.workspace = true
 serde.workspace = true
 pulldown-cmark = { version = "0.13.6", default-features = false }
+zip = { version = "9.0.5", features = ["deflate"], default-features = false, optional = true }
+roxmltree = { version = "0.20", optional = true }
+
+[features]
+# .docx import/export pulls in zip + xml parsing; native only.
+docx = ["dep:zip", "dep:roxmltree"]
 
 [dev-dependencies]
 base64 = "0.23.1"
 serde_json.workspace = true
+zip = { version = "9.0.5", features = ["deflate"], default-features = false }

@@ -1,6 +1,7 @@
 // Picking an .xlsx or .docx file and making a document from it.
 
 import { api } from "../sync";
+import { rememberReport, type Report } from "../text/report";
 
 export function importFile(onDone: (id: string) => void, onError: (text: string) => void) {
   const input = document.createElement("input");
@@ -10,7 +11,8 @@ export function importFile(onDone: (id: string) => void, onError: (text: string)
     const file = input.files?.[0];
     if (!file) return;
     try {
-      const made = await api<{ id: string }>("/docs/import", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file }, { name: file.name });
+      const made = await api<{ id: string; report?: Report }>("/docs/import", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file }, { name: file.name });
+      rememberReport(made.id, made.report);
       onDone(made.id);
     } catch (e) {
       onError(`Không nhập được tệp: ${(e as Error).message}`);

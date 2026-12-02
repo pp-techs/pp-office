@@ -137,9 +137,19 @@ pub async fn create(State(app): State<App>, headers: HeaderMap, Query(q): Q, bod
     Ok(Json(created.map_err(internal)?))
 }
 
+/// A Word package names its main part in the zip directory, in plain text.
+fn looks_like_docx(name: &str, body: &[u8]) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".docx") || (!lower.ends_with(".xlsx") && body.starts_with(b"PK") && body.windows(17).any(|w| w == b"word/document.xml"))
+}
+
 pub async fn import(State(app): State<App>, headers: HeaderMap, Query(q): Q, body: Bytes) -> ApiResult<Json<Value>> {
     app.admin(&headers, &q)?;
-    let name = q.get("name").cloned().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Imported spreadsheet".into());
+    let given = q.get("name").cloned().unwrap_or_default();
+    if looks_like_docx(&given, &body) {
+        return import_docx(app, &given, body).await;
+    }
+    let name = Some(given).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Imported spreadsheet".into());
     let name = name.trim_end_matches(".xlsx").to_string();
     let n = name.clone();
     // Reading a large file is work for a blocking thread.
@@ -148,6 +158,41 @@ pub async fn import(State(app): State<App>, headers: HeaderMap, Query(q): Q, bod
         .map_err(|e| internal(e.to_string()))?
         .map_err(|e| bad(format!("cannot read this file as .xlsx: {e}")))?;
     Ok(Json(create_sheet(&app, &name, doc).map_err(internal)?))
+}
+
+/// A text document from a `.docx`. The answer carries what was left out.
+async fn import_docx(app: App, given: &str, body: Bytes) -> ApiResult<Json<Value>> {
+    let name = given.trim().trim_end_matches(".docx").trim_end_matches(".DOCX").to_string();
+    let name = if name.is_empty() { "Imported document".to_string() } else { name };
+    let read = tokio::task::spawn_blocking(move || {
+        let mut images: Vec<(String, &'static str, Vec<u8>)> = Vec::new();
+        let mut keep = |bytes: Vec<u8>| -> Result<String, String> {
+            if bytes.len() > MAX_ASSET {
+                return Err("too large".into());
+            }
+            let mime = sniff_image(&bytes).ok_or("not an image")?;
+            let hash = asset_hash(&bytes);
+            if !images.iter().any(|(h, _, _)| *h == hash) {
+                images.push((hash.clone(), mime, bytes));
+            }
+            Ok(format!("asset:{hash}"))
+        };
+        let (blocks, report) = pp_office_text::docx::import(&body, &mut keep)?;
+        Ok::<_, String>((TextDoc::from_blocks(blocks).snapshot(), images, report))
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?
+    .map_err(|e| bad(format!("cannot read this file as .docx: {e}")))?;
+    let (snapshot, images, report) = read;
+    // Images first, so the document never points at one that is missing.
+    let id = new_id();
+    for (hash, mime, bytes) in &images {
+        app.store().put_asset(&id, hash, mime, bytes).map_err(internal)?;
+    }
+    app.store().create(&id, Kind::Text, &name, &snapshot).map_err(internal)?;
+    let mut out = json!(app.store().meta(&id).map_err(internal)?);
+    out["report"] = json!(report);
+    Ok(Json(out))
 }
 
 pub async fn get_doc(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Json<Value>> {
@@ -345,6 +390,32 @@ pub async fn export_html(State(app): State<App>, headers: HeaderMap, Path(id): P
     let store = app.store().clone();
     let page = pp_office_text::html::page(&name, &blocks, &|src| inline_image(&store, &id, src));
     Ok(attachment("text/html; charset=utf-8", &name, "html", page.into_bytes()))
+}
+
+pub async fn export_docx(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
+    app.reader(&headers, &q, &id)?;
+    text_only(&app, &id)?;
+    let name = app.store().meta(&id).map_err(internal)?.map(|m| m.name).unwrap_or_default();
+    let blocks = app.rooms.with(&id, |s| s.text().map(|d| d.blocks())).await.map_err(room_err)?.map_err(bad)?;
+    let store = app.store().clone();
+    let title = name.clone();
+    let (bytes, report) = tokio::task::spawn_blocking(move || {
+        let image = |src: &str| {
+            let (mime, bytes) = store.asset(&id, src.strip_prefix("asset:")?).ok().flatten()?;
+            Some(pp_office_text::docx::Image { mime, bytes })
+        };
+        pp_office_text::docx::export(&title, &blocks, &image)
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?
+    .map_err(internal)?;
+    let mut res = attachment("application/vnd.openxmlformats-officedocument.wordprocessingml.document", &name, "docx", bytes);
+    // What Word will not see, for the editor to tell the person (ASCII JSON).
+    if let Ok(v) = header::HeaderValue::from_str(&json!(report).to_string()) {
+        res.headers_mut().insert(header::HeaderName::from_static("x-report"), v);
+        res.headers_mut().insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, header::HeaderValue::from_static("x-report, content-disposition"));
+    }
+    Ok(res)
 }
 
 // ---- images of text documents ----

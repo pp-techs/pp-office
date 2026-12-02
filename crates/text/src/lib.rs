@@ -6,6 +6,8 @@
 //! job is the same as for workbooks: give every update a revision and write it
 //! down before anybody hears about it.
 
+#[cfg(feature = "docx")]
+pub mod docx;
 pub mod edit;
 pub mod html;
 pub mod markdown;

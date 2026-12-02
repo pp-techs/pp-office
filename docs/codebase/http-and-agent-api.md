@@ -5,23 +5,27 @@ Routes are defined in `crates/server/src/main.rs`. All paths below are under `/a
 | Method and path | Purpose |
 | --------------- | ------- |
 | `GET /health` | liveness and version |
-| `GET /docs`, `POST /docs` | list (each with `kind`), create (`{"name","kind"?}`; `kind` is `sheet`, the default, or `text`) |
-| `POST /docs/import?name=` | body is the `.xlsx` bytes |
-| `GET /docs/{id}`, `DELETE /docs/{id}` | metadata, soft delete |
+| `GET /docs`, `POST /docs` | list (each with `kind`), create (`{"name","kind"?,"markdown"?}`; `kind` is `sheet`, the default, or `text`) |
+| `POST /docs/import?name=` | body is `.xlsx` or `.docx` bytes (by name, or a zip holding `word/document.xml`); a text document's answer has `report` |
+| `GET /docs/{id}`, `PATCH /docs/{id}`, `DELETE /docs/{id}` | metadata, rename (`{"name"}`), soft delete |
 | `GET /docs/{id}/snapshot` | binary state for a replica (`x-kind` header; for text, one Yjs v1 update) |
 | `GET /docs/{id}/ws` | live editing |
 | `GET /docs/{id}/range?ref=Sheet1!A1:C10` | values and formulas; `format=` adds displayed text |
 | `POST /docs/{id}/values` | `{"range","values":[[…]],"sheet"?,"parse"?}` |
 | `POST /docs/{id}/ops` | `{"ops":[…],"base"?}`, atomic |
-| `GET /docs/{id}/export.xlsx`, `export.csv` | exports |
+| `GET /docs/{id}/export.xlsx`, `export.csv` | workbook exports |
+| `GET /docs/{id}/content?format=markdown\|blocks` | text document as Markdown, or top-level blocks with ids; both with `comments` |
+| `POST /docs/{id}/edit` | `{"edits":[…],"key"?}`, all or nothing; see [text-documents.md](../architecture/text-documents.md#agents) |
+| `GET /docs/{id}/export.docx`, `export.md`, `export.html` | text document exports; `.docx` has an `x-report` header |
+| `POST /docs/{id}/assets`, `GET /docs/{id}/assets/{hash}` | image upload for a text document (PNG, JPEG, GIF, WebP, 8 MB) → `{"hash","src"}`; served immutable |
 | `GET /docs/{id}/history`, `POST /docs/{id}/versions` | history, name a version |
 | `GET …/versions/{rev}/snapshot`, `POST …/versions/{rev}/copy` | view or copy an old revision |
 
-`range`, `values`, `ops`, `export.xlsx` and `export.csv` are for workbooks; a text document gets `400`. `history`, `versions` and copies work for both kinds.
+`range`, `values`, `ops`, `export.xlsx` and `export.csv` are for workbooks; a text document gets `400`, and the text routes answer `400` for a workbook. `history`, `versions` and copies work for both kinds.
 
 Writing a value: a string starting with `=` is a formula; other strings stay text unless `parse` is true; `null` empties the cell.
 
-`409` means the `base` revision is too old; `422` an invalid operation.
+`409` means the `base` revision is too old; `422` an invalid operation or text edit (the message names the failing edit).
 
 ## WebSocket frames
 
@@ -30,6 +34,6 @@ Server → client: `welcome` (with `kind`; catch-up entries carry `tx` or `u`), 
 
 ## MCP
 
-`POST /mcp`, stateless JSON-RPC. Tools: `list_workbooks`, `create_workbook`, `get_workbook`, `read_range`, `write_range`, `apply_ops`, `export_csv`. They cover workbooks only; `list_workbooks` leaves text documents out. Text document tools come with D3.
+`POST /mcp`, stateless JSON-RPC. Workbook tools: `list_workbooks` (text documents left out), `create_workbook`, `get_workbook`, `read_range`, `write_range`, `apply_ops`, `export_csv`. Text document tools: `list_documents`, `create_document` (`name`, `markdown`?), `read_document` (`document`, `format`), `edit_document` (`document`, `edits`, `key`?).
 
-HTTP and MCP writes carry no idempotency key: a retried request is applied twice.
+Workbook writes over HTTP and MCP carry no idempotency key: a retried request is applied twice. Text edits take an optional `key`; a repeated key is answered with its revision and not applied again.
