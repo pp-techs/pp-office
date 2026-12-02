@@ -25,6 +25,10 @@ declare module "@tiptap/core" {
       indent: (direction: 1 | -1) => ReturnType;
       /** The left indent of the selected paragraphs, in points; null or 0 removes it. */
       setIndent: (pt: number | null) => ReturnType;
+      /** Indents in points, each left as it is when not given: `indent` where
+       * the lines after the first start, `firstLine` from there (negative
+       * hangs), `indentRight`. Null or 0 removes one. */
+      setIndents: (indents: { indent?: number | null; firstLine?: number | null; indentRight?: number | null }) => ReturnType;
     };
     pageBreak: {
       setPageBreak: () => ReturnType;
@@ -92,6 +96,13 @@ const num = (v: string | null | undefined) => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** Points kept to a tenth; nothing for 0 (or a negative, unless it may be). */
+const tenth = (pt: number | null | undefined, signed: boolean) => {
+  if (pt == null || !Number.isFinite(pt)) return null;
+  const v = Math.round(pt * 10) / 10;
+  return v === 0 || (!signed && v < 0) ? null : v;
+};
+
 /** Line spacing, space around paragraphs and indentation, kept on the paragraph. */
 export const ParagraphLayout = Extension.create({
   name: "paragraphLayout",
@@ -124,6 +135,16 @@ export const ParagraphLayout = Extension.create({
             parseHTML: (el) => (el.style.marginLeft.endsWith("pt") ? num(el.style.marginLeft) : null),
             renderHTML: (a) => (a.indent ? { style: `margin-left: ${a.indent}pt` } : {}),
           },
+          firstLine: {
+            default: null,
+            parseHTML: (el) => (el.style.textIndent.endsWith("pt") ? num(el.style.textIndent) || null : null),
+            renderHTML: (a) => (a.firstLine ? { style: `text-indent: ${a.firstLine}pt` } : {}),
+          },
+          indentRight: {
+            default: null,
+            parseHTML: (el) => (el.style.marginRight.endsWith("pt") ? num(el.style.marginRight) || null : null),
+            renderHTML: (a) => (a.indentRight ? { style: `margin-right: ${a.indentRight}pt` } : {}),
+          },
         },
       },
     ];
@@ -149,7 +170,15 @@ export const ParagraphLayout = Extension.create({
     return {
       setLineHeight: (value) => each(() => ({ lineHeight: value })),
       setSpacing: (side, value) => each(() => ({ [side]: value })),
-      setIndent: (pt) => each(() => ({ indent: pt && pt > 0 ? Math.round(pt * 10) / 10 : null })),
+      setIndent: (pt) => each(() => ({ indent: tenth(pt, false) })),
+      setIndents: (v) =>
+        each(() => {
+          const out: Record<string, unknown> = {};
+          if (v.indent !== undefined) out.indent = tenth(v.indent, false);
+          if (v.firstLine !== undefined) out.firstLine = tenth(v.firstLine, true);
+          if (v.indentRight !== undefined) out.indentRight = tenth(v.indentRight, false);
+          return out;
+        }),
       indent:
         (direction) =>
         ({ editor, ...props }) => {

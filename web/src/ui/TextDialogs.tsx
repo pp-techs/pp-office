@@ -294,3 +294,77 @@ export function TableDialog({ editor, onClose }: { editor: Editor; onClose: () =
     </Dialog>
   );
 }
+
+const PT_PER_CM = 72 / 2.54;
+const cmText = (pt: number) => String(Math.round((pt / PT_PER_CM) * 100) / 100).replace(".", ",");
+const cmValue = (t: string) => {
+  const n = parseFloat(t.trim().replace(",", "."));
+  return t.trim() === "" ? 0 : Number.isFinite(n) && n >= 0 && n <= 50 ? n : null;
+};
+
+/** Google Docs' indent options. Its left indent is where the first line of a
+ * hanging paragraph starts; the document keeps Word's (where the rest start). */
+export function IndentDialog({ editor, onClose }: { editor: Editor; onClose: () => void }) {
+  const p = paragraphAttrs(editor);
+  const first = p.firstLine ?? 0;
+  const [left, setLeft] = useState(cmText((p.indent ?? 0) + Math.min(first, 0)));
+  const [right, setRight] = useState(cmText(p.indentRight ?? 0));
+  const [special, setSpecial] = useState<"none" | "first" | "hanging">(first > 0 ? "first" : first < 0 ? "hanging" : "none");
+  const [by, setBy] = useState(cmText(Math.abs(first) || 36));
+  const l = cmValue(left);
+  const r = cmValue(right);
+  const b = cmValue(by);
+  const ok = l != null && r != null && (special === "none" || b != null);
+  const save = () => {
+    if (!ok) return;
+    onClose();
+    const amount = special === "none" ? 0 : b! * PT_PER_CM;
+    const indent = l * PT_PER_CM + (special === "hanging" ? amount : 0);
+    editor
+      .chain()
+      .focus()
+      .setIndents({ indent, firstLine: special === "hanging" ? -amount : amount, indentRight: r * PT_PER_CM })
+      .run();
+  };
+  const enter = (e: React.KeyboardEvent) => e.key === "Enter" && (e.preventDefault(), save());
+  return (
+    <Dialog
+      title="Tuỳ chọn thụt lề"
+      onClose={onClose}
+      width={380}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Huỷ
+          </button>
+          <button type="button" className="btn primary" disabled={!ok} onClick={save}>
+            Áp dụng
+          </button>
+        </>
+      }
+    >
+      <label className="field">
+        <span>Thụt lề trái (cm)</span>
+        <input autoFocus value={left} inputMode="decimal" aria-invalid={l == null} onChange={(e) => setLeft(e.target.value)} onKeyDown={enter} />
+      </label>
+      <label className="field">
+        <span>Thụt lề phải (cm)</span>
+        <input value={right} inputMode="decimal" aria-invalid={r == null} onChange={(e) => setRight(e.target.value)} onKeyDown={enter} />
+      </label>
+      <label className="field">
+        <span>Thụt lề đặc biệt</span>
+        <select value={special} onChange={(e) => setSpecial(e.target.value as typeof special)}>
+          <option value="none">Không</option>
+          <option value="first">Dòng đầu tiên</option>
+          <option value="hanging">Treo</option>
+        </select>
+      </label>
+      {special !== "none" && (
+        <label className="field">
+          <span>Khoảng thụt (cm)</span>
+          <input value={by} inputMode="decimal" aria-invalid={b == null} onChange={(e) => setBy(e.target.value)} onKeyDown={enter} />
+        </label>
+      )}
+    </Dialog>
+  );
+}

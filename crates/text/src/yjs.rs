@@ -175,6 +175,8 @@ pub fn read_block<T: ReadTxn>(txn: &T, el: &XmlElementRef) -> Block {
         space_before: attr_num(txn, el, "spaceBefore").filter(|v| *v >= 0.0),
         space_after: attr_num(txn, el, "spaceAfter").filter(|v| *v >= 0.0),
         indent: attr_num(txn, el, "indent").filter(|v| *v > 0.0),
+        first_line: attr_num(txn, el, "firstLine").filter(|v| *v != 0.0 && v.abs() <= 1000.0),
+        indent_right: attr_num(txn, el, "indentRight").filter(|v| *v > 0.0),
     };
     match tag.as_str() {
         "paragraph" => Block::Paragraph { align: align(), layout: layout(), inlines: read_inlines(txn, el) },
@@ -378,7 +380,7 @@ fn write_children(txn: &mut TransactionMut, parent: &XmlElementRef, blocks: &[Bl
 pub fn write_block<F: XmlFragment>(txn: &mut TransactionMut, parent: &F, index: u32, block: &Block) {
     let para = |a: &Option<String>, l: &Layout| {
         let mut out: Vec<(&str, Any)> = a.as_ref().map(|a| vec![("textAlign", s(a))]).unwrap_or_default();
-        for (k, v) in [("lineHeight", l.line_height), ("spaceBefore", l.space_before), ("spaceAfter", l.space_after), ("indent", l.indent)] {
+        for (k, v) in [("lineHeight", l.line_height), ("spaceBefore", l.space_before), ("spaceAfter", l.space_after), ("indent", l.indent), ("firstLine", l.first_line), ("indentRight", l.indent_right)] {
             if let Some(v) = v {
                 out.push((k, num(v)));
             }

@@ -119,9 +119,22 @@ fn ppr(style: Option<&str>, num: Option<(u32, usize)>, layout: &Layout, indent: 
     if !spacing.is_empty() {
         p.push_str(&format!("<w:spacing{spacing}/>"));
     }
-    let left = indent as i64 + layout.indent.map(|v| (v * 20.0).round() as i64).unwrap_or(0);
+    let tw = |v: f64| (v * 20.0).round() as i64;
+    let left = indent as i64 + layout.indent.map(tw).unwrap_or(0);
+    let mut ind = String::new();
     if left > 0 {
-        p.push_str(&format!("<w:ind w:left=\"{left}\"/>"));
+        ind.push_str(&format!(" w:left=\"{left}\""));
+    }
+    if let Some(v) = layout.indent_right {
+        ind.push_str(&format!(" w:right=\"{}\"", tw(v)));
+    }
+    match layout.first_line.map(tw) {
+        Some(v) if v > 0 => ind.push_str(&format!(" w:firstLine=\"{v}\"")),
+        Some(v) if v < 0 => ind.push_str(&format!(" w:hanging=\"{}\"", -v)),
+        _ => {}
+    }
+    if !ind.is_empty() {
+        p.push_str(&format!("<w:ind{ind}/>"));
     }
     p.push_str(&Writer::jc(align));
     p
@@ -1048,7 +1061,12 @@ impl<'a> Reader<'a> {
         let own = Spacing::read(ppr);
         let from_style = style.or(self.default_para.as_deref()).map(|st| self.style_chain(st).iter().fold(Spacing::default(), |acc, s| acc.or(s.spacing))).unwrap_or_default();
         let spacing = own.or(from_style).or(self.defaults);
-        let indent = ppr.and_then(|x| child(x, "ind")).and_then(|i| wattr(i, "left").or(wattr(i, "start"))).and_then(|v| v.parse::<f64>().ok()).map(|v| v / 20.0).filter(|v| *v > 0.0 && list.is_none());
+        // Indents in points; a list places its items itself.
+        let ind = ppr.and_then(|x| child(x, "ind")).filter(|_| list.is_none());
+        let pt = |names: &[&str]| ind.and_then(|i| names.iter().find_map(|n| wattr(i, n))).and_then(|v| v.parse::<f64>().ok()).map(|v| v / 20.0);
+        let indent = pt(&["left", "start"]).filter(|v| *v > 0.0);
+        let indent_right = pt(&["right", "end"]).filter(|v| *v > 0.0);
+        let first_line = pt(&["hanging"]).map(|v| -v).or(pt(&["firstLine"])).filter(|v| *v != 0.0);
         // What the editor does anyway is left unsaid. A heading's space is
         // kept even when nothing: the editor's headings have some.
         let heading = matches!(kind, ParaKind::Heading(_));
@@ -1057,6 +1075,8 @@ impl<'a> Reader<'a> {
             space_before: spacing.before.filter(|v| heading || *v != 0.0),
             space_after: spacing.after.filter(|v| heading || *v != 0.0),
             indent,
+            first_line,
+            indent_right,
         };
         let page_before = ppr.and_then(|x| child(x, "pageBreakBefore")).is_some_and(|n| !matches!(wattr(n, "val"), Some("0" | "false")));
         // A section that starts on a new page ends here.

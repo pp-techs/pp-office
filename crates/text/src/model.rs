@@ -42,8 +42,13 @@ pub struct Layout {
     pub line_height: Option<f64>,
     pub space_before: Option<f64>,
     pub space_after: Option<f64>,
-    /// Left indent.
+    /// Left indent: where the lines after the first start.
     pub indent: Option<f64>,
+    /// Where the first line starts, from the left indent: positive indents
+    /// it, negative hangs it out (as Word's `firstLine` and `hanging`).
+    pub first_line: Option<f64>,
+    /// Right indent.
+    pub indent_right: Option<f64>,
 }
 
 impl Layout {

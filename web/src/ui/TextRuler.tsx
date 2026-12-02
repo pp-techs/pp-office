@@ -1,5 +1,5 @@
 // The ruler above the page, as in Google Docs: drag the margins of the page
-// and the left indent of the paragraph at the caret.
+// and the indents of the paragraph at the caret (left, first line, right).
 
 import { useEditorState, type Editor } from "@tiptap/react";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -11,7 +11,7 @@ const snap = (mm: number) => Math.round(mm);
 /** Arrow keys move a handle by a quarter centimetre. */
 const STEP = 2.5;
 
-type Handle = "left" | "right" | "indent";
+type Handle = "left" | "right" | "indent" | "first" | "indentRight";
 
 interface Drag {
   handle: Handle;
@@ -53,36 +53,57 @@ function useSheet(sheet: RefObject<HTMLElement | null>, bar: RefObject<HTMLEleme
 export function Ruler({ editor, page, sheet, onPage }: { editor: Editor; page: PageSetup; sheet: RefObject<HTMLElement | null>; onPage: (p: PageSetup) => void }) {
   const bar = useRef<HTMLDivElement>(null);
   const at = useSheet(sheet, bar);
-  const indentPt = useEditorState({
+  // The paragraph at the caret's indents, in points.
+  const para = useEditorState({
     editor,
     selector: ({ editor: e }) => {
       const { $from } = e.state.selection;
       for (let d = $from.depth; d > 0; d--) {
         const n = $from.node(d);
-        if (n.type.name === "paragraph" || n.type.name === "heading") return (n.attrs.indent as number | null) ?? 0;
+        if (n.type.name === "paragraph" || n.type.name === "heading")
+          return { indent: (n.attrs.indent as number | null) ?? 0, first: (n.attrs.firstLine as number | null) ?? 0, right: (n.attrs.indentRight as number | null) ?? 0 };
       }
-      return 0;
+      return { indent: 0, first: 0, right: 0 };
     },
+    equalityFn: (a, b) => !!a && !!b && a.indent === b.indent && a.first === b.first && a.right === b.right,
   });
   const [drag, setDrag] = useState<Drag | null>(null);
   const [guide, setGuide] = useState<{ x: number; y: number } | null>(null);
 
   const scale = at ? at.width / page.width : 0; // pixels per millimetre
   const text = page.width - page.left - page.right;
-  const value = (h: Handle) => (drag?.handle === h ? drag.mm : h === "left" ? page.left : h === "right" ? page.right : indentPt / PT_PER_MM);
+  // In millimetres: the margins from the paper's edges, the indents from the
+  // margins (the first line's from the left margin too).
+  const saved: Record<Handle, number> = {
+    left: page.left,
+    right: page.right,
+    indent: para.indent / PT_PER_MM,
+    first: (para.indent + para.first) / PT_PER_MM,
+    indentRight: para.right / PT_PER_MM,
+  };
+  const value = (h: Handle) => (drag?.handle === h ? drag.mm : saved[h]);
   const left = value("left");
   const right = value("right");
+  // The first line moves along with the left indent.
   const indent = value("indent");
+  const first = drag?.handle === "indent" ? indent + (saved.first - saved.indent) : value("first");
+  const indentRight = value("indentRight");
 
   const limit = (h: Handle, mm: number) => {
     if (h === "left") return Math.max(0, Math.min(mm, page.width - page.right - MIN_TEXT));
     if (h === "right") return Math.max(0, Math.min(mm, page.width - page.left - MIN_TEXT));
-    return Math.max(0, Math.min(mm, text - 5));
+    if (h === "indentRight") return Math.max(0, Math.min(mm, text - Math.max(saved.indent, saved.first) - 10));
+    return Math.max(0, Math.min(mm, text - saved.indentRight - 10));
   };
   const commit = (h: Handle, mm: number) => {
     const v = limit(h, mm);
+    const pt = (x: number) => x * PT_PER_MM;
     if (h === "indent") {
-      editor.chain().focus().setIndent(v * PT_PER_MM).run();
+      editor.chain().focus().setIndent(pt(v)).run();
+    } else if (h === "first") {
+      editor.chain().focus().setIndents({ firstLine: pt(v) - para.indent }).run();
+    } else if (h === "indentRight") {
+      editor.chain().focus().setIndents({ indentRight: pt(v) }).run();
     } else if (Math.abs(v - page[h]) > 0.01) {
       onPage({ ...page, [h]: v });
       editor.view.focus();
@@ -97,12 +118,13 @@ export function Ruler({ editor, page, sheet, onPage }: { editor: Editor; page: P
       const fromEdge = (x - origin) / scale;
       if (drag.handle === "left") return snap(fromEdge);
       if (drag.handle === "right") return snap(page.width - fromEdge);
+      if (drag.handle === "indentRight") return snap(page.width - page.right - fromEdge);
       return snap(fromEdge - page.left);
     };
     const move = (e: PointerEvent) => {
       const mm = limit(drag.handle, toMm(e.clientX));
       setDrag({ handle: drag.handle, mm });
-      const edge = drag.handle === "right" ? page.width - mm : drag.handle === "left" ? mm : page.left + mm;
+      const edge = drag.handle === "right" ? page.width - mm : drag.handle === "left" ? mm : drag.handle === "indentRight" ? page.width - page.right - mm : page.left + mm;
       setGuide({ x: origin + edge * scale, y: bar.current!.getBoundingClientRect().bottom });
     };
     const up = (e: PointerEvent) => {
@@ -140,8 +162,8 @@ export function Ruler({ editor, page, sheet, onPage }: { editor: Editor; page: P
         const dir = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
         if (!dir) return;
         e.preventDefault();
-        // The right margin grows to the left.
-        commit(h, value(h) + (h === "right" ? -dir : dir) * STEP);
+        // The right margin and indent grow to the left.
+        commit(h, value(h) + (h === "right" || h === "indentRight" ? -dir : dir) * STEP);
       }}
     />
   );
@@ -172,6 +194,8 @@ export function Ruler({ editor, page, sheet, onPage }: { editor: Editor; page: P
           {handle("left", "Lề trái", left * scale)}
           {handle("right", "Lề phải", (page.width - right) * scale)}
           {handle("indent", "Thụt lề trái", (left + indent) * scale)}
+          {handle("first", "Thụt dòng đầu", (left + first) * scale)}
+          {handle("indentRight", "Thụt lề phải", (page.width - right - indentRight) * scale)}
         </div>
       )}
       {guide && <div className="ruler-guide" style={{ left: guide.x, top: guide.y }} />}

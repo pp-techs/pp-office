@@ -39,6 +39,7 @@ export interface DocActions {
   togglePaged: () => void;
   ruler: boolean;
   toggleRuler: () => void;
+  indentOptions: () => void;
 }
 
 export const STYLES: { label: string; level: number }[] = [
@@ -66,9 +67,23 @@ export function styleItems(editor: Editor): MenuItem[] {
 }
 
 /** The paragraph the caret is in: its line spacing and space around it. */
-export function paragraphAttrs(editor: Editor): { lineHeight: number | null; spaceBefore: number | null; spaceAfter: number | null } {
+export function paragraphAttrs(editor: Editor): {
+  lineHeight: number | null;
+  spaceBefore: number | null;
+  spaceAfter: number | null;
+  indent: number | null;
+  firstLine: number | null;
+  indentRight: number | null;
+} {
   const at = editor.isActive("heading") ? editor.getAttributes("heading") : editor.getAttributes("paragraph");
-  return { lineHeight: at.lineHeight ?? null, spaceBefore: at.spaceBefore ?? null, spaceAfter: at.spaceAfter ?? null };
+  return {
+    lineHeight: at.lineHeight ?? null,
+    spaceBefore: at.spaceBefore ?? null,
+    spaceAfter: at.spaceAfter ?? null,
+    indent: at.indent ?? null,
+    firstLine: at.firstLine ?? null,
+    indentRight: at.indentRight ?? null,
+  };
 }
 
 export function spacingItems(editor: Editor, custom: () => void): MenuItem[] {
@@ -132,7 +147,7 @@ export function tableItems(editor: Editor, onProps?: () => void): MenuItem[] {
   ];
 }
 
-export function alignItems(editor: Editor): MenuItem[] {
+export function alignItems(editor: Editor, onIndentOptions?: () => void): MenuItem[] {
   const c = () => editor.chain().focus();
   const now = ["center", "right", "justify"].find((a) => editor.isActive({ textAlign: a })) ?? "left";
   return [
@@ -143,6 +158,7 @@ export function alignItems(editor: Editor): MenuItem[] {
     "sep",
     { label: "Tăng thụt lề", hint: `${K}]`, onClick: () => c().indent(1).run() },
     { label: "Giảm thụt lề", hint: `${K}[`, onClick: () => c().indent(-1).run() },
+    ...(onIndentOptions ? [{ label: "Tuỳ chọn thụt lề…", onClick: onIndentOptions }] : []),
   ];
 }
 
@@ -232,7 +248,7 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
           ],
         },
         { label: "Kiểu đoạn", children: styleItems(e) },
-        { label: "Căn chỉnh và thụt lề", children: alignItems(e) },
+        { label: "Căn chỉnh và thụt lề", children: alignItems(e, a.indentOptions) },
         { label: "Giãn dòng và đoạn", children: spacingItems(e, spacingDialog) },
         {
           label: "Danh sách",

@@ -1846,9 +1846,10 @@ kbd {
   transform: translate(-50%, -50%);
 }
 
+/* Margins on the lower half, indents on the upper, as in Google Docs. */
 .ruler-handle {
   position: absolute;
-  top: 0;
+  top: 9px;
   bottom: 0;
   width: 8px;
   margin-left: -4px;
@@ -1860,15 +1861,18 @@ kbd {
   outline: 2px solid var(--select);
 }
 
-/* The indent: a blue triangle pointing down, as in Google Docs. */
-.ruler-handle.indent {
+/* Indents: blue triangles pointing down; the first line a bar above the left one. */
+.ruler-handle.indent,
+.ruler-handle.indentRight {
+  top: 4px;
   bottom: auto;
-  height: 8px;
+  height: 7px;
   width: 11px;
-  margin-left: -5px;
+  margin-left: -5.5px;
 }
 
-.ruler-handle.indent::before {
+.ruler-handle.indent::before,
+.ruler-handle.indentRight::before {
   content: "";
   position: absolute;
   left: 0;
@@ -1876,6 +1880,22 @@ kbd {
   border-left: 5.5px solid transparent;
   border-right: 5.5px solid transparent;
   border-top: 7px solid var(--select);
+}
+
+.ruler-handle.first {
+  top: 0;
+  bottom: auto;
+  height: 4px;
+  width: 11px;
+  margin-left: -5.5px;
+  z-index: 3;
+}
+
+.ruler-handle.first::before {
+  content: "";
+  position: absolute;
+  inset: 0 1px 1px;
+  background: var(--select);
 }
 
 .ruler-guide {

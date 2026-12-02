@@ -1,6 +1,6 @@
 //! Markdown, the Yjs layout and server-side edits.
 
-use pp_office_text::model::{Block, Inline, ListKind, Marks};
+use pp_office_text::model::{Block, Inline, Layout, ListKind, Marks};
 use pp_office_text::{Edit, TextDoc, TextRoom};
 
 const SAMPLE: &str = "# Kế hoạch quý
@@ -170,11 +170,11 @@ fn html_export_escapes_and_drops_script_links() {
 /// New formatting lives in the Yjs document; Markdown keeps the words only.
 #[test]
 fn formatting_survives_the_yjs_document() {
-    use pp_office_text::model::{Cell, Layout, PageSetup, TableLook};
+    use pp_office_text::model::{Cell, PageSetup, TableLook};
     let styled = Marks { font_family: Some("Georgia".into()), font_size: Some(14), color: Some("#ff0000".into()), subscript: true, ..Marks::default() };
     let blocks = vec![
         Block::Heading { level: 2, align: None, layout: Layout { space_before: Some(0.0), ..Layout::default() }, inlines: vec![Inline::Text("T".into(), Marks::default())] },
-        Block::Paragraph { align: None, layout: Layout { line_height: Some(2.0), space_before: None, space_after: Some(10.5), indent: Some(72.0) }, inlines: vec![Inline::Text("x".into(), styled)] },
+        Block::Paragraph { align: None, layout: Layout { line_height: Some(2.0), space_before: None, space_after: Some(10.5), indent: Some(72.0), ..Layout::default() }, inlines: vec![Inline::Text("x".into(), styled)] },
         Block::PageBreak,
         Block::Image { src: "asset:h".into(), alt: None, title: None, width: Some(300), height: Some(200) },
         Block::Table { rows: vec![vec![Cell::new(false, vec![Block::paragraph(vec![Inline::Text("c".into(), Marks::default())])])]], look: TableLook { borderless: true, ..TableLook::default() } },
@@ -219,4 +219,19 @@ fn table_look_survives_the_yjs_document() {
     assert_eq!((look.border_color.as_deref(), look.border_width), (Some("#1155cc"), Some(2.0)));
     assert_eq!((rows[0][0].width.clone(), rows[0][0].background.as_deref(), rows[0][0].valign.as_deref()), (vec![120, 80], Some("#fff2cc"), Some("middle")));
     assert!(rows[1][0].width.is_empty() && rows[1][0].background.is_none());
+}
+
+/// Indents are kept in the Yjs document and shown in the HTML export.
+#[test]
+fn indents_survive_the_yjs_document() {
+    let blocks = vec![Block::Paragraph {
+        align: None,
+        layout: Layout { indent: Some(36.0), first_line: Some(-18.0), indent_right: Some(72.0), ..Layout::default() },
+        inlines: vec![Inline::Text("Điều 1".into(), Marks::default())],
+    }];
+    let doc = TextDoc::from_blocks(blocks.clone());
+    let back = TextDoc::from_snapshot(&doc.snapshot()).unwrap();
+    assert_eq!(back.blocks(), blocks);
+    let html = pp_office_text::html::page("t", &back.blocks(), &back.page(), &|s| s.to_string());
+    assert!(html.contains("<p style=\"margin-left:36pt;text-indent:-18pt;margin-right:72pt;\">"), "{html}");
 }

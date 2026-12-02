@@ -224,7 +224,7 @@ fn write_sample_for_other_tools() {
 fn formatting_survives_docx() {
     let styled = Marks { font_family: Some("Times New Roman".into()), font_size: Some(13), ..Marks::default() };
     let sup = Marks { superscript: true, ..Marks::default() };
-    let layout = Layout { line_height: Some(1.5), space_before: Some(6.0), space_after: Some(12.0), indent: Some(36.0) };
+    let layout = Layout { line_height: Some(1.5), space_before: Some(6.0), space_after: Some(12.0), indent: Some(36.0), ..Layout::default() };
     let cell = |t: &str| Cell::new(false, vec![Block::paragraph(vec![Inline::Text(t.into(), Marks::default())])]);
     let blocks = vec![
         Block::Paragraph { align: Some("justify".into()), layout: layout.clone(), inlines: vec![Inline::Text("Hợp đồng".into(), styled.clone()), Inline::Text("2".into(), sup.clone())] },
@@ -269,7 +269,7 @@ fn reads_word_layout() {
     assert!(report.is_empty(), "{report:?}");
     assert!(matches!(&blocks[0], Block::Table { look: TableLook { borderless: true, .. }, .. }), "{blocks:?}");
     let Block::Paragraph { layout, inlines, .. } = &blocks[1] else { panic!("{blocks:?}") };
-    assert_eq!(layout, &Layout { line_height: Some(1.5), space_before: Some(6.0), space_after: Some(3.0), indent: Some(36.0) });
+    assert_eq!(layout, &Layout { line_height: Some(1.5), space_before: Some(6.0), space_after: Some(3.0), indent: Some(36.0), ..Layout::default() });
     let Inline::Text(_, m) = &inlines[0] else { panic!() };
     assert_eq!((m.font_family.as_deref(), m.font_size, m.subscript), (Some("Times New Roman"), Some(13), true));
     assert_eq!(blocks[2], Block::PageBreak);
@@ -337,4 +337,42 @@ fn table_look_survives_docx() {
     }
     let (back, _, _) = docx::import(&bytes, &mut store()).unwrap();
     assert_eq!(back, vec![table]);
+}
+
+/// First-line, hanging and right indents, as Word keeps them: the left indent
+/// is where the lines after the first start.
+#[test]
+fn indents_survive_docx() {
+    let para = |indent, first_line, indent_right| Block::Paragraph {
+        align: None,
+        layout: Layout { indent, first_line, indent_right, ..Layout::default() },
+        inlines: vec![Inline::Text("Điều 1".into(), Marks::default())],
+    };
+    let blocks = vec![para(Some(36.0), Some(-18.0), Some(72.0)), para(None, Some(36.0), None)];
+    let (bytes, _) = docx::export("f", &blocks, &PageSetup::default(), &images).unwrap();
+    if let Ok(dir) = std::env::var("PP_DOCX_OUT") {
+        std::fs::write(format!("{dir}/indents.docx"), &bytes).unwrap();
+    }
+    let (back, _, _) = docx::import(&bytes, &mut store()).unwrap();
+    assert_eq!(back, blocks);
+
+    // What Word writes: hanging, firstLine, right and its newer start/end names.
+    let document = format!(
+        r#"<?xml version="1.0"?><w:document {NS}><w:body>
+<w:p><w:pPr><w:ind w:left="720" w:hanging="360" w:right="1440"/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>
+<w:p><w:pPr><w:ind w:firstLine="720"/></w:pPr><w:r><w:t>b</w:t></w:r></w:p>
+<w:p><w:pPr><w:ind w:start="360" w:end="200"/></w:pPr><w:r><w:t>c</w:t></w:r></w:p>
+</w:body></w:document>"#
+    );
+    let (blocks, _, _) = docx::import(&package(&[("word/document.xml", &document)], &[]), &mut store()).unwrap();
+    // Without styles, Word's own single lines apply.
+    let layouts: Vec<Layout> = blocks.iter().map(|b| match b {
+        Block::Paragraph { layout, .. } => Layout { line_height: None, ..layout.clone() },
+        b => panic!("{b:?}"),
+    }).collect();
+    assert_eq!(layouts, vec![
+        Layout { indent: Some(36.0), first_line: Some(-18.0), indent_right: Some(72.0), ..Layout::default() },
+        Layout { first_line: Some(36.0), ..Layout::default() },
+        Layout { indent: Some(18.0), indent_right: Some(10.0), ..Layout::default() },
+    ]);
 }

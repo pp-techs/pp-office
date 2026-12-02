@@ -14,7 +14,7 @@ import { importFile } from "./importFile";
 import { CellSelection } from "@tiptap/pm/tables";
 import { TextSelection } from "@tiptap/pm/state";
 import { Dialog, keepFocus, MenuList, Popover, Prompt, type Anchor } from "./kit";
-import { PageSetupDialog, SpacingDialog, TableDialog } from "./TextDialogs";
+import { IndentDialog, PageSetupDialog, SpacingDialog, TableDialog } from "./TextDialogs";
 import { DocMenuBar, tableItems, type DocActions } from "./TextMenus";
 import { Ruler } from "./TextRuler";
 import { TextToolbar } from "./TextToolbar";
@@ -85,7 +85,7 @@ export function TextEditor({ id, onHome, onOpen }: { id: string; onHome: () => v
   return <Writer key={`${id}:${rev ?? "live"}`} session={session} initialName={meta.name} onHome={onHome} onOpen={onOpen} revision={rev} viewRevision={setRev} />;
 }
 
-export type TextDialog = { kind: "link"; href: string } | { kind: "comment"; quote: string } | { kind: "nameVersion" } | { kind: "pageSetup" } | { kind: "spacing" } | { kind: "wordCount" } | { kind: "special" } | { kind: "shortcuts" } | { kind: "table" };
+export type TextDialog = { kind: "link"; href: string } | { kind: "comment"; quote: string } | { kind: "nameVersion" } | { kind: "pageSetup" } | { kind: "spacing" } | { kind: "wordCount" } | { kind: "special" } | { kind: "shortcuts" } | { kind: "table" } | { kind: "indent" };
 
 /** A choice this person made about how they see documents, kept in the browser. */
 function useLocalFlag(key: string, fallback: boolean): [boolean, () => void] {
@@ -385,6 +385,7 @@ function Writer({
         togglePaged,
         ruler: rulerChoice,
         toggleRuler,
+        indentOptions: () => setDialog({ kind: "indent" }),
       }
     : null;
 
@@ -599,6 +600,7 @@ function Writer({
       {dialog?.kind === "special" && editor && <SpecialCharsDialog editor={editor} onClose={() => setDialog(null)} />}
       {dialog?.kind === "shortcuts" && <ShortcutsDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === "table" && editor && <TableDialog editor={editor} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "indent" && editor && <IndentDialog editor={editor} onClose={() => setDialog(null)} />}
       {cellMenu && editor && (
         <Popover anchor={cellMenu} onClose={() => setCellMenu(null)}>
           <MenuList items={tableItems(editor, () => setDialog({ kind: "table" }))} onClose={() => setCellMenu(null)} />

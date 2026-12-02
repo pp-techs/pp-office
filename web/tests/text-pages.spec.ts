@@ -261,13 +261,84 @@ test("the ruler drags the page margins and the paragraph's indent", async ({ bro
   await a.keyboard.type("!");
   await expect(body(a).locator("p").nth(1)).toHaveText(/!/);
   // From the keyboard: a quarter centimetre a press.
-  await a.getByRole("slider", { name: "Lề phải" }).focus();
+  await a.getByRole("slider", { name: "Lề phải", exact: true }).focus();
   await a.keyboard.press("ArrowLeft");
-  await expect(a.getByRole("slider", { name: "Lề phải" })).toHaveAttribute("aria-valuetext", "2,8 cm");
+  await expect(a.getByRole("slider", { name: "Lề phải", exact: true })).toHaveAttribute("aria-valuetext", "2,8 cm");
   await saved(a);
   const html = await (await a.request.get(`/api/docs/${id}/export.html`)).text();
   expect(html).toContain("margin:25.4mm 27.9mm 25.4mm 35mm");
   // The ruler can be hidden.
   await menu(a, "Xem", "Hiện thước kẻ");
   await expect(left).toHaveCount(0);
+});
+
+test("indent options: first line, hanging and right indents reach the export", async ({ browser, page }) => {
+  const id = await newDoc(page, "x", "Điều 1. Hợp đồng này có hiệu lực kể từ ngày ký và được lập thành hai bản có giá trị như nhau.\n\nĐoạn sau");
+  const a = await open(browser, id, "An");
+  const p = body(a).locator("p").first();
+  await p.click();
+  await menu(a, "Định dạng", "Căn chỉnh và thụt lề", "Tuỳ chọn thụt lề…");
+  const dialog = a.getByRole("dialog", { name: "Tuỳ chọn thụt lề" });
+  await dialog.getByLabel("Thụt lề trái (cm)").fill("1");
+  await dialog.getByLabel("Thụt lề phải (cm)").fill("2");
+  await dialog.getByLabel("Thụt lề đặc biệt").selectOption("Treo");
+  await dialog.getByLabel("Khoảng thụt (cm)").fill("0,5");
+  await dialog.getByRole("button", { name: "Áp dụng" }).click();
+  await expect(dialog).toHaveCount(0);
+  // Hanging: the first line at 1cm, the lines after it half a centimetre further in.
+  await expect(p).toHaveCSS("margin-left", "56.6667px"); // 42.5pt
+  await expect(p).toHaveCSS("text-indent", "-18.9333px"); // -14.2pt
+  await expect(p).toHaveCSS("margin-right", "75.6px"); // 56.7pt
+  await expect(body(a).locator("p").nth(1)).toHaveCSS("text-indent", "0px");
+  // Typing goes on in the paragraph.
+  await a.keyboard.type("!");
+  await expect(p).toContainText("!");
+  await saved(a);
+  const html = await (await a.request.get(`/api/docs/${id}/export.html`)).text();
+  expect(html).toContain('style="margin-left:42.5pt;text-indent:-14.2pt;margin-right:56.7pt;"');
+  // The dialog shows them back as set.
+  await menu(a, "Định dạng", "Căn chỉnh và thụt lề", "Tuỳ chọn thụt lề…");
+  await expect(dialog.getByLabel("Thụt lề trái (cm)")).toHaveValue("1");
+  await expect(dialog.getByLabel("Thụt lề đặc biệt")).toHaveValue("hanging");
+  await expect(dialog.getByLabel("Khoảng thụt (cm)")).toHaveValue("0,5");
+  // A first-line indent instead, none on the right.
+  await dialog.getByLabel("Thụt lề đặc biệt").selectOption("Dòng đầu tiên");
+  await dialog.getByLabel("Khoảng thụt (cm)").fill("1,27");
+  await dialog.getByLabel("Thụt lề phải (cm)").fill("0");
+  await dialog.getByRole("button", { name: "Áp dụng" }).click();
+  await expect(p).toHaveCSS("margin-left", "37.7333px"); // 1cm: 28.3pt
+  await expect(p).toHaveCSS("text-indent", "48px"); // 36pt
+  await expect(p).toHaveCSS("margin-right", "0px");
+});
+
+test("the ruler drags the first-line and right indents", async ({ browser, page }) => {
+  const id = await newDoc(page, "x", "Một đoạn văn khá dài để thấy dòng đầu thụt vào và lề phải lùi lại khi kéo trên thước kẻ.\n\nĐoạn sau");
+  const a = await open(browser, id, "An");
+  const p = body(a).locator("p").first();
+  await p.click();
+  const drag = async (name: string, dx: number) => {
+    const box = (await a.getByRole("slider", { name, exact: true }).boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await a.mouse.move(x, y);
+    await a.mouse.down();
+    await a.mouse.move(x + dx / 2, y, { steps: 3 });
+    await a.mouse.move(x + dx, y, { steps: 3 });
+    await a.mouse.up();
+  };
+  const first = a.getByRole("slider", { name: "Thụt dòng đầu", exact: true });
+  await expect(first).toHaveAttribute("aria-valuetext", "0 cm");
+  await drag("Thụt dòng đầu", 10 * MM);
+  await expect(first).toHaveAttribute("aria-valuetext", "1 cm");
+  await expect(p).toHaveCSS("text-indent", "37.7333px"); // 28.3pt
+  await expect(p).toHaveCSS("margin-left", "0px");
+  // Moving the left indent takes the first line along.
+  await drag("Thụt lề trái", 5 * MM);
+  await expect(p).toHaveCSS("margin-left", "18.9333px"); // 14.2pt
+  await expect(p).toHaveCSS("text-indent", "37.7333px");
+  await expect(first).toHaveAttribute("aria-valuetext", "1,5 cm");
+  await drag("Thụt lề phải", -20 * MM);
+  await expect(p).toHaveCSS("margin-right", "75.6px"); // 56.7pt
+  await expect(a.getByRole("slider", { name: "Thụt lề phải", exact: true })).toHaveAttribute("aria-valuetext", "2 cm");
+  await expect(body(a).locator("p").nth(1)).toHaveCSS("margin-right", "0px");
 });

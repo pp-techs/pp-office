@@ -98,6 +98,12 @@ fn para_style(a: &Option<String>, l: &Layout) -> String {
     if let Some(v) = l.indent {
         s.push_str(&format!("margin-left:{v}pt;"));
     }
+    if let Some(v) = l.first_line {
+        s.push_str(&format!("text-indent:{v}pt;"));
+    }
+    if let Some(v) = l.indent_right {
+        s.push_str(&format!("margin-right:{v}pt;"));
+    }
     if s.is_empty() {
         s
     } else {
