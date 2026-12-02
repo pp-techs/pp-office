@@ -73,7 +73,8 @@ Tests: `sync.rs`, `convert.rs`, `docx.rs`; `tests/fixtures/yjs.json` comes from 
 | ---- | -------------- |
 | `textSync.ts` | `TextSession`: Yjs document, awareness, socket, unacknowledged updates, image upload |
 | `text/extensions.ts`, `text/comments.ts`, `text/report.ts` | Tiptap extensions and the comment mark; comment threads; `.docx` report wording |
-| `ui/TextEditor.tsx`, `TextToolbar.tsx`, `TextComments.tsx`, `TextHistory.tsx` | editor shell, toolbar, comments panel, history panel |
+| `text/format.ts`, `text/keys.ts`, `text/paint.ts`, `text/page.ts` | formatting extensions and shortcuts; Google Docs keys and clear formatting; paint format; page setup in the document |
+| `ui/TextEditor.tsx`, `TextMenus.tsx`, `TextToolbar.tsx`, `TextDialogs.tsx`, `TextComments.tsx`, `TextHistory.tsx` | editor shell, menu bar, toolbar, page setup and spacing dialogs, comments panel, history panel |
 | `ui/importFile.ts` | picking an `.xlsx` or `.docx` to import |
 
 Browser tests: `web/tests/*.spec.ts` (Playwright, `web/playwright.config.ts`).

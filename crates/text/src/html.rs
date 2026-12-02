@@ -1,6 +1,6 @@
 //! A document as a standalone HTML page (`export.html`).
 
-use crate::model::{Block, Cell, Inline, ListKind, Marks};
+use crate::model::{Block, Cell, Inline, Layout, ListKind, Marks, PageSetup};
 
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
@@ -38,8 +38,24 @@ fn run(text: &str, m: &Marks) -> String {
     } else if m.highlight_plain {
         s = format!("<mark>{s}</mark>");
     }
+    if m.superscript {
+        s = format!("<sup>{s}</sup>");
+    }
+    if m.subscript {
+        s = format!("<sub>{s}</sub>");
+    }
+    let mut style = String::new();
     if let Some(c) = &m.color {
-        s = format!("<span style=\"color:{}\">{s}</span>", esc(c));
+        style.push_str(&format!("color:{};", esc(c)));
+    }
+    if let Some(f) = &m.font_family {
+        style.push_str(&format!("font-family:{};", esc(&f.replace(';', ""))));
+    }
+    if let Some(pt) = m.font_size {
+        style.push_str(&format!("font-size:{pt}pt;"));
+    }
+    if !style.is_empty() {
+        s = format!("<span style=\"{style}\">{s}</span>");
     }
     if let Some(href) = m.link.as_deref().and_then(safe_href) {
         s = format!("<a href=\"{}\">{s}</a>", esc(href));
@@ -56,10 +72,28 @@ fn inlines(v: &[Inline]) -> String {
         .collect()
 }
 
-fn align(a: &Option<String>) -> String {
-    match a.as_deref() {
-        Some(a @ ("center" | "right" | "justify")) => format!(" style=\"text-align:{a}\""),
-        _ => String::new(),
+/// The `style` attribute of a paragraph or heading.
+fn para_style(a: &Option<String>, l: &Layout) -> String {
+    let mut s = String::new();
+    if let Some(a @ ("center" | "right" | "justify")) = a.as_deref() {
+        s.push_str(&format!("text-align:{a};"));
+    }
+    if let Some(v) = l.line_height {
+        s.push_str(&format!("line-height:{v};"));
+    }
+    if let Some(v) = l.space_before {
+        s.push_str(&format!("margin-top:{v}pt;"));
+    }
+    if let Some(v) = l.space_after {
+        s.push_str(&format!("margin-bottom:{v}pt;"));
+    }
+    if let Some(v) = l.indent {
+        s.push_str(&format!("margin-left:{v}pt;"));
+    }
+    if s.is_empty() {
+        s
+    } else {
+        format!(" style=\"{s}\"")
     }
 }
 
@@ -80,8 +114,8 @@ pub fn blocks(v: &[Block], image: &dyn Fn(&str) -> String) -> String {
     let mut out = String::new();
     for b in v {
         out.push_str(&match b {
-            Block::Paragraph { align: a, inlines: i } => format!("<p{}>{}</p>\n", align(a), inlines(i)),
-            Block::Heading { level, align: a, inlines: i } => format!("<h{level}{}>{}</h{level}>\n", align(a), inlines(i)),
+            Block::Paragraph { align: a, layout, inlines: i } => format!("<p{}>{}</p>\n", para_style(a, layout), inlines(i)),
+            Block::Heading { level, align: a, layout, inlines: i } => format!("<h{level}{}>{}</h{level}>\n", para_style(a, layout), inlines(i)),
             Block::List { kind, items } => {
                 let (open, close) = match kind {
                     ListKind::Bullet => ("<ul>".to_string(), "</ul>"),
@@ -104,13 +138,16 @@ pub fn blocks(v: &[Block], image: &dyn Fn(&str) -> String) -> String {
                 format!("<pre><code{class}>{}</code></pre>\n", esc(text))
             }
             Block::Rule => "<hr>\n".into(),
-            Block::Image { src, alt, title } => {
+            Block::Image { src, alt, title, width, .. } => {
                 let title = title.as_ref().map(|t| format!(" title=\"{}\"", esc(t))).unwrap_or_default();
-                format!("<p><img src=\"{}\" alt=\"{}\"{title}></p>\n", esc(&image(src)), esc(alt.as_deref().unwrap_or("")))
+                let width = width.map(|w| format!(" width=\"{w}\"")).unwrap_or_default();
+                format!("<p><img src=\"{}\" alt=\"{}\"{title}{width}></p>\n", esc(&image(src)), esc(alt.as_deref().unwrap_or("")))
             }
-            Block::Table(rows) => {
+            Block::PageBreak => "<div class=\"page-break\"></div>\n".into(),
+            Block::Table { rows, borderless } => {
                 let rows: String = rows.iter().map(|r| format!("<tr>{}</tr>", r.iter().map(|c| cell(c, image)).collect::<String>())).collect();
-                format!("<table>{rows}</table>\n")
+                let class = if *borderless { " class=\"borderless\"" } else { "" };
+                format!("<table{class}>{rows}</table>\n")
             }
             Block::Other(_) => String::new(),
         });
@@ -118,10 +155,16 @@ pub fn blocks(v: &[Block], image: &dyn Fn(&str) -> String) -> String {
     out
 }
 
-pub fn page(title: &str, v: &[Block], image: &dyn Fn(&str) -> String) -> String {
+pub fn page(title: &str, v: &[Block], setup: &PageSetup, image: &dyn Fn(&str) -> String) -> String {
     format!(
-        "<!doctype html>\n<html lang=\"vi\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\nbody{{max-width:800px;margin:40px auto;padding:0 16px;font:16px/1.55 Georgia,'Times New Roman',serif;color:#1b1b1b}}\nh1,h2,h3,h4,h5,h6{{font-family:system-ui,sans-serif;line-height:1.25}}\nimg{{max-width:100%;height:auto}}\ntable{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #bbb;padding:5px 8px;vertical-align:top}}th{{background:#f1f3f2;text-align:left}}\nblockquote{{margin:0;padding-left:14px;border-left:3px solid #ccc;color:#555}}\npre{{background:#f4f6f5;padding:10px 14px;white-space:pre-wrap}}ul.tasks{{list-style:none;padding-left:.2em}}\n</style>\n</head>\n<body>\n{}</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"vi\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\nbody{{max-width:800px;margin:40px auto;padding:0 16px;font:11pt/1.15 Arial,Helvetica,sans-serif;color:#000}}\np{{margin:0}}\nh1,h2,h3,h4,h5,h6{{font-weight:400;line-height:1.15}}h1{{font-size:20pt;margin:20pt 0 6pt}}h2{{font-size:16pt;margin:18pt 0 6pt}}h3{{font-size:14pt;margin:16pt 0 4pt;color:#434343}}h4{{font-size:12pt;margin:14pt 0 4pt;color:#666}}h5{{font-size:11pt;margin:12pt 0 4pt;color:#666}}h6{{font-size:11pt;margin:12pt 0 4pt;color:#666;font-style:italic}}\nimg{{max-width:100%;height:auto}}\ntable{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #bbb;padding:5px 8px;vertical-align:top}}th{{background:#f1f3f2;text-align:left}}\nblockquote{{margin:0;padding-left:14px;border-left:3px solid #ccc;color:#555}}\npre{{background:#f4f6f5;padding:10px 14px;white-space:pre-wrap}}ul.tasks{{list-style:none;padding-left:.2em}}\ntable.borderless td,table.borderless th{{border:none}}p{{white-space:pre-wrap;tab-size:48px}}\n.page-break{{break-after:page}}\n@page{{size:{}mm {}mm;margin:{}mm {}mm {}mm {}mm}}\n@media print{{body{{max-width:none;margin:0;padding:0}}}}\n</style>\n</head>\n<body>\n{}</body>\n</html>\n",
         esc(title),
+        setup.width,
+        setup.height,
+        setup.top,
+        setup.right,
+        setup.bottom,
+        setup.left,
         blocks(v, image)
     )
 }

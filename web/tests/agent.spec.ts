@@ -115,7 +115,8 @@ test("a .docx goes out and comes back", async ({ page, request }) => {
   // Downloaded from the editor, with a note about what Word does not get.
   await page.goto(`/d/${made.id}?user=An`);
   await expect(page.locator(".doc-body h1")).toHaveText("Kế hoạch");
-  await page.getByRole("button", { name: "Tải xuống" }).click();
+  await page.getByRole("button", { name: "Tệp", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Tải xuống" }).hover();
   const download = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Word (.docx)" }).click();
   const file = await download;

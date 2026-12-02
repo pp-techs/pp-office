@@ -40,8 +40,10 @@ Sharing UI, pivot tables, filter views, slicers, moving rows/columns, CSV import
 - Images are kept forever: an image removed from a document stays in `assets`.
 - Edits made offline are kept only while the tab stays open (no `y-indexeddb`).
 - Agent edits address top-level blocks only; text inside a table or list is changed with `replaceText` or by replacing the whole block.
-- `.docx` limits (footnotes, headers, page breaks, equations, …) are listed in [text-documents.md](../architecture/text-documents.md#docx); they are reported, not silently dropped.
-- No pagination: printing uses the browser's page breaks.
+- `.docx` limits (footnotes, headers, equations, …) are listed in [text-documents.md](../architecture/text-documents.md#docx); they are reported, not silently dropped.
+- Pageless on screen: paper and margins set the page width and the print, and manual page breaks show as a line, but there are no on-screen pages, page numbers, headers or footers.
+- Character styles' fonts in `.docx`, exact line spacing ("at least"/"exactly"), first-line and hanging indents are not read; font sizes are whole points.
+- No suggesting mode, find and replace, outline or word count dialog yet.
 
 ## Not verified
 

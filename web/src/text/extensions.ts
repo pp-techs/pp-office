@@ -9,12 +9,13 @@ import Highlight from "@tiptap/extension-highlight";
 import Image from "@tiptap/extension-image";
 import Link from "@tiptap/extension-link";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
-import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
+import { TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import TextAlign from "@tiptap/extension-text-align";
-import { Color, TextStyle } from "@tiptap/extension-text-style";
+import { Color, FontSize, TextStyle } from "@tiptap/extension-text-style";
 import { CharacterCount, Placeholder } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
 import { FIELD, imageUrl, type TextSession } from "../textSync";
+import { DocFontFamily, DocTable, FormatKeys, PageBreak, ParagraphLayout, Subscript, Superscript } from "./format";
 import { DocKeys, TRAILING_NOT_NEEDED } from "./keys";
 
 declare module "@tiptap/core" {
@@ -79,7 +80,7 @@ function assetImage(docId: string) {
         },
       };
     },
-  }).configure({ inline: false, allowBase64: false });
+  }).configure({ inline: false, allowBase64: false, resize: { enabled: true, directions: ["bottom-right", "bottom-left", "top-right", "top-left"], minWidth: 24, minHeight: 24, alwaysPreserveAspectRatio: true } });
 }
 
 export function extensions(session: TextSession, user: { name: string; color: string }) {
@@ -97,11 +98,19 @@ export function extensions(session: TextSession, user: { name: string; color: st
     DocKeys,
     TextStyle,
     Color,
+    DocFontFamily,
+    FontSize,
+    Superscript,
+    Subscript,
+    ParagraphLayout,
+    // Before hard breaks, which also want Mod-Enter.
+    PageBreak.extend({ priority: 110 }),
+    FormatKeys,
     Highlight.configure({ multicolor: true }),
     TextAlign.configure({ types: ["heading", "paragraph"] }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    Table.configure({ resizable: false }),
+    DocTable.configure({ resizable: false }),
     TableRow,
     TableHeader,
     TableCell,

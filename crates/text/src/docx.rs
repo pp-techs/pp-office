@@ -8,7 +8,7 @@ use std::io::{Cursor, Read, Write};
 use roxmltree::{Document, Node};
 use zip::write::SimpleFileOptions;
 
-use crate::model::{normalize, Block, Cell, Inline, Item, ListKind, Marks};
+use crate::model::{normalize, Block, Cell, Inline, Item, Layout, ListKind, Marks, PageSetup};
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -90,10 +90,42 @@ struct Writer<'a> {
     image: &'a dyn Fn(&str) -> Option<Image>,
     report: Report,
     next_pic: u32,
+    /// Page width inside the margins, in EMU.
+    text_width: u64,
 }
 
-/// Page width inside the margins, in EMU (A4, 2.54 cm margins).
-const TEXT_WIDTH_EMU: u64 = 5_731_510;
+const EMU_PER_MM: f64 = 36_000.0;
+const TWIPS_PER_MM: f64 = 56.692_913;
+
+/// Paragraph properties in the order the schema wants them.
+fn ppr(style: Option<&str>, num: Option<(u32, usize)>, layout: &Layout, indent: u32, align: &Option<String>) -> String {
+    let mut p = String::new();
+    if let Some(s) = style {
+        p.push_str(&format!("<w:pStyle w:val=\"{s}\"/>"));
+    }
+    if let Some((level, id)) = num {
+        p.push_str(&format!("<w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{id}\"/></w:numPr>"));
+    }
+    let mut spacing = String::new();
+    if let Some(v) = layout.space_before {
+        spacing.push_str(&format!(" w:before=\"{}\"", (v * 20.0).round() as i64));
+    }
+    if let Some(v) = layout.space_after {
+        spacing.push_str(&format!(" w:after=\"{}\"", (v * 20.0).round() as i64));
+    }
+    if let Some(v) = layout.line_height {
+        spacing.push_str(&format!(" w:line=\"{}\" w:lineRule=\"auto\"", (v * 240.0).round() as i64));
+    }
+    if !spacing.is_empty() {
+        p.push_str(&format!("<w:spacing{spacing}/>"));
+    }
+    let left = indent as i64 + layout.indent.map(|v| (v * 20.0).round() as i64).unwrap_or(0);
+    if left > 0 {
+        p.push_str(&format!("<w:ind w:left=\"{left}\"/>"));
+    }
+    p.push_str(&Writer::jc(align));
+    p
+}
 
 impl<'a> Writer<'a> {
     fn rel(&mut self, kind: &str, target: &str, external: bool) -> String {
@@ -107,8 +139,10 @@ impl<'a> Writer<'a> {
         if m.link.is_some() {
             p.push_str("<w:rStyle w:val=\"Hyperlink\"/>");
         }
-        if m.code {
-            p.push_str("<w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/>");
+        let font = if m.code { Some("Consolas") } else { m.font_family.as_deref() };
+        if let Some(f) = font {
+            let f = esc(f.trim_matches(['"', '\'']));
+            p.push_str(&format!("<w:rFonts w:ascii=\"{f}\" w:hAnsi=\"{f}\" w:eastAsia=\"{f}\" w:cs=\"{f}\"/>"));
         }
         if m.bold {
             p.push_str("<w:b/>");
@@ -122,6 +156,9 @@ impl<'a> Writer<'a> {
         if let Some(c) = m.color.as_deref().and_then(hex) {
             p.push_str(&format!("<w:color w:val=\"{c}\"/>"));
         }
+        if let Some(pt) = m.font_size {
+            p.push_str(&format!("<w:sz w:val=\"{}\"/><w:szCs w:val=\"{}\"/>", pt * 2, pt * 2));
+        }
         if m.underline {
             p.push_str("<w:u w:val=\"single\"/>");
         }
@@ -129,6 +166,11 @@ impl<'a> Writer<'a> {
             p.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{c}\"/>"));
         } else if m.highlight_plain {
             p.push_str("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"FFF2CC\"/>");
+        }
+        if m.superscript {
+            p.push_str("<w:vertAlign w:val=\"superscript\"/>");
+        } else if m.subscript {
+            p.push_str("<w:vertAlign w:val=\"subscript\"/>");
         }
         if p.is_empty() {
             p
@@ -194,7 +236,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn image(&mut self, src: &str, alt: &Option<String>, prefix: &str) {
+    fn image(&mut self, src: &str, alt: &Option<String>, size: (Option<u32>, Option<u32>), prefix: &str) {
         let found = (self.image)(src);
         let Some(img) = found.filter(|i| matches!(i.mime.as_str(), "image/png" | "image/jpeg" | "image/gif")) else {
             self.report.add(if src.starts_with("asset:") { "images in a format .docx does not take (WebP)" } else { "images from other sites (kept as links)" });
@@ -203,12 +245,18 @@ impl<'a> Writer<'a> {
             self.para(prefix, &[Inline::Text(text, Marks { link, ..Marks::default() })]);
             return;
         };
-        let (w, h) = image_size(&img.bytes).unwrap_or((600, 400));
+        let (nw, nh) = image_size(&img.bytes).unwrap_or((600, 400));
+        // The size it was given in the editor, else its own; height follows the width.
+        let (w, h) = match size {
+            (Some(w), Some(h)) => (w, h),
+            (Some(w), None) => (w, (nh as u64 * w as u64 / nw.max(1) as u64) as u32),
+            _ => (nw, nh),
+        };
         let mut cx = w.max(1) as u64 * 9525;
         let mut cy = h.max(1) as u64 * 9525;
-        if cx > TEXT_WIDTH_EMU {
-            cy = cy * TEXT_WIDTH_EMU / cx;
-            cx = TEXT_WIDTH_EMU;
+        if cx > self.text_width {
+            cy = cy * self.text_width / cx;
+            cx = self.text_width;
         }
         self.next_pic += 1;
         let n = self.next_pic;
@@ -242,8 +290,10 @@ impl<'a> Writer<'a> {
         for item in items {
             for (j, b) in item.blocks.iter().enumerate() {
                 match b {
-                    Block::Paragraph { align, inlines } if j == 0 => {
-                        let props = format!("<w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"{depth}\"/><w:numId w:val=\"{num}\"/></w:numPr>{}", Self::jc(align));
+                    Block::Paragraph { align, layout, inlines } if j == 0 => {
+                        // The numbering places the item; its own indent does not apply.
+                        let layout = Layout { indent: None, ..layout.clone() };
+                        let props = ppr(Some("ListParagraph"), Some((depth, num)), &layout, 0, align);
                         let mut content = inlines.clone();
                         if kind == ListKind::Task {
                             content.insert(0, Inline::Text(if item.checked { "☑ " } else { "☐ " }.into(), Marks::default()));
@@ -251,18 +301,23 @@ impl<'a> Writer<'a> {
                         self.para(&props, &content);
                     }
                     Block::List { kind, items } => self.list(*kind, items, depth + 1),
-                    other => self.block(other, &format!("<w:ind w:left=\"{indent}\"/>"), depth + 1),
+                    other => self.block(other, indent, depth + 1),
                 }
             }
         }
     }
 
-    fn table(&mut self, rows: &[Vec<Cell>]) {
+    fn table(&mut self, rows: &[Vec<Cell>], borderless: bool) {
         // Grid positions, with cells covered by a row span from above.
         let width = rows.iter().map(|r| r.iter().map(|c| c.colspan.max(1)).sum::<u32>()).max().unwrap_or(1).max(1);
-        let col = TEXT_WIDTH_EMU / 635 / width as u64; // twentieths of a point
+        let col = self.text_width / 635 / width as u64; // twentieths of a point
         let mut covered: HashMap<(usize, u32), u32> = HashMap::new(); // (row, gridcol) -> colspan of the merged cell
-        let mut out = format!("<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"5000\" w:type=\"pct\"/><w:tblLook w:val=\"04A0\" w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"1\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>");
+        let borders = if borderless {
+            "<w:tblBorders><w:top w:val=\"nil\"/><w:left w:val=\"nil\"/><w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/><w:insideH w:val=\"nil\"/><w:insideV w:val=\"nil\"/></w:tblBorders>"
+        } else {
+            ""
+        };
+        let mut out = format!("<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"5000\" w:type=\"pct\"/>{borders}<w:tblLook w:val=\"04A0\" w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"1\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>");
         for _ in 0..width {
             out.push_str(&format!("<w:gridCol w:w=\"{col}\"/>"));
         }
@@ -302,7 +357,7 @@ impl<'a> Writer<'a> {
                 self.body.push_str(&format!("<w:tc>{}", if props.is_empty() { String::new() } else { format!("<w:tcPr>{props}</w:tcPr>") }));
                 let start = self.body.len();
                 for b in &cell.blocks {
-                    self.block(b, "", 0);
+                    self.block(b, 0, 0);
                 }
                 // A cell must end with a paragraph.
                 if !self.body[start..].ends_with("</w:p>") {
@@ -316,29 +371,31 @@ impl<'a> Writer<'a> {
         self.body.push_str("</w:tbl>");
     }
 
-    /// `extra` is paragraph properties added by the context (indentation).
-    fn block(&mut self, block: &Block, extra: &str, depth: u32) {
+    /// `indent` is the left indent the context adds (a list item's), in twips.
+    fn block(&mut self, block: &Block, indent: u32, depth: u32) {
+        let none = Layout::default();
         match block {
-            Block::Paragraph { align, inlines } => self.para(&format!("{extra}{}", Self::jc(align)), inlines),
-            Block::Heading { level, align, inlines } => self.para(&format!("<w:pStyle w:val=\"Heading{level}\"/>{extra}{}", Self::jc(align)), inlines),
+            Block::Paragraph { align, layout, inlines } => self.para(&ppr(None, None, layout, indent, align), inlines),
+            Block::Heading { level, align, layout, inlines } => self.para(&ppr(Some(&format!("Heading{level}")), None, layout, indent, align), inlines),
             Block::List { kind, items } => self.list(*kind, items, depth),
             Block::Quote(inner) => {
                 for b in inner {
                     match b {
-                        Block::Paragraph { align, inlines } => self.para(&format!("<w:pStyle w:val=\"Quote\"/>{extra}{}", Self::jc(align)), inlines),
-                        other => self.block(other, extra, depth),
+                        Block::Paragraph { align, layout, inlines } => self.para(&ppr(Some("Quote"), None, layout, indent, align), inlines),
+                        other => self.block(other, indent, depth),
                     }
                 }
             }
-            Block::Code { text, .. } => self.para(&format!("<w:pStyle w:val=\"Code\"/>{extra}"), &[Inline::Text(text.clone(), Marks { code: false, ..Marks::default() })]),
+            Block::Code { text, .. } => self.para(&ppr(Some("Code"), None, &none, indent, &None), &[Inline::Text(text.clone(), Marks::default())]),
             Block::Rule => self.body.push_str("<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"BFBFBF\"/></w:pBdr></w:pPr></w:p>"),
-            Block::Image { src, alt, .. } => self.image(src, alt, extra),
-            Block::Table(rows) => {
+            Block::PageBreak => self.body.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"),
+            Block::Image { src, alt, width, height, .. } => self.image(src, alt, (*width, *height), &ppr(None, None, &none, indent, &None)),
+            Block::Table { rows, borderless } => {
                 // Two tables in a row would merge into one.
                 if self.body.ends_with("</w:tbl>") {
                     self.body.push_str("<w:p/>");
                 }
-                self.table(rows);
+                self.table(rows, *borderless);
             }
             Block::Other(_) => {}
         }
@@ -356,15 +413,15 @@ fn hex(c: &str) -> Option<String> {
 
 const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="vi-VN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
+<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="vi-VN"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
 <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>
-<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="360" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:sz w:val="40"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="300" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:sz w:val="32"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:sz w:val="28"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="200" w:after="60"/><w:outlineLvl w:val="3"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:sz w:val="26"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="Heading5"><w:name w:val="heading 5"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val="4"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:sz w:val="24"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="Heading6"><w:name w:val="heading 6"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val="5"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:b/><w:i/><w:sz w:val="24"/></w:rPr></w:style>
-<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="40"/><w:contextualSpacing/></w:pPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="400" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="360" w:after="120"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="320" w:after="80"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:color w:val="434343"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="280" w:after="80"/><w:outlineLvl w:val="3"/></w:pPr><w:rPr><w:color w:val="666666"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading5"><w:name w:val="heading 5"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="4"/></w:pPr><w:rPr><w:color w:val="666666"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading6"><w:name w:val="heading 6"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="5"/></w:pPr><w:rPr><w:i/><w:color w:val="666666"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="0"/><w:contextualSpacing/></w:pPr></w:style>
 <w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="C6CBC8"/></w:pBdr><w:ind w:left="284"/></w:pPr><w:rPr><w:color w:val="4A4F4D"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F4F6F5"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/><w:sz w:val="20"/></w:rPr></w:style>
 <w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="1F56AD"/><w:u w:val="single"/></w:rPr></w:style>
@@ -401,13 +458,25 @@ fn numbering(nums: &[(u32, Option<u32>)]) -> String {
 
 /// A `.docx` package holding `blocks`. `image` gives the bytes behind a
 /// stored image's `src`.
-pub fn export(title: &str, blocks: &[Block], image: &dyn Fn(&str) -> Option<Image>) -> Result<(Vec<u8>, Report), String> {
-    let mut w = Writer { body: String::new(), rels: vec![], media: vec![], nums: vec![], image, report: Report::default(), next_pic: 0 };
+pub fn export(title: &str, blocks: &[Block], setup: &PageSetup, image: &dyn Fn(&str) -> Option<Image>) -> Result<(Vec<u8>, Report), String> {
+    let text_width = ((setup.width - setup.left - setup.right).max(20.0) * EMU_PER_MM) as u64;
+    let mut w = Writer { body: String::new(), rels: vec![], media: vec![], nums: vec![], image, report: Report::default(), next_pic: 0, text_width };
     for b in blocks {
-        w.block(b, "", 0);
+        w.block(b, 0, 0);
     }
+    let tw = |mm: f64| (mm * TWIPS_PER_MM).round() as i64;
+    let orient = if setup.width > setup.height { " w:orient=\"landscape\"" } else { "" };
+    let sect = format!(
+        "<w:sectPr><w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr>",
+        tw(setup.width),
+        tw(setup.height),
+        tw(setup.top),
+        tw(setup.right),
+        tw(setup.bottom),
+        tw(setup.left)
+    );
     let document = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{WP}" xmlns:a="{A}" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>{}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>"#,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{WP}" xmlns:a="{A}" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>{}{sect}</w:body></w:document>"#,
         w.body
     );
     let mut rels = format!(
@@ -510,6 +579,96 @@ struct StyleInfo {
     italic: bool,
     /// Numbering the style gives its paragraphs (Word's "List Bullet").
     num: Option<(String, Option<u32>)>,
+    /// Paragraph spacing the style sets.
+    spacing: Spacing,
+    /// For a table style: whether its borders show, when it sets them.
+    borders: Option<bool>,
+    /// The font and size (points) the style gives its text.
+    font: Option<String>,
+    size: Option<u32>,
+}
+
+/// The theme's body and heading fonts, which `asciiTheme` points at.
+#[derive(Default)]
+struct ThemeFonts {
+    minor: Option<String>,
+    major: Option<String>,
+}
+
+impl ThemeFonts {
+    fn read(xml: &str) -> ThemeFonts {
+        let Ok(doc) = roxmltree::Document::parse(xml) else { return ThemeFonts::default() };
+        let latin = |name: &str| {
+            doc.descendants()
+                .find(|n| n.tag_name().name() == name)
+                .and_then(|f| f.children().find(|c| c.tag_name().name() == "latin"))
+                .and_then(|l| l.attribute("typeface"))
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+        };
+        ThemeFonts { minor: latin("minorFont"), major: latin("majorFont") }
+    }
+
+    /// The font an `rFonts` element names for Latin text.
+    fn font(&self, rpr: Option<Node>) -> Option<String> {
+        let f = rpr.and_then(|r| child(r, "rFonts"))?;
+        if let Some(name) = wattr(f, "ascii").or(wattr(f, "hAnsi")).filter(|n| !n.is_empty()) {
+            return Some(name.to_string());
+        }
+        match wattr(f, "asciiTheme").or(wattr(f, "hAnsiTheme")) {
+            Some(t) if t.starts_with("major") => self.major.clone(),
+            Some(_) => self.minor.clone(),
+            None => None,
+        }
+    }
+}
+
+/// A run's size in points.
+fn size_of(rpr: Option<Node>) -> Option<u32> {
+    let sz = rpr.and_then(|r| child(r, "sz")).and_then(|s| wattr(s, "val")).and_then(|v| v.parse::<f64>().ok())?;
+    (sz > 0.0).then(|| (sz / 2.0).round() as u32)
+}
+
+const MONOSPACE: [&str; 5] = ["consolas", "courier new", "courier", "menlo", "monaco"];
+
+/// Paragraph spacing in points; the line as a multiple.
+#[derive(Default, Clone, Copy)]
+struct Spacing {
+    before: Option<f64>,
+    after: Option<f64>,
+    line: Option<f64>,
+}
+
+impl Spacing {
+    fn read(ppr: Option<Node>) -> Spacing {
+        let Some(sp) = ppr.and_then(|p| child(p, "spacing")) else { return Spacing::default() };
+        let twips = |name: &str| wattr(sp, name).and_then(|v| v.parse::<f64>().ok()).map(|v| v / 20.0);
+        // Only proportional spacing has an equal in the editor.
+        let line = match wattr(sp, "lineRule") {
+            None | Some("auto") => wattr(sp, "line").and_then(|v| v.parse::<f64>().ok()).map(|v| (v / 240.0 * 100.0).round() / 100.0),
+            _ => None,
+        };
+        let auto = |name: &str| matches!(wattr(sp, name), Some("1" | "true" | "on"));
+        Spacing {
+            before: if auto("beforeAutospacing") { Some(14.0) } else { twips("before") },
+            after: if auto("afterAutospacing") { Some(14.0) } else { twips("after") },
+            line,
+        }
+    }
+
+    /// `self`, with what it leaves open taken from `base`.
+    fn or(self, base: Spacing) -> Spacing {
+        Spacing { before: self.before.or(base.before), after: self.after.or(base.after), line: self.line.or(base.line) }
+    }
+}
+
+/// Whether a set of borders (`tblBorders`, `tcBorders`) draws anything.
+fn borders_show(b: Node) -> bool {
+    b.children().filter(|c| c.is_element()).any(|e| {
+        let val = wattr(e, "val").unwrap_or("single");
+        let color = wattr(e, "color").unwrap_or("auto");
+        !matches!(val, "nil" | "none") && !color.eq_ignore_ascii_case("ffffff")
+    })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -529,12 +688,24 @@ struct Reader<'a> {
     pkg: &'a mut Package,
     store: &'a mut dyn FnMut(Vec<u8>) -> Result<String, String>,
     report: Report,
+    /// Spacing every paragraph has unless its style or itself says otherwise.
+    defaults: Spacing,
+    /// The paper, from the last section.
+    page: Option<PageSetup>,
+    theme: ThemeFonts,
+    /// The font and size of text that says nothing (the document's defaults).
+    base_font: Option<String>,
+    base_size: Option<u32>,
 }
 
 /// One paragraph as read, before lists and quotes are put together.
 struct Para {
     kind: ParaKind,
     align: Option<String>,
+    layout: Layout,
+    /// A page break before the paragraph, or after its text.
+    page_before: bool,
+    page_after: bool,
     list: Option<(String, u32)>, // numId, level
     inlines: Vec<Inline>,
     images: Vec<Block>,
@@ -603,7 +774,7 @@ impl<'a> Reader<'a> {
         ParaKind::Normal
     }
 
-    fn image(&mut self, rid: &str, alt: Option<String>) -> Option<Block> {
+    fn image(&mut self, rid: &str, alt: Option<String>, size: (Option<u32>, Option<u32>)) -> Option<Block> {
         let (kind, target) = self.rels.get(rid)?.clone();
         if kind != REL_IMAGE {
             return None;
@@ -626,7 +797,7 @@ impl<'a> Reader<'a> {
             return None;
         }
         match (self.store)(bytes) {
-            Ok(src) => Some(Block::Image { src, alt: alt.filter(|a| !a.is_empty()), title: None }),
+            Ok(src) => Some(Block::Image { src, alt: alt.filter(|a| !a.is_empty()), title: None, width: size.0, height: size.1 }),
             Err(_) => {
                 self.report.add("images that could not be stored");
                 None
@@ -669,10 +840,27 @@ impl<'a> Reader<'a> {
                 m.highlight = Some(format!("#{}", fill.to_ascii_lowercase()));
             }
         }
-        if let Some(f) = rpr.and_then(|r| child(r, "rFonts")).and_then(|f| wattr(f, "ascii")) {
-            if ["consolas", "courier new", "courier", "menlo", "monaco"].contains(&f.to_ascii_lowercase().as_str()) {
+        if let Some(f) = self.theme.font(rpr) {
+            if MONOSPACE.contains(&f.to_ascii_lowercase().as_str()) {
                 m.code = true;
+            } else {
+                m.font_family = Some(f);
             }
+        }
+        if let Some(pt) = size_of(rpr) {
+            m.font_size = Some(pt);
+        }
+        // What the editor shows anyway is left unsaid.
+        if m.code || m.font_family.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("arial")) {
+            m.font_family = None;
+        }
+        if m.font_size == Some(11) {
+            m.font_size = None;
+        }
+        match rpr.and_then(|r| child(r, "vertAlign")).and_then(|v| wattr(v, "val")) {
+            Some("superscript") => m.superscript = true,
+            Some("subscript") => m.subscript = true,
+            _ => {}
         }
         m
     }
@@ -697,7 +885,13 @@ impl<'a> Reader<'a> {
                             "t" if !*in_field => out.inlines.push(Inline::Text(part.text().unwrap_or("").to_string(), m.clone())),
                             "tab" | "ptab" => out.inlines.push(Inline::Text("\t".into(), m.clone())),
                             "br" | "cr" => match wattr(part, "type") {
-                                Some("page") => self.report.add("page breaks"),
+                                Some("page") => {
+                                    if out.inlines.is_empty() {
+                                        out.page_before = true;
+                                    } else {
+                                        out.page_after = true;
+                                    }
+                                }
                                 Some("column") => self.report.add("column breaks"),
                                 _ => out.inlines.push(Inline::Break),
                             },
@@ -719,9 +913,12 @@ impl<'a> Reader<'a> {
                             "drawing" => {
                                 let alt = part.descendants().find(|d| d.tag_name().name() == "docPr").and_then(|d| d.attribute("descr").or(d.attribute("title"))).map(str::to_string);
                                 let blip = part.descendants().find(|d| d.tag_name().namespace() == Some(A) && d.tag_name().name() == "blip");
+                                // Its size on the page, in EMU, as CSS pixels.
+                                let extent = part.descendants().find(|d| d.tag_name().namespace() == Some(WP) && d.tag_name().name() == "extent");
+                                let px = |name: &str| extent.and_then(|e| e.attribute(name)).and_then(|v| v.parse::<u64>().ok()).map(|v| (v / 9525) as u32).filter(|v| *v > 0);
                                 match blip.and_then(|b| b.attribute((R, "embed"))) {
                                     Some(rid) => {
-                                        if let Some(img) = self.image(rid, alt) {
+                                        if let Some(img) = self.image(rid, alt, (px("cx"), px("cy"))) {
                                             out.images.push(img);
                                         }
                                     }
@@ -733,7 +930,7 @@ impl<'a> Reader<'a> {
                             }
                             "pict" | "object" => {
                                 let rid = part.descendants().find(|d| d.tag_name().name() == "imagedata").and_then(|d| d.attribute((R, "id")));
-                                match rid.and_then(|r| self.image(r, None)) {
+                                match rid.and_then(|r| self.image(r, None, (None, None))) {
                                     Some(img) => out.images.push(img),
                                     None => self.report.add("drawings and shapes"),
                                 }
@@ -805,8 +1002,35 @@ impl<'a> Reader<'a> {
                 style_marks.italic |= s.italic && kind != ParaKind::Quote && !matches!(kind, ParaKind::Heading(_));
             }
         }
+        // The font and size of the paragraph's style, else the document's.
+        // Headings keep the editor's look, as with spacing.
+        if !matches!(kind, ParaKind::Heading(_) | ParaKind::Code) {
+            let chain = style.or(self.default_para.as_deref()).map(|st| self.style_chain(st)).unwrap_or_default();
+            style_marks.font_family = chain.iter().find_map(|s| s.font.clone()).or(self.base_font.clone());
+            style_marks.font_size = chain.iter().find_map(|s| s.size).or(self.base_size);
+        }
         let rule = ppr.and_then(|x| child(x, "pBdr")).and_then(|b| child(b, "bottom")).is_some();
-        let mut out = Para { kind, align, list, inlines: vec![], images: vec![], rule };
+        // Spacing: the paragraph's own, else its style's, else the document's.
+        // A heading keeps only its own: the editor gives headings their look.
+        let own = Spacing::read(ppr);
+        let spacing = if matches!(kind, ParaKind::Heading(_)) {
+            own
+        } else {
+            let from_style = style.or(self.default_para.as_deref()).map(|st| self.style_chain(st).iter().fold(Spacing::default(), |acc, s| acc.or(s.spacing))).unwrap_or_default();
+            own.or(from_style).or(self.defaults)
+        };
+        let indent = ppr.and_then(|x| child(x, "ind")).and_then(|i| wattr(i, "left").or(wattr(i, "start"))).and_then(|v| v.parse::<f64>().ok()).map(|v| v / 20.0).filter(|v| *v > 0.0 && list.is_none());
+        // What the editor does anyway is left unsaid.
+        let layout = Layout {
+            line_height: spacing.line.filter(|v| (v - 1.15).abs() > 0.001),
+            space_before: spacing.before.filter(|v| *v != 0.0),
+            space_after: spacing.after.filter(|v| *v != 0.0),
+            indent,
+        };
+        let page_before = ppr.and_then(|x| child(x, "pageBreakBefore")).is_some_and(|n| !matches!(wattr(n, "val"), Some("0" | "false")));
+        // A section that starts on a new page ends here.
+        let page_after = ppr.and_then(|x| child(x, "sectPr")).is_some_and(|s| !matches!(child(s, "type").and_then(|t| wattr(t, "val")), Some("continuous")));
+        let mut out = Para { kind, align, layout, page_before, page_after, list, inlines: vec![], images: vec![], rule };
         let mut in_field = false;
         self.runs(p, &style_marks, &mut out, &mut in_field);
         if kind == ParaKind::Code {
@@ -833,6 +1057,7 @@ impl<'a> Reader<'a> {
             } else if is_w(&c, "customXml") || is_w(&c, "ins") {
                 self.pieces(c, out);
             } else if is_w(&c, "sectPr") {
+                self.page = page_setup(c);
             } else if is_w(&c, "del") || is_w(&c, "moveFrom") {
                 self.report.add("tracked deletions (left out)");
             } else if is_w(&c, "tcPr") || is_w(&c, "bookmarkStart") || is_w(&c, "bookmarkEnd") || is_w(&c, "proofErr") || is_w(&c, "permStart") || is_w(&c, "permEnd") {
@@ -861,7 +1086,7 @@ impl<'a> Reader<'a> {
                 let blocks = blocks
                     .into_iter()
                     .flat_map(|b| match b {
-                        Block::Table(rows) => {
+                        Block::Table { rows, .. } => {
                             self.report.add("tables inside tables (kept as text)");
                             rows.iter().map(|r| Block::paragraph(vec![Inline::Text(r.iter().map(|c| crate::model::plain_blocks(&c.blocks)).collect::<Vec<_>>().join(" | "), Marks::default())])).collect()
                         }
@@ -901,8 +1126,42 @@ impl<'a> Reader<'a> {
             }
             out.push(row);
         }
-        Block::Table(out)
+        Block::Table { rows: out, borderless: !self.table_borders(tbl) }
     }
+
+    /// Whether a table draws borders: its own, else its style's; cells that all
+    /// hide theirs hide the table's.
+    fn table_borders(&self, tbl: Node) -> bool {
+        let tblpr = child(tbl, "tblPr");
+        let own = tblpr.and_then(|p| child(p, "tblBorders")).filter(|b| b.children().any(|c| c.is_element()));
+        let mut shows = match own {
+            Some(b) => borders_show(b),
+            None => tblpr.and_then(|p| child(p, "tblStyle")).and_then(|s| wattr(s, "val")).and_then(|st| self.style_chain(st).iter().find_map(|s| s.borders)).unwrap_or(false),
+        };
+        let cells: Vec<Node> = tbl.descendants().filter(|n| is_w(n, "tc")).collect();
+        let hidden = |tc: &Node| child(*tc, "tcPr").and_then(|p| child(p, "tcBorders")).is_some_and(|b| b.children().filter(|c| c.is_element()).count() >= 4 && !borders_show(b));
+        if !cells.is_empty() && cells.iter().all(hidden) {
+            shows = false;
+        }
+        shows
+    }
+}
+
+/// The paper and margins of a section.
+fn page_setup(sect: Node) -> Option<PageSetup> {
+    let mm = |n: Option<Node>, name: &str| n.and_then(|n| wattr(n, name)).and_then(|v| v.parse::<f64>().ok()).map(|v| (v / TWIPS_PER_MM * 10.0).round() / 10.0);
+    let size = child(sect, "pgSz");
+    let mar = child(sect, "pgMar");
+    let d = PageSetup::default();
+    let setup = PageSetup {
+        width: mm(size, "w").unwrap_or(d.width),
+        height: mm(size, "h").unwrap_or(d.height),
+        top: mm(mar, "top").map(f64::abs).unwrap_or(d.top),
+        right: mm(mar, "right").unwrap_or(d.right),
+        bottom: mm(mar, "bottom").map(f64::abs).unwrap_or(d.bottom),
+        left: mm(mar, "left").unwrap_or(d.left),
+    };
+    (setup.width > 50.0 && setup.height > 50.0).then_some(setup)
 }
 
 fn highlight_hex(name: &str) -> &'static str {
@@ -993,27 +1252,37 @@ fn assemble(pieces: Vec<Piece>, numbering: &HashMap<String, HashMap<u32, (bool, 
             if lists.last().map(|(n, l, k, _)| (n.as_str(), *l, *k)) != Some((num.as_str(), level, kind)) && !matches!(lists.last(), Some((n, l, k, _)) if *n == num && *l == level && same_kind(*k, kind)) {
                 lists.push((num.clone(), level, kind, Vec::new()));
             }
-            let mut blocks = vec![Block::Paragraph { align: p.align.clone(), inlines }];
+            let layout = Layout { indent: None, ..p.layout.clone() };
+            let mut blocks = vec![Block::Paragraph { align: p.align.clone(), layout, inlines }];
             blocks.extend(p.images);
             lists.last_mut().unwrap().3.push(Item { checked: checked.unwrap_or(false), blocks });
             continue;
         }
         close_to(&mut lists, &mut out, 0);
+        if p.page_before {
+            out.push(Block::PageBreak);
+        }
         let text_empty = inlines.iter().all(|i| matches!(i, Inline::Text(t, _) if t.trim().is_empty()));
         if p.rule && text_empty && p.images.is_empty() {
             out.push(Block::Rule);
-            continue;
+        } else {
+            // A paragraph that only carried a page break is not kept.
+            let only_break = inlines.is_empty() && p.images.is_empty() && (p.page_before || p.page_after);
+            if !(text_empty && !p.images.is_empty()) && !only_break {
+                let (align, layout) = (p.align.clone(), p.layout.clone());
+                let block = match p.kind {
+                    ParaKind::Heading(level) => Block::Heading { level, align, layout, inlines },
+                    ParaKind::Quote => Block::Quote(vec![Block::Paragraph { align, layout, inlines }]),
+                    ParaKind::Code => Block::Code { language: None, text: crate::model::plain(&inlines) },
+                    ParaKind::Normal => Block::Paragraph { align, layout, inlines },
+                };
+                push_plain(&mut out, block);
+            }
+            out.extend(p.images);
         }
-        if !(text_empty && !p.images.is_empty()) {
-            let block = match p.kind {
-                ParaKind::Heading(level) => Block::Heading { level, align: p.align.clone(), inlines },
-                ParaKind::Quote => Block::Quote(vec![Block::Paragraph { align: p.align.clone(), inlines }]),
-                ParaKind::Code => Block::Code { language: None, text: crate::model::plain(&inlines) },
-                ParaKind::Normal => Block::Paragraph { align: p.align.clone(), inlines },
-            };
-            push_plain(&mut out, block);
+        if p.page_after {
+            out.push(Block::PageBreak);
         }
-        out.extend(p.images);
     }
     close_to(&mut lists, &mut out, 0);
     out
@@ -1029,7 +1298,7 @@ fn parse_xml(text: &str) -> Result<Document<'_>, String> {
 
 /// Reads a `.docx`. `store` keeps an image's bytes and returns the `src` its
 /// node will use.
-pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, String>) -> Result<(Vec<Block>, Report), String> {
+pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, String>) -> Result<(Vec<Block>, PageSetup, Report), String> {
     let zip = zip::ZipArchive::new(Cursor::new(bytes.to_vec())).map_err(|e| format!("not a .docx package: {e}"))?;
     if zip.len() > MAX_ENTRIES {
         return Err("the package has too many parts".into());
@@ -1039,6 +1308,8 @@ pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, Str
     let rels_text = pkg.text("word/_rels/document.xml.rels")?.unwrap_or_default();
     let styles_text = pkg.text("word/styles.xml")?.unwrap_or_default();
     let numbering_text = pkg.text("word/numbering.xml")?.unwrap_or_default();
+    let theme = ThemeFonts::read(&pkg.text("word/theme/theme1.xml")?.unwrap_or_default());
+    let (mut base_font, mut base_size) = (None, None);
 
     let mut rels = HashMap::new();
     if !rels_text.is_empty() {
@@ -1052,14 +1323,23 @@ pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, Str
 
     let mut styles = HashMap::new();
     let mut default_para = None;
+    // Word's own defaults: single lines, no space around paragraphs.
+    let mut defaults = Spacing { before: Some(0.0), after: Some(0.0), line: Some(1.0) };
     if !styles_text.is_empty() {
         let doc = parse_xml(&styles_text)?;
+        if let Some(ppr) = doc.descendants().find(|n| is_w(n, "pPrDefault")).and_then(|d| child(d, "pPr")) {
+            defaults = Spacing::read(Some(ppr)).or(defaults);
+        }
+        let rpr = doc.descendants().find(|n| is_w(n, "rPrDefault")).and_then(|d| child(d, "rPr"));
+        base_font = theme.font(rpr);
+        base_size = size_of(rpr);
         for s in doc.descendants().filter(|n| is_w(n, "style")) {
             let Some(id) = wattr(s, "styleId") else { continue };
             if wattr(s, "type") == Some("paragraph") && matches!(wattr(s, "default"), Some("1" | "true")) {
                 default_para = Some(id.to_string());
             }
             let rpr = child(s, "rPr");
+            let borders = child(s, "tblPr").and_then(|p| child(p, "tblBorders")).map(borders_show);
             styles.insert(
                 id.to_string(),
                 StyleInfo {
@@ -1072,6 +1352,10 @@ pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, Str
                         let id = child(n, "numId").and_then(|i| wattr(i, "val"))?.to_string();
                         Some((id, child(n, "ilvl").and_then(|i| wattr(i, "val")).and_then(|v| v.parse().ok())))
                     }),
+                    spacing: Spacing::read(child(s, "pPr")),
+                    borders,
+                    font: theme.font(rpr),
+                    size: size_of(rpr),
                 },
             );
         }
@@ -1112,11 +1396,12 @@ pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, Str
 
     let doc = parse_xml(&document)?;
     let body = doc.descendants().find(|n| is_w(n, "body")).ok_or("the document has no body")?;
-    let mut reader = Reader { rels, styles, default_para, numbering, pkg: &mut pkg, store, report: Report::default() };
+    let mut reader = Reader { rels, styles, default_para, numbering, pkg: &mut pkg, store, report: Report::default(), defaults, page: None, theme, base_font, base_size };
     let mut pieces = Vec::new();
     reader.pieces(body, &mut pieces);
     let numbering = std::mem::take(&mut reader.numbering);
     let mut report = std::mem::take(&mut reader.report);
+    let page = reader.page.clone().unwrap_or_default();
     let blocks = assemble(pieces, &numbering);
     if has_header {
         report.add("page headers");
@@ -1124,5 +1409,5 @@ pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, Str
     if has_footer {
         report.add("page footers");
     }
-    Ok((normalize(blocks), report))
+    Ok((normalize(blocks), page, report))
 }

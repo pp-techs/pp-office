@@ -1,9 +1,10 @@
 //! Markdown in and out: how agents read and write text documents.
 //!
 //! Output is CommonMark with GitHub tables, strikethrough and task lists.
-//! Underline and highlight have no Markdown, so they are written as `<u>` and
-//! `<mark>` and read back the same way. Colours, alignment and comments are
-//! not carried.
+//! Underline, highlight, superscript and subscript have no Markdown, so they
+//! are written as `<u>`, `<mark>`, `<sup>`, `<sub>` and read back the same way;
+//! a page break is `<!-- page break -->`. Colours, fonts, alignment, spacing,
+//! image sizes and comments are not carried.
 
 use std::collections::VecDeque;
 
@@ -21,6 +22,8 @@ enum Delim {
     Strike,
     Underline,
     Highlight,
+    Sup,
+    Sub,
     Code,
 }
 
@@ -44,6 +47,12 @@ fn wanted(m: &Marks) -> Vec<Delim> {
     if m.highlight.is_some() || m.highlight_plain {
         v.push(Delim::Highlight);
     }
+    if m.superscript {
+        v.push(Delim::Sup);
+    }
+    if m.subscript {
+        v.push(Delim::Sub);
+    }
     if m.code {
         v.push(Delim::Code);
     }
@@ -58,6 +67,8 @@ fn open(d: Delim) -> &'static str {
         Delim::Strike => "~~",
         Delim::Underline => "<u>",
         Delim::Highlight => "<mark>",
+        Delim::Sup => "<sup>",
+        Delim::Sub => "<sub>",
         Delim::Code => "`",
     }
 }
@@ -70,6 +81,8 @@ fn close(d: Delim, link: &Option<String>) -> String {
         Delim::Strike => "~~".into(),
         Delim::Underline => "</u>".into(),
         Delim::Highlight => "</mark>".into(),
+        Delim::Sup => "</sup>".into(),
+        Delim::Sub => "</sub>".into(),
         Delim::Code => "`".into(),
     }
 }
@@ -217,7 +230,7 @@ fn cell_md(cell: &Cell) -> String {
         .iter()
         .map(|b| match b {
             Block::Paragraph { inlines, .. } | Block::Heading { inlines, .. } => inlines_md(inlines, "<br>"),
-            Block::Image { src, alt, title } => image_md(src, alt, title),
+            Block::Image { src, alt, title, .. } => image_md(src, alt, title),
             other => block_md(other).replace('\n', "<br>"),
         })
         .collect();
@@ -269,8 +282,9 @@ fn block_md_alt(block: &Block, alt: bool) -> String {
             format!("{fence}{}\n{text}\n{fence}", language.as_deref().unwrap_or(""))
         }
         Block::Rule => "---".into(),
-        Block::Image { src, alt, title } => image_md(src, alt, title),
-        Block::Table(rows) => {
+        Block::Image { src, alt, title, .. } => image_md(src, alt, title),
+        Block::PageBreak => PAGE_BREAK.into(),
+        Block::Table { rows, .. } => {
             let width = rows.iter().map(|r| r.len()).max().unwrap_or(0).max(1);
             let line = |cells: Vec<String>| format!("| {} |", cells.join(" | "));
             let row_cells = |r: &Vec<Cell>| {
@@ -379,6 +393,15 @@ impl Reader {
             "</u>" => self.marks.underline = false,
             "<mark>" => self.marks.highlight_plain = true,
             "</mark>" => self.marks.highlight_plain = false,
+            "<sup>" => self.marks.superscript = true,
+            "</sup>" => self.marks.superscript = false,
+            "<sub>" => self.marks.subscript = true,
+            "</sub>" => self.marks.subscript = false,
+            PAGE_BREAK => {
+                // Lifted out of its paragraph like an image.
+                self.push_inline(Inline::Text(IMAGE_MARK.into(), Marks::default()));
+                self.images.push_back(Block::PageBreak);
+            }
             "<br>" | "<br/>" | "<br />" => self.push_inline(Inline::Break),
             _ => self.text(h),
         }
@@ -450,7 +473,7 @@ impl Reader {
             }
             TagEnd::Heading(level) => {
                 if let Some(Frame::Inlines(v)) = self.stack.pop() {
-                    self.push_block(Block::Heading { level: level as u8, align: None, inlines: v });
+                    self.push_block(Block::Heading { level: level as u8, align: None, layout: Default::default(), inlines: v });
                 }
             }
             TagEnd::TableCell => {
@@ -471,7 +494,7 @@ impl Reader {
             }
             TagEnd::Table => {
                 if let Some(Frame::Table { rows }) = self.stack.pop() {
-                    self.push_block(Block::Table(rows));
+                    self.push_block(Block::table(rows));
                 }
             }
             TagEnd::BlockQuote(_) => {
@@ -517,7 +540,7 @@ impl Reader {
             TagEnd::Link => self.marks.link = None,
             TagEnd::Image => {
                 if let Some(Frame::Image { src, title, alt }) = self.stack.pop() {
-                    let image = Block::Image { src, alt: Some(alt).filter(|a| !a.is_empty()), title: Some(title).filter(|t| !t.is_empty()) };
+                    let image = Block::Image { src, alt: Some(alt).filter(|a| !a.is_empty()), title: Some(title).filter(|t| !t.is_empty()), width: None, height: None };
                     // Held as a marker inline; lifted out when its paragraph ends.
                     self.push_inline(Inline::Text(IMAGE_MARK.into(), Marks::default()));
                     self.images.push_back(image);
@@ -528,7 +551,10 @@ impl Reader {
     }
 }
 
-/// Stands for an image inside a paragraph until the paragraph is split.
+/// How a page break is written.
+const PAGE_BREAK: &str = "<!-- page break -->";
+
+/// Stands for an image (or page break) inside a paragraph until the paragraph is split.
 const IMAGE_MARK: &str = "\u{fffc}";
 
 /// Splits inlines at image markers: images are blocks in the editor.

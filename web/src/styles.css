@@ -1475,13 +1475,13 @@ kbd {
 }
 
 .doc-page {
-  max-width: 816px;
+  box-sizing: border-box;
+  max-width: none;
   min-height: calc(100% - 20px);
   margin: 0 auto;
   background: #fff;
   border: 1px solid var(--line);
   box-shadow: 0 1px 3px rgba(20, 30, 26, 0.08);
-  padding: 72px 88px;
 }
 
 @media (max-width: 720px) {
@@ -1489,26 +1489,25 @@ kbd {
     padding: 0;
   }
   .doc-page {
-    padding: 24px 16px;
+    width: auto !important;
+    padding: 24px 16px !important;
     border: 0;
   }
 }
 
+/* Google Docs' defaults: Arial 11pt, lines at 1.15, no space between paragraphs.
+   A paragraph's own spacing comes as inline style and wins. */
 .doc-body {
   outline: none;
   min-height: 60vh;
-  font-family: "Times New Roman", Georgia, serif;
-  font-size: 16px;
-  line-height: 1.55;
-  color: #1b1b1b;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 11pt;
+  line-height: 1.15;
+  color: #000;
   word-wrap: break-word;
   white-space: pre-wrap;
   /* A tab is half an inch, as in Google Docs and Word. */
   tab-size: 48px;
-}
-
-.doc-body > * + * {
-  margin-top: 0.6em;
 }
 
 .doc-body p {
@@ -1521,25 +1520,43 @@ kbd {
 .doc-body h4,
 .doc-body h5,
 .doc-body h6 {
-  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
-  line-height: 1.25;
-  margin: 1.1em 0 0.4em;
+  font-weight: 400;
+  line-height: 1.15;
 }
 
 .doc-body h1 {
-  font-size: 1.9em;
+  font-size: 20pt;
+  margin: 20pt 0 6pt;
 }
 .doc-body h2 {
-  font-size: 1.5em;
+  font-size: 16pt;
+  margin: 18pt 0 6pt;
 }
 .doc-body h3 {
-  font-size: 1.25em;
+  font-size: 14pt;
+  margin: 16pt 0 4pt;
+  color: #434343;
 }
 .doc-body h4 {
-  font-size: 1.1em;
+  font-size: 12pt;
+  margin: 14pt 0 4pt;
+  color: #666;
+}
+.doc-body h5 {
+  font-size: 11pt;
+  margin: 12pt 0 4pt;
+  color: #666;
+}
+.doc-body h6 {
+  font-size: 11pt;
+  margin: 12pt 0 4pt;
+  color: #666;
+  font-style: italic;
 }
 
-.doc-body > :first-child {
+.doc-body > h1:first-child,
+.doc-body > h2:first-child,
+.doc-body > h3:first-child {
   margin-top: 0;
 }
 
@@ -1586,11 +1603,11 @@ kbd {
 .doc-body ul,
 .doc-body ol {
   padding-left: 1.6em;
-  margin: 0.4em 0;
+  margin: 0;
 }
 
 .doc-body li > p {
-  margin: 0.1em 0;
+  margin: 0;
 }
 
 .doc-body ul[data-type="taskList"] {
@@ -1669,6 +1686,143 @@ kbd {
   height: 0;
   color: #9aa19e;
   pointer-events: none;
+}
+
+.doc-body .page-break {
+  position: relative;
+  height: 0;
+  margin: 14px -2px;
+  border-top: 1px dashed #9aa19e;
+  break-after: page;
+}
+
+.doc-body .page-break::after {
+  content: "Ngắt trang";
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 6px;
+  background: #fff;
+  color: #80868b;
+  font: 11px/16px Inter, system-ui, sans-serif;
+}
+
+.doc-body .page-break.ProseMirror-selectednode {
+  border-top-color: var(--select);
+}
+
+.doc-body table.borderless td,
+.doc-body table.borderless th {
+  border-color: transparent;
+}
+
+/* Where a borderless table's cells are, while editing only. */
+.doc-body table.borderless td,
+.doc-body table.borderless th {
+  outline: 1px dashed #dde1df;
+  outline-offset: -1px;
+}
+
+.doc-body [data-resize-container] {
+  margin: 0.4em 0;
+  max-width: 100%;
+}
+
+.doc-body [data-resize-wrapper] img {
+  margin: 0;
+  max-width: 100%;
+}
+
+.doc-body [data-resize-handle] {
+  width: 10px;
+  height: 10px;
+  background: #fff;
+  border: 1px solid var(--select);
+  opacity: 0;
+  z-index: 2;
+}
+
+.doc-body [data-resize-handle="top-left"],
+.doc-body [data-resize-handle="bottom-right"] {
+  cursor: nwse-resize;
+}
+
+.doc-body [data-resize-handle="top-right"],
+.doc-body [data-resize-handle="bottom-left"] {
+  cursor: nesw-resize;
+}
+
+.doc-body .ProseMirror-selectednode [data-resize-handle],
+.doc-body [data-resize-container].ProseMirror-selectednode [data-resize-handle],
+.doc-body [data-resize-state="true"] [data-resize-handle] {
+  opacity: 1;
+}
+
+.doc-body [data-resize-container].ProseMirror-selectednode img {
+  outline: 2px solid var(--select);
+}
+
+.doc-body.painting {
+  cursor: copy;
+}
+
+.tb-size {
+  width: 34px;
+  height: 24px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: #fff;
+  text-align: center;
+  font: inherit;
+  font-size: 13px;
+}
+
+.tb-btn.doc-font {
+  width: 112px;
+  justify-content: space-between;
+}
+
+.doc-font-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-app .titlebar {
+  align-items: flex-start;
+}
+
+.page-setup {
+  display: grid;
+  gap: 10px;
+}
+
+.page-setup fieldset {
+  display: flex;
+  gap: 16px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.page-setup legend {
+  margin-bottom: 4px;
+}
+
+.page-margins {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 12px;
+}
+
+.page-margins > .muted {
+  grid-column: 1 / -1;
+}
+
+.error-text {
+  color: #b3261e;
+  margin: 0;
 }
 
 /* Only text of an open thread is marked: OpenComments writes the selectors. */
@@ -1809,14 +1963,25 @@ kbd {
   .doc-page {
     border: 0;
     box-shadow: none;
-    padding: 0;
+    padding: 0 !important;
+    width: auto !important;
+    zoom: 1 !important;
     max-width: none;
   }
   .comment-mark {
     background: none;
     border: 0;
   }
-  @page {
-    margin: 2cm;
+  .doc-body .page-break {
+    border: 0;
+    margin: 0;
+  }
+  .doc-body .page-break::after,
+  .doc-body [data-resize-handle] {
+    display: none;
+  }
+  .doc-body table.borderless td,
+  .doc-body table.borderless th {
+    outline: none;
   }
 }

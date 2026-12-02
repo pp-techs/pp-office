@@ -1,13 +1,17 @@
 # Text documents (Docs)
 
-Status: D1–D4 built (2026-12-02): server, collaborative editor, comments, history, agent API and `.docx`. See [milestones.md](../project-pdr/milestones.md).
+Status: D1–D4 built (2026-12-02): server, collaborative editor, comments, history, agent API and `.docx`. D5 (2026-12-03): Google-Docs-like editor (menu bar, formatting, page setup). See [milestones.md](../project-pdr/milestones.md).
 
 ## Model
 
 A text document is a **Yjs document**. Its content is the XML fragment `default`, shaped the way Tiptap's collaboration binding (`@tiptap/y-tiptap`) writes it:
 
-- one element per editor node, named after it (`paragraph`, `heading`, `bulletList`, `orderedList`, `taskList`, `listItem`, `taskItem`, `blockquote`, `codeBlock`, `horizontalRule`, `image`, `table`, `tableRow`, `tableHeader`, `tableCell`, `hardBreak`), with node attributes as element attributes holding JSON values (`level` stays a number);
-- text as `XmlText` whose formatting attributes are the marks: `bold: {}`, `italic`, `underline`, `strike`, `code`, `link: {href}`, `textStyle: {color}`, `highlight: {color}`, `comment: {id}`. Two overlapping marks of one type get a `--hash` suffix, which the reader strips.
+- one element per editor node, named after it (`paragraph`, `heading`, `bulletList`, `orderedList`, `taskList`, `listItem`, `taskItem`, `blockquote`, `codeBlock`, `horizontalRule`, `image`, `table`, `tableRow`, `tableHeader`, `tableCell`, `hardBreak`, `pageBreak`), with node attributes as element attributes holding JSON values (`level` stays a number);
+- paragraph and heading layout as attributes: `textAlign`, `lineHeight` (a multiple), `spaceBefore`, `spaceAfter`, `indent` (points); `image` has `width`, `height` (CSS pixels); `table` has `borderless: true`;
+- text as `XmlText` whose formatting attributes are the marks: `bold: {}`, `italic`, `underline`, `strike`, `code`, `superscript`, `subscript`, `link: {href}`, `textStyle: {color, fontFamily, fontSize: "13pt"}`, `highlight: {color}`, `comment: {id}`. Two overlapping marks of one type get a `--hash` suffix, which the reader strips.
+- the page in `Y.Map("page")`: `width`, `height`, `top`, `right`, `bottom`, `left` in millimetres (A4 with 25.4 mm margins when absent). It sets the editor's page width and margins, the print `@page` rule, `export.html` and the `.docx` section.
+
+A new document always holds one empty paragraph. Without it the first keystroke would create the paragraph, and undoing that keystroke would remove it, after which redo left an extra empty paragraph.
 
 The browser edits with Yjs (JavaScript) through Tiptap; the server holds the same state with Yrs (`crates/text`). Yjs and Yrs share the v1 binary update format, so replicas converge without the server transforming anything. Unlike workbooks, the browser does **not** run the Rust core for text documents.
 
@@ -39,9 +43,12 @@ Presence uses the existing `presence` frame and is never stored: `sel` is `{clie
 ## Editor (`web/src`)
 
 - `textSync.ts`: `TextSession` loads the snapshot, joins the socket, batches local updates for 40 ms into one merged update, keeps them until acknowledged and resends them on `welcome`. It also opens a past revision read-only (`frozen`).
-- `text/extensions.ts`: Tiptap 3 with StarterKit (its own undo off), text style and colour, highlight, alignment, task lists, tables, images, placeholder, character count, `Collaboration` and `CollaborationCaret`, plus the `comment` mark. Image `src` is stored as `asset:<hash>` and shown from `/docs/{id}/assets/{hash}`.
+- `text/extensions.ts`: Tiptap 3 with StarterKit (its own undo off), text style, colour, font family and size, highlight, alignment, task lists, tables, resizable images, placeholder, character count, `Collaboration` and `CollaborationCaret`, plus the `comment` mark. Image `src` is stored as `asset:<hash>` and shown from `/docs/{id}/assets/{hash}`.
+- `text/format.ts`: superscript and subscript marks, paragraph layout (line spacing, space before and after, indent in 36 pt steps; in a list, indent nests), the page break node, borderless tables, a font family that falls back to serif or sans-serif when the font is missing, and Google Docs shortcuts (`Ctrl+.`/`Ctrl+,`, `Ctrl+Shift+.`/`,` size, `Ctrl+]`/`[` indent, `Ctrl+Alt+0…6` styles, `Ctrl+Shift+7/8/9` lists, `Ctrl+Enter` page break). `text/keys.ts`: Tab, redo with `Ctrl+Y`, clear formatting (keeps links and comments), Backspace into a table. `text/paint.ts`: paint format. `text/page.ts`: the page map.
+- Look: Google Docs' defaults, Arial 11 pt, lines at 1.15, no space between paragraphs, headings H1 20 pt … H6 11 pt italic grey, not bold. `.docx` export and `export.html` use the same defaults.
 - Undo is Yjs's `UndoManager`: only the person's own edits, merged when typed within 500 ms.
-- `ui/TextEditor.tsx`: title (rename), connection state, people present, download menu (`.docx`, `.md`, `.html`, print to PDF), comments and history panels, images by paste, drop or toolbar (upload to `assets`), `Ctrl+K` link, `Ctrl+Alt+M` comment, word count. Print CSS hides the chrome so the browser's "Save as PDF" gives a clean document.
+- `ui/TextEditor.tsx`: title (rename), connection state, people present, comments and history panels, images by paste, drop or toolbar (upload to `assets`), `Ctrl+K` link, `Ctrl+Alt+M` comment, word count, zoom (kept per browser). Print CSS hides the chrome so the browser's "Save as PDF" gives a clean document on the document's paper.
+- `ui/TextMenus.tsx`: the menu bar (Tệp: new, open, import, download `.docx`/`.md`/`.html`/PDF, version history, page setup, print; Chỉnh sửa; Xem: zoom, comments, full screen; Chèn; Định dạng: text, paragraph styles, alignment and indent, line and paragraph spacing, lists, table, quote, clear formatting). `ui/TextToolbar.tsx`: undo, redo, print, paint format, zoom, style, font, size − n +, bold, italic, underline, colours, link, comment, image, table, alignment, spacing, lists, indent, clear formatting. `ui/TextDialogs.tsx`: page setup (paper, orientation, margins in cm) and custom spacing.
 
 ## Comments
 
@@ -70,7 +77,13 @@ Import is `POST /docs/import` with a `.docx` name (or a zip holding `word/docume
 | Carried | How |
 | ------- | --- |
 | Headings | paragraph styles named `heading N`, `Title`/`Subtitle`, or an outline level |
-| Bold, italic, underline, strike, colour, highlight, code | run properties; highlight names map to colours; monospace fonts mean code |
+| Bold, italic, underline, strike, colour, highlight, code, superscript, subscript | run properties; highlight names map to colours; monospace fonts mean code |
+| Font and size | the run's own, else the paragraph style's, else the document defaults (theme fonts resolved); Arial 11 pt is the editor's default and left unsaid. Headings keep the editor's look |
+| Paragraph spacing and indent | `spacing` (before, after, proportional line) from the paragraph, its style, else `docDefaults` (Word's own default: single lines, no space); left indent. Values equal to the editor's defaults are dropped |
+| Page breaks | `w:br type=page`, `pageBreakBefore`, a section ending on a new page |
+| Paper and margins | the last section's `pgSz` and `pgMar` |
+| Borderless tables | table borders `nil`/`none`/white (own, else the table style's), or every cell hiding its borders |
+| Image size | `wp:extent` |
 | Links | external hyperlinks; internal bookmarks keep their text |
 | Lists | numbering (own or from the paragraph style): bullet vs numbered, start, nesting by level; items starting with ☐/☑/☒ become task items |
 | Quotes, code blocks | paragraph styles with "quote" or "code" in the name; neighbouring paragraphs join |
@@ -78,13 +91,14 @@ Import is `POST /docs/import` with a `.docx` name (or a zip holding `word/docume
 | Images | PNG, JPEG, GIF, WebP stored as assets (8 MB each, 40 MB per file) |
 | Alignment, line breaks, tabs, tracked insertions, field results | kept |
 
-Reported and left out: comments, footnotes, endnotes, page headers and footers, page and column breaks, equations, text boxes, shapes, tracked deletions, EMF/WMF/TIFF images. On export: comment threads (the text stays), WebP images and images from other sites (written as links). A Word list that continues its numbering across other paragraphs imports as separate lists each counting from their own start.
+Reported and left out: comments, footnotes, endnotes, page headers and footers, column breaks, equations, text boxes, shapes, tracked deletions, EMF/WMF/TIFF images. On export: comment threads (the text stays), WebP images and images from other sites (written as links). A Word list that continues its numbering across other paragraphs imports as separate lists each counting from their own start.
 
-Export writes styles Word knows (`Heading1`…, `Quote`, `Code`, `ListParagraph`, `Hyperlink`, `TableGrid`), one numbering instance per list, A4 with 2.54 cm margins, and images at their pixel size capped at the text width. Checked with `officecli validate` and `pandoc`; not yet opened in Word or LibreOffice.
+Export writes styles Word knows (`Heading1`…, `Quote`, `Code`, `ListParagraph`, `Hyperlink`, `TableGrid`) with Google Docs' defaults, one numbering instance per list, the document's paper and margins, and images at their stored size (else their pixel size) capped at the text width. Checked with `officecli validate` and `pandoc`; not yet opened in Word or LibreOffice.
 
 ## Testing
 
 - `crates/text/tests/sync.rs`: concurrent clients converge, the log replays to the same document, a failed write changes nothing, bad and empty updates, updates written by JavaScript Yjs (`tests/fixtures/yjs.json`, made by `web/scripts/text-fixture.ts`).
 - `tests/convert.rs`: Markdown round trip through the Yjs layout, formatting not spilling into the next run, invalid shapes made valid, agent edits and comments, HTML escaping.
-- `tests/docx.rs` (`--features docx`): round trip, spans, what is reported, a hand-written package with what Word writes (styles by name, numbering from styles, fields, tracked changes, merged cells, headers). `PP_DOCX_OUT=dir` writes a sample for other tools.
+- `tests/docx.rs` (`--features docx`): round trip, spans, formatting (fonts, sizes, spacing, page breaks, image sizes, borderless tables, paper), what is reported, hand-written packages with what Word writes (styles by name, numbering from styles, fields, tracked changes, merged cells, headers, `docDefaults`, theme fonts, borderless letterhead tables). `PP_DOCX_OUT=dir` writes samples for other tools.
 - `web/tests/text.spec.ts`, `agent.spec.ts` (Playwright): two browsers editing with carets, undo of own edits only, comments, history, images, restart without loss, agent edits showing live, MCP, downloads, `.docx` out and back in.
+- `web/tests/text-keys.spec.ts`: Google Docs habits (Tab, links from the caret, resolved comments, clear formatting, tables, trailing paragraphs, redo). `text-format.spec.ts`: defaults, font and size, superscript, spacing and indent, page breaks, borderless tables, image resize, page setup, paint format, the menu bar, formatting through `.docx`; each checked as far as the server's export.

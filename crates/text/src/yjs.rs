@@ -15,7 +15,7 @@ use yrs::types::text::YChange;
 use yrs::types::Attrs;
 use yrs::{Any, Out, ReadTxn, Text, TransactionMut, Xml, XmlElementPrelim, XmlElementRef, XmlFragment, XmlOut, XmlTextPrelim, XmlTextRef};
 
-use crate::model::{tidy, Block, Cell, Inline, Item, ListKind, Marks};
+use crate::model::{tidy, Block, Cell, Inline, Item, Layout, ListKind, Marks};
 
 /// A stable id for a top-level element: the Yjs id of the item that created it.
 pub fn element_id(el: &XmlElementRef) -> String {
@@ -66,6 +66,20 @@ fn field(v: &Any, key: &str) -> Option<String> {
     }
 }
 
+/// A CSS font size (`14pt`, `14px`, `14`) in whole points.
+fn points(s: &str) -> Option<u32> {
+    let s = s.trim();
+    let (n, scale) = if let Some(n) = s.strip_suffix("pt") {
+        (n, 1.0)
+    } else if let Some(n) = s.strip_suffix("px") {
+        (n, 0.75)
+    } else {
+        (s, 1.0)
+    };
+    let v = n.trim().parse::<f64>().ok()? * scale;
+    (v > 0.0 && v < 1000.0).then(|| v.round() as u32)
+}
+
 fn marks_of(attrs: Option<&Attrs>) -> Marks {
     let mut m = Marks::default();
     let Some(attrs) = attrs else { return m };
@@ -82,7 +96,13 @@ fn marks_of(attrs: Option<&Attrs>) -> Marks {
             "strike" => m.strike = true,
             "code" => m.code = true,
             "link" => m.link = field(value, "href"),
-            "textStyle" => m.color = field(value, "color"),
+            "textStyle" => {
+                m.color = field(value, "color");
+                m.font_family = field(value, "fontFamily");
+                m.font_size = field(value, "fontSize").and_then(|s| points(&s));
+            }
+            "superscript" => m.superscript = true,
+            "subscript" => m.subscript = true,
             "highlight" => match field(value, "color") {
                 Some(c) => m.highlight = Some(c),
                 None => m.highlight_plain = true,
@@ -150,9 +170,15 @@ fn child_elements<T: ReadTxn>(txn: &T, el: &XmlElementRef) -> Vec<XmlElementRef>
 pub fn read_block<T: ReadTxn>(txn: &T, el: &XmlElementRef) -> Block {
     let tag = el.tag().to_string();
     let align = || attr_str(txn, el, "textAlign").filter(|a| a != "left");
+    let layout = || Layout {
+        line_height: attr_num(txn, el, "lineHeight").filter(|v| *v > 0.0),
+        space_before: attr_num(txn, el, "spaceBefore").filter(|v| *v >= 0.0),
+        space_after: attr_num(txn, el, "spaceAfter").filter(|v| *v >= 0.0),
+        indent: attr_num(txn, el, "indent").filter(|v| *v > 0.0),
+    };
     match tag.as_str() {
-        "paragraph" => Block::Paragraph { align: align(), inlines: read_inlines(txn, el) },
-        "heading" => Block::Heading { level: attr_num(txn, el, "level").unwrap_or(1.0).clamp(1.0, 6.0) as u8, align: align(), inlines: read_inlines(txn, el) },
+        "paragraph" => Block::Paragraph { align: align(), layout: layout(), inlines: read_inlines(txn, el) },
+        "heading" => Block::Heading { level: attr_num(txn, el, "level").unwrap_or(1.0).clamp(1.0, 6.0) as u8, align: align(), layout: layout(), inlines: read_inlines(txn, el) },
         "bulletList" | "orderedList" | "taskList" => {
             let kind = match tag.as_str() {
                 "bulletList" => ListKind::Bullet,
@@ -171,9 +197,17 @@ pub fn read_block<T: ReadTxn>(txn: &T, el: &XmlElementRef) -> Block {
         "blockquote" => Block::Quote(read_blocks(txn, el)),
         "codeBlock" => Block::Code { language: attr_str(txn, el, "language"), text: read_code(txn, el) },
         "horizontalRule" => Block::Rule,
-        "image" => Block::Image { src: attr_str(txn, el, "src").unwrap_or_default(), alt: attr_str(txn, el, "alt"), title: attr_str(txn, el, "title") },
-        "table" => Block::Table(
-            child_elements(txn, el)
+        "pageBreak" => Block::PageBreak,
+        "image" => Block::Image {
+            src: attr_str(txn, el, "src").unwrap_or_default(),
+            alt: attr_str(txn, el, "alt"),
+            title: attr_str(txn, el, "title"),
+            width: attr_num(txn, el, "width").filter(|v| *v >= 1.0).map(|v| v.round() as u32),
+            height: attr_num(txn, el, "height").filter(|v| *v >= 1.0).map(|v| v.round() as u32),
+        },
+        "table" => Block::Table {
+            borderless: matches!(attr(txn, el, "borderless"), Some(Any::Bool(true))),
+            rows: child_elements(txn, el)
                 .into_iter()
                 .map(|row| {
                     child_elements(txn, &row)
@@ -187,7 +221,7 @@ pub fn read_block<T: ReadTxn>(txn: &T, el: &XmlElementRef) -> Block {
                         .collect()
                 })
                 .collect(),
-        ),
+        },
         _ => Block::Other(tag),
     }
 }
@@ -218,6 +252,15 @@ fn int(v: i64) -> Any {
     Any::Number(yrs::Number::Int(v))
 }
 
+/// A number as JavaScript would keep it: whole numbers stay integers.
+fn num(v: f64) -> Any {
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        int(v as i64)
+    } else {
+        Any::Number(yrs::Number::Float(v))
+    }
+}
+
 fn s(v: &str) -> Any {
     Any::String(v.into())
 }
@@ -242,8 +285,24 @@ pub fn attrs_of(m: &Marks) -> Attrs {
     if let Some(href) = &m.link {
         a.insert("link".into(), map(&[("href", s(href))]));
     }
+    let mut style = Vec::new();
     if let Some(c) = &m.color {
-        a.insert("textStyle".into(), map(&[("color", s(c))]));
+        style.push(("color", s(c)));
+    }
+    if let Some(f) = &m.font_family {
+        style.push(("fontFamily", s(f)));
+    }
+    if let Some(pt) = m.font_size {
+        style.push(("fontSize", s(&format!("{pt}pt"))));
+    }
+    if !style.is_empty() {
+        a.insert("textStyle".into(), map(&style));
+    }
+    if m.superscript {
+        a.insert("superscript".into(), empty());
+    }
+    if m.subscript {
+        a.insert("subscript".into(), empty());
     }
     if let Some(c) = &m.highlight {
         a.insert("highlight".into(), map(&[("color", s(c))]));
@@ -260,7 +319,7 @@ pub fn attrs_of(m: &Marks) -> Attrs {
 /// stops formatting from the text before carrying over.
 fn cleared(a: Attrs) -> Attrs {
     let mut out = Attrs::new();
-    for key in ["bold", "italic", "underline", "strike", "code", "link", "textStyle", "highlight", "comment"] {
+    for key in ["bold", "italic", "underline", "strike", "code", "link", "textStyle", "highlight", "comment", "superscript", "subscript"] {
         out.insert(key.into(), Any::Null);
     }
     out.extend(a);
@@ -307,15 +366,23 @@ fn write_children(txn: &mut TransactionMut, parent: &XmlElementRef, blocks: &[Bl
 
 /// Writes one block at `index` of `parent`. The block must be normalized.
 pub fn write_block<F: XmlFragment>(txn: &mut TransactionMut, parent: &F, index: u32, block: &Block) {
-    let align = |a: &Option<String>| a.as_ref().map(|a| vec![("textAlign", s(a))]).unwrap_or_default();
+    let para = |a: &Option<String>, l: &Layout| {
+        let mut out: Vec<(&str, Any)> = a.as_ref().map(|a| vec![("textAlign", s(a))]).unwrap_or_default();
+        for (k, v) in [("lineHeight", l.line_height), ("spaceBefore", l.space_before), ("spaceAfter", l.space_after), ("indent", l.indent)] {
+            if let Some(v) = v {
+                out.push((k, num(v)));
+            }
+        }
+        out
+    };
     match block {
-        Block::Paragraph { align: a, inlines } => {
-            let el = element(txn, parent, index, "paragraph", &align(a));
+        Block::Paragraph { align: a, layout, inlines } => {
+            let el = element(txn, parent, index, "paragraph", &para(a, layout));
             write_inlines(txn, &el, inlines);
         }
-        Block::Heading { level, align: a, inlines } => {
+        Block::Heading { level, align: a, layout, inlines } => {
             let mut attrs = vec![("level", int(*level as i64))];
-            attrs.extend(align(a));
+            attrs.extend(para(a, layout));
             let el = element(txn, parent, index, "heading", &attrs);
             write_inlines(txn, &el, inlines);
         }
@@ -346,8 +413,17 @@ pub fn write_block<F: XmlFragment>(txn: &mut TransactionMut, parent: &F, index: 
         Block::Rule => {
             element(txn, parent, index, "horizontalRule", &[]);
         }
-        Block::Image { src, alt, title } => {
+        Block::PageBreak => {
+            element(txn, parent, index, "pageBreak", &[]);
+        }
+        Block::Image { src, alt, title, width, height } => {
             let mut attrs = vec![("src", s(src))];
+            if let Some(w) = width {
+                attrs.push(("width", int(*w as i64)));
+            }
+            if let Some(h) = height {
+                attrs.push(("height", int(*h as i64)));
+            }
             if let Some(a) = alt {
                 attrs.push(("alt", s(a)));
             }
@@ -356,8 +432,9 @@ pub fn write_block<F: XmlFragment>(txn: &mut TransactionMut, parent: &F, index: 
             }
             element(txn, parent, index, "image", &attrs);
         }
-        Block::Table(rows) => {
-            let table = element(txn, parent, index, "table", &[]);
+        Block::Table { rows, borderless } => {
+            let attrs = if *borderless { vec![("borderless", Any::Bool(true))] } else { vec![] };
+            let table = element(txn, parent, index, "table", &attrs);
             for (r, row) in rows.iter().enumerate() {
                 let tr = element(txn, &table, r as u32, "tableRow", &[]);
                 for (c, cell) in row.iter().enumerate() {

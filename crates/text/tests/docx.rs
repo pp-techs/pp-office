@@ -5,7 +5,7 @@ use std::io::Write;
 
 use base64::Engine;
 use pp_office_text::docx::{self, Image};
-use pp_office_text::model::{Block, Cell, Inline, ListKind, Marks};
+use pp_office_text::model::{Block, Cell, Inline, Layout, ListKind, Marks, PageSetup};
 use pp_office_text::TextDoc;
 
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -60,9 +60,9 @@ fn main() {}
 #[test]
 fn a_document_survives_docx() {
     let blocks = TextDoc::from_markdown(SAMPLE).blocks();
-    let (bytes, report) = docx::export("Kế hoạch", &blocks, &images).unwrap();
+    let (bytes, report) = docx::export("Kế hoạch", &blocks, &PageSetup::default(), &images).unwrap();
     assert!(report.is_empty(), "{report:?}");
-    let (back, report) = docx::import(&bytes, &mut store()).unwrap();
+    let (back, _, report) = docx::import(&bytes, &mut store()).unwrap();
     assert!(report.is_empty(), "{report:?}");
     let md = TextDoc::from_blocks(back).markdown();
     assert_eq!(md, SAMPLE, "\n--- got ---\n{md}\n");
@@ -72,9 +72,9 @@ fn a_document_survives_docx() {
 fn what_docx_cannot_take_is_reported() {
     let blocks = TextDoc::from_markdown("Một ![x](asset:webp1) và ![y](https://example.com/a.png)\n\n- [ ] việc").blocks();
     let webp = |src: &str| (src == "asset:webp1").then(|| Image { mime: "image/webp".into(), bytes: b"RIFF0000WEBP".to_vec() });
-    let (bytes, report) = docx::export("x", &blocks, &webp).unwrap();
+    let (bytes, report) = docx::export("x", &blocks, &PageSetup::default(), &webp).unwrap();
     assert_eq!(report.0.len(), 2, "{report:?}");
-    let (back, _) = docx::import(&bytes, &mut |_| Err("none".into())).unwrap();
+    let (back, _, _) = docx::import(&bytes, &mut |_| Err("none".into())).unwrap();
     let md = TextDoc::from_blocks(back).markdown();
     assert!(md.contains("[y](https://example.com/a.png)"), "{md}");
     assert!(md.contains("- [ ] việc"), "{md}");
@@ -87,9 +87,9 @@ fn spans_survive_docx() {
     let mut tall = Cell::new(false, vec![Block::paragraph(vec![Inline::Text("Cao".into(), Marks::default())])]);
     tall.rowspan = 2;
     let cell = |t: &str| Cell::new(false, vec![Block::paragraph(vec![Inline::Text(t.into(), Marks::default())])]);
-    let table = Block::Table(vec![vec![top], vec![tall, cell("b")], vec![cell("c")]]);
-    let (bytes, _) = docx::export("t", &[table.clone(), table.clone()], &images).unwrap();
-    let (back, _) = docx::import(&bytes, &mut store()).unwrap();
+    let table = Block::table(vec![vec![top], vec![tall, cell("b")], vec![cell("c")]]);
+    let (bytes, _) = docx::export("t", &[table.clone(), table.clone()], &PageSetup::default(), &images).unwrap();
+    let (back, _, _) = docx::import(&bytes, &mut store()).unwrap();
     // Word needs a paragraph between two tables, or they become one.
     assert_eq!(back, vec![table.clone(), Block::paragraph(vec![]), table]);
 }
@@ -155,7 +155,7 @@ fn reads_what_word_writes() {
         &[("word/document.xml", &document), ("word/styles.xml", styles), ("word/numbering.xml", numbering), ("word/_rels/document.xml.rels", rels), ("word/header1.xml", "<x/>")],
         &[("word/media/image1.png", png())],
     );
-    let (blocks, report) = docx::import(&bytes, &mut store()).unwrap();
+    let (blocks, _, report) = docx::import(&bytes, &mut store()).unwrap();
     let md = TextDoc::from_blocks(blocks.clone()).markdown();
     assert_eq!(
         md,
@@ -175,6 +175,8 @@ fn reads_what_word_writes() {
 
 Trong khung
 
+<!-- page break -->
+
 ![Ảnh](asset:abc123)
 
 | Đầu |  |
@@ -190,11 +192,12 @@ Trong khung
     let Block::Paragraph { inlines, .. } = &blocks[2] else { panic!() };
     let Inline::Text(_, red) = &inlines[1] else { panic!() };
     assert_eq!((red.color.as_deref(), red.highlight.as_deref()), (Some("#ff0000"), Some("#ffff00")));
-    let Some(Block::Table(rows)) = blocks.iter().find(|b| matches!(b, Block::Table(_))) else { panic!() };
+    let Some(Block::Table { rows, .. }) = blocks.iter().find(|b| matches!(b, Block::Table { .. })) else { panic!() };
     assert_eq!((rows[0][0].colspan, rows[1][0].rowspan, rows[2].len()), (2, 2, 1));
     assert!(matches!(&blocks[3], Block::List { kind: ListKind::Bullet, .. }));
     let kinds: Vec<&String> = report.0.keys().collect();
-    for what in ["footnotes", "page breaks", "equations", "page headers", "tracked deletions (left out)"] {
+    assert!(blocks.contains(&Block::PageBreak));
+    for what in ["footnotes", "equations", "page headers", "tracked deletions (left out)"] {
         assert!(report.0.contains_key(what), "{what} not in {kinds:?}");
     }
 }
@@ -211,6 +214,99 @@ fn not_a_docx() {
 fn write_sample_for_other_tools() {
     let Ok(dir) = std::env::var("PP_DOCX_OUT") else { return };
     let blocks = TextDoc::from_markdown(SAMPLE).blocks();
-    let (bytes, _) = docx::export("Kế hoạch", &blocks, &images).unwrap();
+    let (bytes, _) = docx::export("Kế hoạch", &blocks, &PageSetup::default(), &images).unwrap();
     std::fs::write(format!("{dir}/sample.docx"), bytes).unwrap();
+}
+
+/// Fonts, sizes, spacing, page breaks, image sizes, borderless tables and the
+/// paper all reach Word and come back.
+#[test]
+fn formatting_survives_docx() {
+    let styled = Marks { font_family: Some("Times New Roman".into()), font_size: Some(13), ..Marks::default() };
+    let sup = Marks { superscript: true, ..Marks::default() };
+    let layout = Layout { line_height: Some(1.5), space_before: Some(6.0), space_after: Some(12.0), indent: Some(36.0) };
+    let cell = |t: &str| Cell::new(false, vec![Block::paragraph(vec![Inline::Text(t.into(), Marks::default())])]);
+    let blocks = vec![
+        Block::Paragraph { align: Some("justify".into()), layout: layout.clone(), inlines: vec![Inline::Text("Hợp đồng".into(), styled.clone()), Inline::Text("2".into(), sup.clone())] },
+        Block::PageBreak,
+        Block::Image { src: "asset:abc123".into(), alt: None, title: None, width: Some(120), height: Some(80) },
+        Block::Table { rows: vec![vec![cell("a"), cell("b")]], borderless: true },
+        Block::paragraph(vec![Inline::Text("cuối".into(), Marks::default())]),
+    ];
+    let setup = PageSetup { width: 297.0, height: 210.0, top: 20.0, right: 15.0, bottom: 20.0, left: 30.0 };
+    let (bytes, report) = docx::export("f", &blocks, &setup, &images).unwrap();
+    assert!(report.is_empty(), "{report:?}");
+    if let Ok(dir) = std::env::var("PP_DOCX_OUT") {
+        std::fs::write(format!("{dir}/formatting.docx"), &bytes).unwrap();
+    }
+    let (back, page, _) = docx::import(&bytes, &mut store()).unwrap();
+    assert_eq!(page, setup);
+    let back: Vec<Block> = back.into_iter().map(|b| match b {
+        Block::Image { width, height, .. } => Block::Image { src: "asset:abc123".into(), alt: None, title: None, width, height },
+        b => b,
+    }).collect();
+    assert_eq!(back, blocks);
+}
+
+/// What a typical Word file says about its look is kept.
+#[test]
+fn reads_word_layout() {
+    let document = r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr>
+<w:tr><w:tc><w:p><w:r><w:t>CÔNG TY</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>CỘNG HOÀ</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+<w:p><w:pPr><w:spacing w:before="120" w:after="60" w:line="360" w:lineRule="auto"/><w:ind w:left="720"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="26"/><w:vertAlign w:val="subscript"/></w:rPr><w:t>x</w:t></w:r></w:p>
+<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Trang hai</w:t></w:r></w:p>
+<w:p><w:r><w:t>Thường</w:t></w:r></w:p>
+<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="850" w:bottom="1134" w:left="1701"/></w:sectPr>
+</w:body></w:document>"#;
+    let styles = r#"<?xml version="1.0"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4"/></w:tblBorders></w:tblPr></w:style>
+</w:styles>"#;
+    let bytes = package(&[("word/document.xml", document), ("word/styles.xml", styles)], &[]);
+    let (blocks, page, report) = docx::import(&bytes, &mut store()).unwrap();
+    assert!(report.is_empty(), "{report:?}");
+    assert!(matches!(&blocks[0], Block::Table { borderless: true, .. }), "{blocks:?}");
+    let Block::Paragraph { layout, inlines, .. } = &blocks[1] else { panic!("{blocks:?}") };
+    assert_eq!(layout, &Layout { line_height: Some(1.5), space_before: Some(6.0), space_after: Some(3.0), indent: Some(36.0) });
+    let Inline::Text(_, m) = &inlines[0] else { panic!() };
+    assert_eq!((m.font_family.as_deref(), m.font_size, m.subscript), (Some("Times New Roman"), Some(13), true));
+    assert_eq!(blocks[2], Block::PageBreak);
+    // The document's defaults reach paragraphs that say nothing.
+    let Block::Paragraph { layout, .. } = &blocks[4] else { panic!("{blocks:?}") };
+    assert_eq!(layout, &Layout { line_height: Some(1.08), space_after: Some(8.0), ..Layout::default() });
+    assert_eq!((page.width, page.height, page.top, page.left), (210.0, 297.0, 20.0, 30.0));
+}
+
+/// A document whose text is Times New Roman 13pt by its styles (common in
+/// Vietnamese paperwork) shows that way, not in the editor's Arial 11pt.
+#[test]
+fn reads_fonts_from_styles_and_theme() {
+    let document = r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:t>thường</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Arial"/><w:sz w:val="22"/></w:rPr><w:t>arial</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Đầu</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Note"/></w:pPr><w:r><w:t>ghi chú</w:t></w:r></w:p>
+</w:body></w:document>"#;
+    let styles = r#"<?xml version="1.0"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/><w:sz w:val="24"/></w:rPr></w:rPrDefault></w:docDefaults>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="26"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:rPr><w:sz w:val="32"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Note"><w:name w:val="Note"/></w:style>
+</w:styles>"#;
+    let theme = r#"<?xml version="1.0"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:fontScheme><a:majorFont><a:latin typeface="Cambria"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#;
+    let bytes = package(&[("word/document.xml", document), ("word/styles.xml", styles), ("word/theme/theme1.xml", theme)], &[]);
+    let (blocks, _, _) = docx::import(&bytes, &mut store()).unwrap();
+    let marks = |b: &Block| match b {
+        Block::Paragraph { inlines, .. } | Block::Heading { inlines, .. } => inlines.iter().map(|i| match i {
+            Inline::Text(_, m) => (m.font_family.clone(), m.font_size),
+            _ => (None, None),
+        }).collect::<Vec<_>>(),
+        _ => panic!("{b:?}"),
+    };
+    let times = (Some("Times New Roman".to_string()), Some(13));
+    assert_eq!(marks(&blocks[0]), vec![times.clone(), (None, None)]);
+    assert_eq!(marks(&blocks[1]), vec![(None, None)]);
+    // A style that says nothing falls back to the document's defaults: the theme's body font.
+    assert_eq!(marks(&blocks[2]), vec![(Some("Calibri".to_string()), Some(12))]);
 }

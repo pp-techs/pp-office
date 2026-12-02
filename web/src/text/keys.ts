@@ -8,7 +8,7 @@ import { TextSelection } from "@tiptap/pm/state";
 export const TRAILING_NOT_NEEDED = ["paragraph", "heading", "bulletList", "orderedList", "taskList", "blockquote", "codeBlock"];
 
 /** Marks that are formatting. Links and comments are content and stay. */
-const FORMATTING = ["bold", "italic", "underline", "strike", "code", "textStyle", "highlight", "superscript", "subscript"];
+export const FORMATTING = ["bold", "italic", "underline", "strike", "code", "textStyle", "highlight", "superscript", "subscript"];
 
 /** Google Docs' "clear formatting": text formatting goes, links and comments stay. */
 export function clearFormatting(editor: Editor) {

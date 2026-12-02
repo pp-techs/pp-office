@@ -20,11 +20,53 @@ pub struct Marks {
     pub highlight_plain: bool,
     /// The comment thread this text belongs to.
     pub comment: Option<String>,
+    /// A font family name, as CSS writes it (`Arial`).
+    pub font_family: Option<String>,
+    /// A font size in points.
+    pub font_size: Option<u32>,
+    pub superscript: bool,
+    pub subscript: bool,
 }
 
 impl Marks {
     pub fn is_plain(&self) -> bool {
         *self == Marks::default()
+    }
+}
+
+/// How a paragraph or heading sits on the page, beyond its alignment.
+/// Lengths are in points.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layout {
+    /// Line spacing as a multiple of the font's line (1.15, 2).
+    pub line_height: Option<f64>,
+    pub space_before: Option<f64>,
+    pub space_after: Option<f64>,
+    /// Left indent.
+    pub indent: Option<f64>,
+}
+
+impl Layout {
+    pub fn is_empty(&self) -> bool {
+        *self == Layout::default()
+    }
+}
+
+/// Paper and margins for printing and export. Lengths in millimetres.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageSetup {
+    pub width: f64,
+    pub height: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub left: f64,
+}
+
+impl Default for PageSetup {
+    /// A4 with one-inch margins, as Google Docs starts.
+    fn default() -> Self {
+        PageSetup { width: 210.0, height: 297.0, top: 25.4, right: 25.4, bottom: 25.4, left: 25.4 }
     }
 }
 
@@ -66,21 +108,32 @@ impl Cell {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Block {
-    Paragraph { align: Option<String>, inlines: Vec<Inline> },
-    Heading { level: u8, align: Option<String>, inlines: Vec<Inline> },
+    Paragraph { align: Option<String>, layout: Layout, inlines: Vec<Inline> },
+    Heading { level: u8, align: Option<String>, layout: Layout, inlines: Vec<Inline> },
     List { kind: ListKind, items: Vec<Item> },
     Quote(Vec<Block>),
     Code { language: Option<String>, text: String },
     Rule,
-    Image { src: String, alt: Option<String>, title: Option<String> },
-    Table(Vec<Vec<Cell>>),
+    /// `width` and `height` in CSS pixels, when the image was sized.
+    Image { src: String, alt: Option<String>, title: Option<String>, width: Option<u32>, height: Option<u32> },
+    Table { rows: Vec<Vec<Cell>>, borderless: bool },
+    /// The next block starts a new page when printed or exported.
+    PageBreak,
     /// A node this code does not know, by its name. Read, never written.
     Other(String),
 }
 
 impl Block {
     pub fn paragraph(inlines: Vec<Inline>) -> Block {
-        Block::Paragraph { align: None, inlines }
+        Block::Paragraph { align: None, layout: Layout::default(), inlines }
+    }
+
+    pub fn table(rows: Vec<Vec<Cell>>) -> Block {
+        Block::Table { rows, borderless: false }
+    }
+
+    pub fn image(src: impl Into<String>, alt: Option<String>) -> Block {
+        Block::Image { src: src.into(), alt, title: None, width: None, height: None }
     }
 
     /// The node name the editor uses for this block.
@@ -95,7 +148,8 @@ impl Block {
             Block::Code { .. } => "codeBlock",
             Block::Rule => "horizontalRule",
             Block::Image { .. } => "image",
-            Block::Table(_) => "table",
+            Block::Table { .. } => "table",
+            Block::PageBreak => "pageBreak",
             Block::Other(name) => name,
         }
     }
@@ -122,13 +176,13 @@ pub fn plain_blocks(blocks: &[Block]) -> String {
             Block::List { items, .. } => items.iter().for_each(|i| lines.push(plain_blocks(&i.blocks))),
             Block::Quote(inner) => lines.push(plain_blocks(inner)),
             Block::Code { text, .. } => lines.push(text.clone()),
-            Block::Table(rows) => {
+            Block::Table { rows, .. } => {
                 for row in rows {
                     lines.push(row.iter().map(|c| plain_blocks(&c.blocks)).collect::<Vec<_>>().join("\t"));
                 }
             }
             Block::Image { alt, .. } => lines.push(alt.clone().unwrap_or_default()),
-            Block::Rule | Block::Other(_) => {}
+            Block::Rule | Block::PageBreak | Block::Other(_) => {}
         }
     }
     lines.join("\n")
@@ -156,8 +210,8 @@ pub fn normalize(blocks: Vec<Block>) -> Vec<Block> {
 
 fn normalize_block(block: Block) -> Option<Block> {
     Some(match block {
-        Block::Paragraph { align, inlines } => Block::Paragraph { align, inlines: tidy(inlines) },
-        Block::Heading { level, align, inlines } => Block::Heading { level: level.clamp(1, 6), align, inlines: tidy(inlines) },
+        Block::Paragraph { align, layout, inlines } => Block::Paragraph { align, layout, inlines: tidy(inlines) },
+        Block::Heading { level, align, layout, inlines } => Block::Heading { level: level.clamp(1, 6), align, layout, inlines: tidy(inlines) },
         Block::List { kind, items } => {
             let items: Vec<Item> = items
                 .into_iter()
@@ -189,14 +243,14 @@ fn normalize_block(block: Block) -> Option<Block> {
             }
             Block::Quote(inner)
         }
-        Block::Table(rows) => {
+        Block::Table { rows, borderless } => {
             let rows: Vec<Vec<Cell>> = rows
                 .into_iter()
                 .filter(|r| !r.is_empty())
                 .map(|row| {
                     row.into_iter()
                         .map(|cell| {
-                            let mut blocks: Vec<Block> = normalize(cell.blocks).into_iter().filter(|b| !matches!(b, Block::Table(_))).collect();
+                            let mut blocks: Vec<Block> = normalize(cell.blocks).into_iter().filter(|b| !matches!(b, Block::Table { .. } | Block::PageBreak)).collect();
                             if blocks.is_empty() {
                                 blocks.push(Block::paragraph(vec![]));
                             }
@@ -208,15 +262,15 @@ fn normalize_block(block: Block) -> Option<Block> {
             if rows.is_empty() {
                 return None;
             }
-            Block::Table(rows)
+            Block::Table { rows, borderless }
         }
-        Block::Image { src, alt, title } => {
+        Block::Image { src, alt, title, width, height } => {
             if src.is_empty() {
                 return None;
             }
-            Block::Image { src, alt, title }
+            Block::Image { src, alt, title, width, height }
         }
         Block::Other(_) => return None,
-        b @ (Block::Code { .. } | Block::Rule) => b,
+        b @ (Block::Code { .. } | Block::Rule | Block::PageBreak) => b,
     })
 }

@@ -96,4 +96,13 @@ Versions checked on 2026-12-02: `yrs` 0.28.2, `yjs` 13.6.33, Tiptap 3.35.1 (`@ti
 - [x] Round trip tests (Rust and Playwright); exports pass `officecli validate` and read in `pandoc`
 - [ ] Open exports in Word or LibreOffice — not available on the development machine
 
+### D5 — Like Google Docs (2026-12-03)
+
+Agreed on 2026-12-02: fix bugs first, then the Google Docs look and formatting, then tools. Pageless stays, with page setup and manual page breaks; on-screen pagination, headers and footers later. New formatting lives in the Yjs document and goes through `.docx`; Markdown keeps the words. Suggesting mode is a later phase.
+
+- [x] Editor bugs: Tab left the page, a link from the caret split the paragraph, resolved comments stayed marked, clear formatting removed links and comments, new tables had a header row, Backspace after a table, empty paragraphs after text, `Ctrl+Y`, undo of the first words left an extra paragraph
+- [x] Menu bar and Google-style toolbar; Google Docs defaults and shortcuts
+- [x] Font, size, superscript, subscript, line and paragraph spacing, indent, paint format, borderless tables, image resize, page breaks, page setup; all through `.docx`
+- [ ] Find and replace, outline, word count, special characters, link bubble
+
 Slides and Forms: not planned.

@@ -161,10 +161,13 @@ export function Drop({
 }) {
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const closedAt = useRef(0);
-  const close = () => {
+  // Closed by a press outside: that press must not open it again.
+  const dismiss = () => {
     closedAt.current = Date.now();
     setAnchor(null);
   };
+  // Closed by picking something in it: free to open again at once.
+  const close = () => setAnchor(null);
   return (
     <>
       <button
@@ -184,7 +187,7 @@ export function Drop({
         {label}
       </button>
       {anchor && (
-        <Popover anchor={anchor} onClose={close}>
+        <Popover anchor={anchor} onClose={dismiss}>
           {items ? <MenuList items={typeof items === "function" ? items() : items} onClose={close} /> : <div onMouseDown={(e) => (e.target as Element).closest("input,select,textarea") || e.preventDefault()}>{children?.(close)}</div>}
         </Popover>
       )}

@@ -19,7 +19,7 @@ pub use model::Block;
 
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{Doc, GetString, ReadTxn, StateVector, Transact, Update};
+use yrs::{Any, Doc, GetString, Map, Out, ReadTxn, StateVector, Transact, Update};
 
 /// The Yjs field the editor's content lives in. Tiptap's collaboration
 /// extension uses this name unless told otherwise.
@@ -27,6 +27,9 @@ pub const FIELD: &str = "default";
 
 /// The largest update accepted in one piece. Images are stored outside the
 /// document, so ordinary edits are far below this.
+/// The Yjs map holding the page setup (millimetres).
+pub const PAGE: &str = "page";
+
 pub const MAX_UPDATE: usize = 4 << 20;
 
 #[derive(thiserror::Error, Debug, Clone, PartialEq)]
@@ -96,8 +99,13 @@ impl TextDoc {
         &self.doc
     }
 
-    /// A new document holding `blocks`.
-    pub fn from_blocks(blocks: Vec<Block>) -> TextDoc {
+    /// A new document holding `blocks`. An empty one still has a paragraph:
+    /// the editor needs one to type into, and if the first keystroke made it,
+    /// undoing that keystroke would take the paragraph away too.
+    pub fn from_blocks(mut blocks: Vec<Block>) -> TextDoc {
+        if blocks.is_empty() {
+            blocks.push(Block::paragraph(vec![]));
+        }
         let text = TextDoc::new();
         let fragment = text.doc.get_or_insert_xml_fragment(FIELD);
         yjs::write(&mut text.doc.transact_mut(), &fragment, 0, blocks);
@@ -123,6 +131,37 @@ impl TextDoc {
 
     pub fn markdown(&self) -> String {
         markdown::blocks_md(&self.blocks())
+    }
+
+    /// The paper and margins, as the editor's page setup dialog left them.
+    pub fn page(&self) -> model::PageSetup {
+        let txn = self.doc.transact();
+        let mut setup = model::PageSetup::default();
+        let Some(map) = txn.get_map(PAGE) else { return setup };
+        let get = |key: &str| match map.get(&txn, key) {
+            Some(Out::Any(Any::Number(n))) => n.as_f64(),
+            _ => None,
+        }
+        .filter(|n| n.is_finite() && *n >= 0.0 && *n < 2000.0);
+        for (key, field) in [("width", &mut setup.width), ("height", &mut setup.height), ("top", &mut setup.top), ("right", &mut setup.right), ("bottom", &mut setup.bottom), ("left", &mut setup.left)] {
+            if let Some(v) = get(key) {
+                *field = v;
+            }
+        }
+        if setup.width < 50.0 || setup.height < 50.0 {
+            return model::PageSetup::default();
+        }
+        setup
+    }
+
+    /// Sets the paper and margins. Only a new document is set this way; the
+    /// editor changes it with Yjs like everything else.
+    pub fn set_page(&self, setup: &model::PageSetup) {
+        let map = self.doc.get_or_insert_map(PAGE);
+        let mut txn = self.doc.transact_mut();
+        for (key, v) in [("width", setup.width), ("height", setup.height), ("top", setup.top), ("right", setup.right), ("bottom", setup.bottom), ("left", setup.left)] {
+            map.insert(&mut txn, key, Any::Number(yrs::Number::Float(v)));
+        }
     }
 
     /// Comment threads, oldest first.

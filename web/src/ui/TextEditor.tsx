@@ -1,16 +1,20 @@
 import { EditorContent, useEditor, useEditorState, type Editor as Tiptap } from "@tiptap/react";
-import { Cloud, CloudOff, Download, FileText, History, LoaderCircle, Lock, MessageSquare } from "lucide-react";
+import { Cloud, CloudOff, FileText, History, LoaderCircle, Lock, MessageSquare } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, apiUrl, credentials } from "../sync";
 import { addThread, newCommentId, watchOpenThreads } from "../text/comments";
 import { extensions } from "../text/extensions";
+import { DEFAULT_PAGE, px, watchPage, writePage, type PageSetup } from "../text/page";
 import { describeReport, takeReport, type Report } from "../text/report";
 import { TextSession, uploadImage } from "../textSync";
 import { initials, TitleInput } from "./Editor";
 import { CommentsPanel } from "./TextComments";
 import { TextHistory } from "./TextHistory";
+import { importFile } from "./importFile";
+import { Dialog, keepFocus, Prompt } from "./kit";
+import { PageSetupDialog, SpacingDialog } from "./TextDialogs";
+import { DocMenuBar, type DocActions } from "./TextMenus";
 import { TextToolbar } from "./TextToolbar";
-import { Dialog, Drop, keepFocus, Prompt } from "./kit";
 
 interface Meta {
   id: string;
@@ -77,7 +81,17 @@ export function TextEditor({ id, onHome, onOpen }: { id: string; onHome: () => v
   return <Writer key={`${id}:${rev ?? "live"}`} session={session} initialName={meta.name} onHome={onHome} onOpen={onOpen} revision={rev} viewRevision={setRev} />;
 }
 
-export type TextDialog = { kind: "link"; href: string } | { kind: "comment"; quote: string } | { kind: "nameVersion" };
+export type TextDialog = { kind: "link"; href: string } | { kind: "comment"; quote: string } | { kind: "nameVersion" } | { kind: "pageSetup" } | { kind: "spacing" };
+
+/** The page as the person last zoomed it; their own, not the document's. */
+function savedZoom(): number {
+  try {
+    const z = Number(localStorage.getItem("pp-doc-zoom"));
+    return z >= 25 && z <= 400 ? z : 100;
+  } catch {
+    return 100;
+  }
+}
 
 function Writer({
   session,
@@ -104,6 +118,17 @@ function Writer({
   const notice = useCallback((text: string) => setToast({ text, n: Date.now() }), []);
   // What a .docx import or export left out; stays until closed.
   const [note, setNote] = useState<string | null>(() => describeReport(takeReport(session.id), "nhập"));
+  const [zoom, setZoomState] = useState(savedZoom);
+  const setZoom = useCallback((z: number) => {
+    setZoomState(z);
+    try {
+      localStorage.setItem("pp-doc-zoom", String(z));
+    } catch {
+      /* not kept */
+    }
+  }, []);
+  const [page, setPage] = useState<PageSetup>(DEFAULT_PAGE);
+  useEffect(() => watchPage(session.doc, setPage), [session]);
 
   const downloadDocx = useCallback(async () => {
     try {
@@ -205,7 +230,8 @@ function Writer({
     if (dialog) hadDialog.current = true;
     else if (hadDialog.current) {
       hadDialog.current = false;
-      if (editor?.isEditable) editor.commands.focus();
+      // Now, not a frame later: keys typed right away belong to the page.
+      if (editor?.isEditable) editor.view.focus();
     }
   }, [dialog, editor]);
 
@@ -253,6 +279,33 @@ function Writer({
     }
   };
 
+  const newDoc = async () => {
+    try {
+      const made = await api<{ id: string }>("/docs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Tài liệu chưa đặt tên", kind: "text" }) });
+      window.open(`/d/${made.id}${location.search}`, "_blank");
+    } catch (e) {
+      notice(String((e as Error).message));
+    }
+  };
+
+  const actions: DocActions | null = editor
+    ? {
+        editor,
+        newDoc: () => void newDoc(),
+        home: onHome,
+        importFile: () => importFile(onOpen, notice),
+        download: (kind) => (kind === "docx" ? void downloadDocx() : (location.href = apiUrl(`/docs/${session.id}/export.${kind}`))),
+        pageSetup: () => setDialog({ kind: "pageSetup" }),
+        history: () => setPanel("history"),
+        comments: () => setPanel("comments"),
+        link: openLink,
+        image: () => fileInput.current?.click(),
+        comment: openComment,
+        zoom,
+        setZoom,
+      }
+    : null;
+
   const peers = [...session.peers.values()];
   const status = session.frozen ? null : session.status === "online" ? (session.pending > 0 ? "saving" : "saved") : session.status;
 
@@ -295,6 +348,7 @@ function Writer({
               </span>
             )}
           </div>
+          {actions && editable && <DocMenuBar actions={actions} onSpacing={() => setDialog({ kind: "spacing" })} />}
         </div>
         <div className="title-side">
           <div className="peers" aria-label="Người đang xem">
@@ -305,21 +359,6 @@ function Writer({
             ))}
             {peers.length > 6 && <span className="avatar more">+{peers.length - 6}</span>}
           </div>
-          <Drop
-            label={
-              <>
-                <Download size={15} /> Tải xuống
-              </>
-            }
-            title="Tải xuống"
-            className="btn"
-            items={[
-              { label: "Word (.docx)", onClick: () => void downloadDocx() },
-              { label: "Markdown (.md)", onClick: () => (location.href = apiUrl(`/docs/${session.id}/export.md`)) },
-              { label: "Trang web (.html)", onClick: () => (location.href = apiUrl(`/docs/${session.id}/export.html`)) },
-              { label: "In hoặc lưu PDF", onClick: () => window.print() },
-            ]}
-          />
           {!session.frozen && (
             <>
               <button type="button" className={`btn${panel === "comments" ? " on" : ""}`} onMouseDown={keepFocus} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
@@ -362,13 +401,19 @@ function Writer({
           </button>
         </div>
       )}
-      {editor && editable && <TextToolbar editor={editor} onLink={openLink} onImage={() => fileInput.current?.click()} onComment={openComment} />}
+      {editor && editable && (
+        <TextToolbar editor={editor} onLink={openLink} onImage={() => fileInput.current?.click()} onComment={openComment} onSpacing={() => setDialog({ kind: "spacing" })} zoom={zoom} setZoom={setZoom} />
+      )}
       <div className="main">
         <div className="doc-scroll" onMouseDown={(e) => e.target === e.currentTarget && editor?.commands.focus("end")}>
-          <div className="doc-page">
+          <div
+            className="doc-page"
+            style={{ width: px(page.width), padding: `${px(page.top)}px ${px(page.right)}px ${px(page.bottom)}px ${px(page.left)}px`, zoom: zoom / 100 }}
+          >
             <EditorContent editor={editor} />
             <OpenComments session={session} />
           </div>
+          <style>{`@page{size:${page.width}mm ${page.height}mm;margin:${page.top}mm ${page.right}mm ${page.bottom}mm ${page.left}mm}`}</style>
         </div>
         {panel === "comments" && editor && (
           <CommentsPanel session={session} editor={editor} me={user.name} active={activeComment} onActive={setActiveComment} onClose={() => setPanel(null)} onAdd={openComment} />
@@ -432,6 +477,8 @@ function Writer({
           }}
         />
       )}
+      {dialog?.kind === "pageSetup" && <PageSetupDialog setup={page} onClose={() => setDialog(null)} onSave={(next) => writePage(session.doc, next)} />}
+      {dialog?.kind === "spacing" && editor && <SpacingDialog editor={editor} onClose={() => setDialog(null)} />}
       {toast && (
         <div className="toast" role="status" key={toast.n}>
           {toast.text}

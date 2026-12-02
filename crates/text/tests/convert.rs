@@ -158,11 +158,44 @@ fn agent_comments() {
 #[test]
 fn html_export_escapes_and_drops_script_links() {
     let doc = TextDoc::from_markdown("<script>x</script>\n\n[a](javascript:alert(1)) **b**\n\n![i](asset:h)");
-    let html = pp_office_text::html::page("T <1>", &doc.blocks(), &|src| src.replace("asset:", "data:image/png;base64,"));
+    let html = pp_office_text::html::page("T <1>", &doc.blocks(), &Default::default(), &|src| src.replace("asset:", "data:image/png;base64,"));
     assert!(!html.contains("<script>"), "{html}");
     assert!(!html.contains("href=\"javascript"), "{html}");
     assert!(html.contains("&lt;script&gt;"), "{html}");
     assert!(html.contains("<strong>b</strong>"));
     assert!(html.contains("src=\"data:image/png;base64,h\""));
     assert!(html.contains("<title>T &lt;1&gt;</title>"));
+}
+
+/// New formatting lives in the Yjs document; Markdown keeps the words only.
+#[test]
+fn formatting_survives_the_yjs_document() {
+    use pp_office_text::model::{Cell, Layout, PageSetup};
+    let styled = Marks { font_family: Some("Georgia".into()), font_size: Some(14), color: Some("#ff0000".into()), subscript: true, ..Marks::default() };
+    let blocks = vec![
+        Block::Heading { level: 2, align: None, layout: Layout { space_before: Some(0.0), ..Layout::default() }, inlines: vec![Inline::Text("T".into(), Marks::default())] },
+        Block::Paragraph { align: None, layout: Layout { line_height: Some(2.0), space_before: None, space_after: Some(10.5), indent: Some(72.0) }, inlines: vec![Inline::Text("x".into(), styled)] },
+        Block::PageBreak,
+        Block::Image { src: "asset:h".into(), alt: None, title: None, width: Some(300), height: Some(200) },
+        Block::Table { rows: vec![vec![Cell::new(false, vec![Block::paragraph(vec![Inline::Text("c".into(), Marks::default())])])]], borderless: true },
+        Block::paragraph(vec![]),
+    ];
+    let doc = TextDoc::from_blocks(blocks.clone());
+    assert_eq!(doc.blocks(), blocks);
+    let setup = PageSetup { width: 216.0, height: 279.0, ..PageSetup::default() };
+    doc.set_page(&setup);
+    assert_eq!(TextDoc::from_snapshot(&doc.snapshot()).unwrap().page(), setup);
+    assert_eq!(TextDoc::new().page(), PageSetup::default());
+    let md = doc.markdown();
+    assert!(md.contains("<!-- page break -->") && md.contains("<sub>x</sub>"), "{md}");
+    assert_eq!(TextDoc::from_markdown(&md).blocks()[2], Block::PageBreak);
+}
+
+/// A new, empty document has a paragraph already, so undoing the first words
+/// typed into it leaves one empty paragraph rather than none.
+#[test]
+fn an_empty_document_has_a_paragraph() {
+    let doc = TextDoc::from_markdown("");
+    assert_eq!(doc.blocks(), vec![Block::paragraph(vec![])]);
+    assert_eq!(doc.markdown(), "");
 }
