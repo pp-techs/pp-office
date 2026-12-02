@@ -23,6 +23,8 @@ test("new text looks like Google Docs: Arial 11pt, lines at 1.15, headings by sh
   await expect(p).toHaveCSS("font-family", /^Arial/);
   await expect(p).toHaveCSS("font-size", "14.6667px");
   await expect(p).toHaveCSS("margin-bottom", "0px");
+  // 1.15 lines of Arial's own line height, not 1.15 times the size.
+  expect(parseFloat(await p.evaluate((el) => getComputedStyle(el).lineHeight))).toBeCloseTo(14.6667 * 1.15 * 1.15, 1);
   await a.keyboard.press("ControlOrMeta+Alt+2");
   await expect(body(a).locator("h2")).toHaveText("Tiêu đề");
   await expect(a.getByRole("button", { name: "Kiểu đoạn" })).toHaveText("Tiêu đề 2");
@@ -82,7 +84,7 @@ test("line spacing, space around paragraphs and indentation", async ({ browser, 
   const p = body(a).locator("p").first();
   await a.getByRole("button", { name: "Giãn dòng và đoạn" }).click();
   await a.getByRole("menuitem", { name: "Gấp đôi" }).click();
-  await expect(p).toHaveCSS("line-height", "29.3333px");
+  await expect(p).toHaveCSS("line-height", "33.7333px");
   await a.getByRole("button", { name: "Giãn dòng và đoạn" }).click();
   await a.getByRole("menuitem", { name: "Thêm khoảng trắng trước đoạn" }).click();
   await expect(p).toHaveCSS("margin-top", "13.3333px");
@@ -98,8 +100,8 @@ test("line spacing, space around paragraphs and indentation", async ({ browser, 
   await dialog.getByLabel("Giãn dòng (lần)").fill("1,5");
   await dialog.getByRole("button", { name: "Áp dụng" }).click();
   await expect(p).toHaveCSS("margin-bottom", "8px");
-  await expect(p).toHaveCSS("line-height", "22px");
-  expect(await html(a, id)).toContain('style="line-height:1.5;margin-top:10pt;margin-bottom:6pt;margin-left:36pt;"');
+  await expect(p).toHaveCSS("line-height", "25.3px");
+  expect(await html(a, id)).toContain('style="line-height:1.725;margin-top:10pt;margin-bottom:6pt;margin-left:36pt;"');
   await expect(body(a)).toBeFocused();
 });
 

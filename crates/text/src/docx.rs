@@ -586,6 +586,8 @@ struct StyleInfo {
     /// The font and size (points) the style gives its text.
     font: Option<String>,
     size: Option<u32>,
+    /// The text colour the style gives (`#rrggbb`).
+    color: Option<String>,
 }
 
 /// The theme's body and heading fonts, which `asciiTheme` points at.
@@ -832,9 +834,8 @@ impl<'a> Reader<'a> {
             }
         }
         if let Some(h) = rpr.and_then(|r| child(r, "highlight")).and_then(|h| wattr(h, "val")) {
-            if h != "none" {
-                m.highlight = Some(highlight_hex(h).to_string());
-            }
+            // White on a white page, "none" and names Word does not know mark nothing.
+            m.highlight = highlight_hex(h).map(str::to_string);
         } else if let Some(fill) = rpr.and_then(|r| child(r, "shd")).and_then(|s| wattr(s, "fill")) {
             if fill != "auto" && fill.len() == 6 && !fill.eq_ignore_ascii_case("FFFFFF") {
                 m.highlight = Some(format!("#{}", fill.to_ascii_lowercase()));
@@ -853,9 +854,6 @@ impl<'a> Reader<'a> {
         // What the editor shows anyway is left unsaid.
         if m.code || m.font_family.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("arial")) {
             m.font_family = None;
-        }
-        if m.font_size == Some(11) {
-            m.font_size = None;
         }
         match rpr.and_then(|r| child(r, "vertAlign")).and_then(|v| wattr(v, "val")) {
             Some("superscript") => m.superscript = true,
@@ -994,37 +992,33 @@ impl<'a> Reader<'a> {
                 list = None;
             }
         }
-        // Run formatting a paragraph style gives (a strong style, say).
+        // Run formatting the paragraph's style gives, else the document's:
+        // a heading looks as it did in Word, not as the editor's headings do,
+        // as Google Docs imports it.
         let mut style_marks = Marks::default();
-        if let Some(style) = style {
-            for s in self.style_chain(style) {
-                style_marks.bold |= s.bold && !matches!(kind, ParaKind::Heading(_));
-                style_marks.italic |= s.italic && kind != ParaKind::Quote && !matches!(kind, ParaKind::Heading(_));
-            }
-        }
-        // The font and size of the paragraph's style, else the document's.
-        // Headings keep the editor's look, as with spacing.
-        if !matches!(kind, ParaKind::Heading(_) | ParaKind::Code) {
+        if kind != ParaKind::Code {
             let chain = style.or(self.default_para.as_deref()).map(|st| self.style_chain(st)).unwrap_or_default();
+            for s in &chain {
+                style_marks.bold |= s.bold;
+                style_marks.italic |= s.italic && kind != ParaKind::Quote;
+            }
             style_marks.font_family = chain.iter().find_map(|s| s.font.clone()).or(self.base_font.clone());
             style_marks.font_size = chain.iter().find_map(|s| s.size).or(self.base_size);
+            style_marks.color = chain.iter().find_map(|s| s.color.clone());
         }
         let rule = ppr.and_then(|x| child(x, "pBdr")).and_then(|b| child(b, "bottom")).is_some();
         // Spacing: the paragraph's own, else its style's, else the document's.
-        // A heading keeps only its own: the editor gives headings their look.
         let own = Spacing::read(ppr);
-        let spacing = if matches!(kind, ParaKind::Heading(_)) {
-            own
-        } else {
-            let from_style = style.or(self.default_para.as_deref()).map(|st| self.style_chain(st).iter().fold(Spacing::default(), |acc, s| acc.or(s.spacing))).unwrap_or_default();
-            own.or(from_style).or(self.defaults)
-        };
+        let from_style = style.or(self.default_para.as_deref()).map(|st| self.style_chain(st).iter().fold(Spacing::default(), |acc, s| acc.or(s.spacing))).unwrap_or_default();
+        let spacing = own.or(from_style).or(self.defaults);
         let indent = ppr.and_then(|x| child(x, "ind")).and_then(|i| wattr(i, "left").or(wattr(i, "start"))).and_then(|v| v.parse::<f64>().ok()).map(|v| v / 20.0).filter(|v| *v > 0.0 && list.is_none());
-        // What the editor does anyway is left unsaid.
+        // What the editor does anyway is left unsaid. A heading's space is
+        // kept even when nothing: the editor's headings have some.
+        let heading = matches!(kind, ParaKind::Heading(_));
         let layout = Layout {
             line_height: spacing.line.filter(|v| (v - 1.15).abs() > 0.001),
-            space_before: spacing.before.filter(|v| *v != 0.0),
-            space_after: spacing.after.filter(|v| *v != 0.0),
+            space_before: spacing.before.filter(|v| heading || *v != 0.0),
+            space_after: spacing.after.filter(|v| heading || *v != 0.0),
             indent,
         };
         let page_before = ppr.and_then(|x| child(x, "pageBreakBefore")).is_some_and(|n| !matches!(wattr(n, "val"), Some("0" | "false")));
@@ -1033,6 +1027,22 @@ impl<'a> Reader<'a> {
         let mut out = Para { kind, align, layout, page_before, page_after, list, inlines: vec![], images: vec![], rule };
         let mut in_field = false;
         self.runs(p, &style_marks, &mut out, &mut in_field);
+        // The size and colour the editor gives this kind of paragraph anyway
+        // are left unsaid.
+        let (size, colors): (u32, &[&str]) = match kind {
+            ParaKind::Heading(l) => (HEADING_SIZES[(l.clamp(1, 6) - 1) as usize], &[]),
+            _ => (11, &["#000000"]),
+        };
+        for i in out.inlines.iter_mut() {
+            if let Inline::Text(_, m) = i {
+                if m.font_size == Some(size) {
+                    m.font_size = None;
+                }
+                if m.color.as_deref().is_some_and(|c| colors.contains(&c)) {
+                    m.color = None;
+                }
+            }
+        }
         if kind == ParaKind::Code {
             for i in out.inlines.iter_mut() {
                 if let Inline::Text(_, m) = i {
@@ -1164,8 +1174,11 @@ fn page_setup(sect: Node) -> Option<PageSetup> {
     (setup.width > 50.0 && setup.height > 50.0).then_some(setup)
 }
 
-fn highlight_hex(name: &str) -> &'static str {
-    match name {
+/// The editor's heading sizes in points, H1 first (`web/src/text/format.ts`).
+const HEADING_SIZES: [u32; 6] = [20, 16, 14, 12, 11, 11];
+
+fn highlight_hex(name: &str) -> Option<&'static str> {
+    Some(match name {
         "yellow" => "#ffff00",
         "green" => "#00ff00",
         "cyan" => "#00ffff",
@@ -1181,8 +1194,8 @@ fn highlight_hex(name: &str) -> &'static str {
         "darkGray" => "#808080",
         "lightGray" => "#c0c0c0",
         "black" => "#000000",
-        _ => "#ffff00",
-    }
+        _ => return None,
+    })
 }
 
 const TASK_MARKS: [(&str, bool); 4] = [("☐", false), ("☑", true), ("☒", true), ("✓", true)];
@@ -1355,6 +1368,7 @@ pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, Str
                     spacing: Spacing::read(child(s, "pPr")),
                     borders,
                     font: theme.font(rpr),
+                    color: rpr.and_then(|r| child(r, "color")).and_then(|c| wattr(c, "val")).filter(|c| c.len() == 6 && *c != "auto").map(|c| format!("#{}", c.to_ascii_lowercase())),
                     size: size_of(rpr),
                 },
             );

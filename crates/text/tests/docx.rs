@@ -287,12 +287,14 @@ fn reads_fonts_from_styles_and_theme() {
 <w:p><w:r><w:t>thường</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Arial"/><w:sz w:val="22"/></w:rPr><w:t>arial</w:t></w:r></w:p>
 <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Đầu</w:t></w:r></w:p>
 <w:p><w:pPr><w:pStyle w:val="Note"/></w:pPr><w:r><w:t>ghi chú</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:spacing w:before="240" w:after="0"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/><w:highlight w:val="white"/></w:rPr><w:t>ĐIỀU 1</w:t></w:r></w:p>
 </w:body></w:document>"#;
     let styles = r#"<?xml version="1.0"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
 <w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/><w:sz w:val="24"/></w:rPr></w:rPrDefault></w:docDefaults>
 <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="26"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:rPr><w:sz w:val="32"/></w:rPr></w:style>
 <w:style w:type="paragraph" w:styleId="Note"><w:name w:val="Note"/></w:style>
+<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:rPr><w:i/><w:color w:val="1F3864"/></w:rPr></w:style>
 </w:styles>"#;
     let theme = r#"<?xml version="1.0"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:fontScheme><a:majorFont><a:latin typeface="Cambria"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#;
     let bytes = package(&[("word/document.xml", document), ("word/styles.xml", styles), ("word/theme/theme1.xml", theme)], &[]);
@@ -306,7 +308,13 @@ fn reads_fonts_from_styles_and_theme() {
     };
     let times = (Some("Times New Roman".to_string()), Some(13));
     assert_eq!(marks(&blocks[0]), vec![times.clone(), (None, None)]);
-    assert_eq!(marks(&blocks[1]), vec![(None, None)]);
+    // A heading looks as its Word style says, as in Google Docs.
+    assert_eq!(marks(&blocks[1]), vec![(Some("Times New Roman".to_string()), Some(16))]);
     // A style that says nothing falls back to the document's defaults: the theme's body font.
     assert_eq!(marks(&blocks[2]), vec![(Some("Calibri".to_string()), Some(12))]);
+    // A small heading stays small; white highlight is none; no space after stays none.
+    let Block::Heading { level: 2, layout, inlines, .. } = &blocks[3] else { panic!("{blocks:?}") };
+    let Inline::Text(_, m) = &inlines[0] else { panic!() };
+    assert_eq!((m.font_size, m.bold, m.italic, m.highlight.as_deref(), m.color.as_deref()), (Some(11), true, true, None, Some("#1f3864")));
+    assert_eq!((layout.space_before, layout.space_after), (Some(12.0), Some(0.0)));
 }

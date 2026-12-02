@@ -36,6 +36,9 @@ export const DEFAULT_LINE_HEIGHT = 1.15;
 /** Each heading's default size in points, H1 first. */
 export const HEADING_SIZES = [20, 16, 14, 12, 11, 11];
 export const INDENT_STEP = 36;
+/** Line spacing counts in the font's own line height, about 1.15 em, as in
+ * Word and Google Docs; CSS counts in the font size. */
+export const LINE_FACTOR = 1.15;
 
 export const FONTS = ["Arial", "Times New Roman", "Calibri", "Cambria", "Georgia", "Verdana", "Tahoma", "Roboto", "Courier New", "Comic Sans MS"];
 export const SIZES = [8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48, 60, 72, 96];
@@ -91,9 +94,10 @@ export const ParagraphLayout = Extension.create({
             default: null,
             parseHTML: (el) => {
               const v = el.style.lineHeight;
-              return v && !v.endsWith("px") && !v.endsWith("%") ? num(v) : null;
+              const n = v && !v.endsWith("px") && !v.endsWith("%") ? num(v) : null;
+              return n ? Math.round((n / LINE_FACTOR) * 100) / 100 : null;
             },
-            renderHTML: (a) => (a.lineHeight ? { style: `line-height: ${a.lineHeight}` } : {}),
+            renderHTML: (a) => (a.lineHeight ? { style: `line-height: ${Math.round(a.lineHeight * LINE_FACTOR * 1000) / 1000}` } : {}),
           },
           spaceBefore: {
             default: null,

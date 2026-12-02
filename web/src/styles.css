@@ -1512,7 +1512,9 @@ kbd {
   min-height: 60vh;
   font-family: Arial, Helvetica, sans-serif;
   font-size: 11pt;
-  line-height: 1.15;
+  /* "1.15 lines" as Word and Google Docs mean it: 1.15 times the font's own
+     line height, which is about 1.15 em (LINE_FACTOR in format.ts). */
+  line-height: 1.3225;
   color: #000;
   word-wrap: break-word;
   white-space: pre-wrap;
@@ -1531,7 +1533,7 @@ kbd {
 .doc-body h5,
 .doc-body h6 {
   font-weight: 400;
-  line-height: 1.15;
+  line-height: 1.3225;
 }
 
 .doc-body h1 {
@@ -1610,9 +1612,10 @@ kbd {
   margin: 1.2em 0;
 }
 
+/* Text half an inch in, bullet in between, as in Google Docs and Word. */
 .doc-body ul,
 .doc-body ol {
-  padding-left: 1.6em;
+  padding-left: 48px;
   margin: 0;
 }
 

@@ -73,13 +73,21 @@ fn inlines(v: &[Inline]) -> String {
 }
 
 /// The `style` attribute of a paragraph or heading.
+/// Word's and Google Docs' line spacing is a multiple of the font's own line
+/// height, about 1.15 em for Arial and Times New Roman; CSS's is of the size.
+pub const LINE_FACTOR: f64 = 1.15;
+
+fn css_line(v: f64) -> f64 {
+    (v * LINE_FACTOR * 1000.0).round() / 1000.0
+}
+
 fn para_style(a: &Option<String>, l: &Layout) -> String {
     let mut s = String::new();
     if let Some(a @ ("center" | "right" | "justify")) = a.as_deref() {
         s.push_str(&format!("text-align:{a};"));
     }
     if let Some(v) = l.line_height {
-        s.push_str(&format!("line-height:{v};"));
+        s.push_str(&format!("line-height:{};", css_line(v)));
     }
     if let Some(v) = l.space_before {
         s.push_str(&format!("margin-top:{v}pt;"));
@@ -157,7 +165,7 @@ pub fn blocks(v: &[Block], image: &dyn Fn(&str) -> String) -> String {
 
 pub fn page(title: &str, v: &[Block], setup: &PageSetup, image: &dyn Fn(&str) -> String) -> String {
     format!(
-        "<!doctype html>\n<html lang=\"vi\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\nbody{{max-width:800px;margin:40px auto;padding:0 16px;font:11pt/1.15 Arial,Helvetica,sans-serif;color:#000}}\np{{margin:0}}\nh1,h2,h3,h4,h5,h6{{font-weight:400;line-height:1.15}}h1{{font-size:20pt;margin:20pt 0 6pt}}h2{{font-size:16pt;margin:18pt 0 6pt}}h3{{font-size:14pt;margin:16pt 0 4pt;color:#434343}}h4{{font-size:12pt;margin:14pt 0 4pt;color:#666}}h5{{font-size:11pt;margin:12pt 0 4pt;color:#666}}h6{{font-size:11pt;margin:12pt 0 4pt;color:#666;font-style:italic}}\nimg{{max-width:100%;height:auto}}\ntable{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #bbb;padding:5px 8px;vertical-align:top}}th{{background:#f1f3f2;text-align:left}}\nblockquote{{margin:0;padding-left:14px;border-left:3px solid #ccc;color:#555}}\npre{{background:#f4f6f5;padding:10px 14px;white-space:pre-wrap}}ul.tasks{{list-style:none;padding-left:.2em}}\ntable.borderless td,table.borderless th{{border:none}}p{{white-space:pre-wrap;tab-size:48px}}\n.page-break{{break-after:page}}\n@page{{size:{}mm {}mm;margin:{}mm {}mm {}mm {}mm}}\n@media print{{body{{max-width:none;margin:0;padding:0}}}}\n</style>\n</head>\n<body>\n{}</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"vi\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\nbody{{max-width:800px;margin:40px auto;padding:0 16px;font:11pt/1.323 Arial,Helvetica,sans-serif;color:#000}}\np{{margin:0}}\nh1,h2,h3,h4,h5,h6{{font-weight:400;line-height:1.323}}h1{{font-size:20pt;margin:20pt 0 6pt}}h2{{font-size:16pt;margin:18pt 0 6pt}}h3{{font-size:14pt;margin:16pt 0 4pt;color:#434343}}h4{{font-size:12pt;margin:14pt 0 4pt;color:#666}}h5{{font-size:11pt;margin:12pt 0 4pt;color:#666}}h6{{font-size:11pt;margin:12pt 0 4pt;color:#666;font-style:italic}}\nimg{{max-width:100%;height:auto}}\ntable{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #bbb;padding:5px 8px;vertical-align:top}}th{{background:#f1f3f2;text-align:left}}\nblockquote{{margin:0;padding-left:14px;border-left:3px solid #ccc;color:#555}}\npre{{background:#f4f6f5;padding:10px 14px;white-space:pre-wrap}}ul.tasks{{list-style:none;padding-left:.2em}}\ntable.borderless td,table.borderless th{{border:none}}p{{white-space:pre-wrap;tab-size:48px}}\n.page-break{{break-after:page}}\n@page{{size:{}mm {}mm;margin:{}mm {}mm {}mm {}mm}}\n@media print{{body{{max-width:none;margin:0;padding:0}}}}\n</style>\n</head>\n<body>\n{}</body>\n</html>\n",
         esc(title),
         setup.width,
         setup.height,
