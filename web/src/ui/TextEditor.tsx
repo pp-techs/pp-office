@@ -2,7 +2,7 @@ import { EditorContent, useEditor, useEditorState, type Editor as Tiptap } from 
 import { Cloud, CloudOff, Download, FileText, History, LoaderCircle, Lock, MessageSquare } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, apiUrl, credentials } from "../sync";
-import { addThread, newCommentId } from "../text/comments";
+import { addThread, newCommentId, watchOpenThreads } from "../text/comments";
 import { extensions } from "../text/extensions";
 import { describeReport, takeReport, type Report } from "../text/report";
 import { TextSession, uploadImage } from "../textSync";
@@ -16,6 +16,17 @@ interface Meta {
   id: string;
   name: string;
   kind: string;
+}
+
+/** Marks the text of open comment threads; resolved and deleted ones show as plain text. */
+function OpenComments({ session }: { session: TextSession }) {
+  const [ids, setIds] = useState<string[]>([]);
+  useEffect(() => watchOpenThreads(session.doc, setIds), [session]);
+  if (!ids.length) return null;
+  const sel = (extra: string) => ids.map((id) => `.doc-body .comment-mark${extra}[data-comment="${CSS.escape(id)}"]`).join(",");
+  return (
+    <style>{`${sel("")}{background:var(--comment);border-bottom-color:#e7c24a}${sel(".active")}{background:var(--comment-active)}`}</style>
+  );
 }
 
 export function TextEditor({ id, onHome, onOpen }: { id: string; onHome: () => void; onOpen: (id: string) => void }) {
@@ -188,6 +199,16 @@ function Writer({
   );
   editorRef.current = editor;
 
+  // A closed dialog hands the caret back to the page, where it was.
+  const hadDialog = useRef(false);
+  useEffect(() => {
+    if (dialog) hadDialog.current = true;
+    else if (hadDialog.current) {
+      hadDialog.current = false;
+      if (editor?.isEditable) editor.commands.focus();
+    }
+  }, [dialog, editor]);
+
   const state = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
@@ -346,6 +367,7 @@ function Writer({
         <div className="doc-scroll" onMouseDown={(e) => e.target === e.currentTarget && editor?.commands.focus("end")}>
           <div className="doc-page">
             <EditorContent editor={editor} />
+            <OpenComments session={session} />
           </div>
         </div>
         {panel === "comments" && editor && (
@@ -450,7 +472,7 @@ function LinkPrompt({ href, onSubmit, onClose }: { href: string; onSubmit: (href
     >
       <label className="field">
         <span>Địa chỉ</span>
-        <input autoFocus value={value} placeholder="https://…" onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} />
+        <input autoFocus value={value} placeholder="https://…" onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), submit())} />
       </label>
     </Dialog>
   );
@@ -482,7 +504,7 @@ function CommentPrompt({ quote, onSubmit, onClose }: { quote: string; onSubmit: 
       <blockquote className="comment-quote">{quote.length > 200 ? quote.slice(0, 200) + "…" : quote}</blockquote>
       <label className="field">
         <span>Nhận xét</span>
-        <textarea autoFocus rows={4} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && submit()} />
+        <textarea autoFocus rows={4} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), submit())} />
       </label>
     </Dialog>
   );

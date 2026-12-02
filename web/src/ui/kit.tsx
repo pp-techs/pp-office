@@ -309,7 +309,7 @@ export function Prompt({ title, label, initial, onSubmit, onClose, action = "Lư
     >
       <label className="field">
         <span>{label}</span>
-        <input autoFocus value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} onFocus={(e) => e.target.select()} />
+        <input autoFocus value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), submit())} onFocus={(e) => e.target.select()} />
       </label>
     </Dialog>
   );

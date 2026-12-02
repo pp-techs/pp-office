@@ -7,6 +7,7 @@ import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import Highlight from "@tiptap/extension-highlight";
 import Image from "@tiptap/extension-image";
+import Link from "@tiptap/extension-link";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import TextAlign from "@tiptap/extension-text-align";
@@ -14,6 +15,7 @@ import { Color, TextStyle } from "@tiptap/extension-text-style";
 import { CharacterCount, Placeholder } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
 import { FIELD, imageUrl, type TextSession } from "../textSync";
+import { DocKeys, TRAILING_NOT_NEEDED } from "./keys";
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
@@ -85,9 +87,14 @@ export function extensions(session: TextSession, user: { name: string; color: st
     StarterKit.configure({
       // Collaboration brings its own undo, which only undoes this person's edits.
       undoRedo: false,
-      link: { openOnClick: false, autolink: true, defaultProtocol: "https" },
+      link: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
+      // An empty paragraph to type into only after blocks the caret cannot leave.
+      trailingNode: { node: "paragraph", notAfter: TRAILING_NOT_NEEDED },
     }),
+    // Typing right after a link does not extend it, as in Google Docs.
+    Link.extend({ inclusive: () => false }).configure({ openOnClick: false, autolink: true, defaultProtocol: "https" }),
+    DocKeys,
     TextStyle,
     Color,
     Highlight.configure({ multicolor: true }),

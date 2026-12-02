@@ -46,6 +46,15 @@ export function readThreads(doc: Y.Doc): Thread[] {
   return out;
 }
 
+/** Ids of threads that are not resolved, kept current. */
+export function watchOpenThreads(doc: Y.Doc, onChange: (ids: string[]) => void): () => void {
+  const map = commentsOf(doc);
+  const emit = () => onChange(readThreads(doc).filter((t) => !t.resolved).map((t) => t.id));
+  map.observeDeep(emit);
+  emit();
+  return () => map.unobserveDeep(emit);
+}
+
 export function addThread(doc: Y.Doc, id: string, quote: string, author: string, text: string) {
   doc.transact(() => {
     const t = new Y.Map<unknown>();

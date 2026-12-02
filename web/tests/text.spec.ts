@@ -1,22 +1,5 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
-
-async function newDoc(page: Page, name = "Tài liệu thử"): Promise<string> {
-  const res = await page.request.post("/api/docs", { data: { name, kind: "text" } });
-  expect(res.ok()).toBeTruthy();
-  return (await res.json()).id;
-}
-
-async function open(browser: Browser, id: string, user: string): Promise<Page> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.goto(`/d/${id}?user=${encodeURIComponent(user)}`);
-  await expect(page.locator(".doc-body")).toBeVisible();
-  await expect(page.locator(".save-state")).toContainText("Đã lưu");
-  return page;
-}
-
-const body = (p: Page) => p.locator(".doc-body");
-const saved = (p: Page) => expect(p.locator(".save-state")).toContainText("Đã lưu");
+import { expect, test } from "@playwright/test";
+import { body, newDoc, open, saved } from "./docs";
 
 test("two people edit one document and see each other", async ({ browser, page }) => {
   const id = await newDoc(page);

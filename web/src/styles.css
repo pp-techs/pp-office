@@ -1503,6 +1503,8 @@ kbd {
   color: #1b1b1b;
   word-wrap: break-word;
   white-space: pre-wrap;
+  /* A tab is half an inch, as in Google Docs and Word. */
+  tab-size: 48px;
 }
 
 .doc-body > * + * {
@@ -1669,13 +1671,9 @@ kbd {
   pointer-events: none;
 }
 
-.comment-mark {
-  background: var(--comment);
-  border-bottom: 2px solid #e7c24a;
-}
-
-.comment-mark.active {
-  background: var(--comment-active);
+/* Only text of an open thread is marked: OpenComments writes the selectors. */
+.doc-body .comment-mark {
+  border-bottom: 2px solid transparent;
 }
 
 .collaboration-carets__caret {

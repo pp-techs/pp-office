@@ -28,6 +28,7 @@ import {
   Underline,
   Undo2,
 } from "lucide-react";
+import { clearFormatting } from "../text/keys";
 import { Btn, ColorGrid, Drop, type MenuItem } from "./kit";
 
 const STYLES: { label: string; level: number }[] = [
@@ -148,7 +149,7 @@ export function TextToolbar({ editor, onLink, onImage, onComment }: { editor: Ed
       {s.table ? (
         <Drop label={<Table size={17} />} title="Bảng" className="on" items={tableItems} />
       ) : (
-        <Btn icon={<Table size={17} />} title="Chèn bảng" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} />
+        <Btn icon={<Table size={17} />} title="Chèn bảng" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run()} />
       )}
       <span className="tb-sep" />
       <Btn icon={<AlignLeft size={17} />} title="Căn trái" active={s.align === "left"} onClick={() => c().setTextAlign("left").run()} />
@@ -175,7 +176,7 @@ export function TextToolbar({ editor, onLink, onImage, onComment }: { editor: Ed
       <Btn icon={<Quote size={17} />} title="Trích dẫn" active={s.quote} onClick={() => c().toggleBlockquote().run()} />
       <Btn icon={<SquareCode size={17} />} title="Khối mã" active={s.codeBlock} onClick={() => c().toggleCodeBlock().run()} />
       <Btn icon={<Minus size={17} />} title="Đường kẻ ngang" onClick={() => c().setHorizontalRule().run()} />
-      <Btn icon={<RemoveFormatting size={17} />} title="Xoá định dạng" onClick={() => c().unsetAllMarks().clearNodes().run()} />
+      <Btn icon={<RemoveFormatting size={17} />} title="Xoá định dạng" onClick={() => clearFormatting(editor)} />
     </div>
   );
 }
