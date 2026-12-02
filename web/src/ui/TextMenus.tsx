@@ -242,6 +242,14 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
             { label: "Chỉ số trên", hint: `${K}.`, checked: e.isActive("superscript"), onClick: () => c().toggleSuperscript().run() },
             { label: "Chỉ số dưới", hint: `${K},`, checked: e.isActive("subscript"), onClick: () => c().toggleSubscript().run() },
             { label: "Mã trong dòng", hint: `${K}E`, checked: e.isActive("code"), onClick: () => c().toggleCode().run() },
+            {
+              label: "Viết hoa",
+              children: [
+                { label: "chữ thường", onClick: () => c().setTextCase("lower").run() },
+                { label: "CHỮ HOA", onClick: () => c().setTextCase("upper").run() },
+                { label: "Viết Hoa Chữ Đầu", onClick: () => c().setTextCase("title").run() },
+              ],
+            },
             "sep",
             { label: "Tăng cỡ chữ", hint: `${K}${SHIFT}.`, onClick: () => stepSize(e, 1) },
             { label: "Giảm cỡ chữ", hint: `${K}${SHIFT},`, onClick: () => stepSize(e, -1) },

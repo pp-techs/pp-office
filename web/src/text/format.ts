@@ -33,6 +33,10 @@ declare module "@tiptap/core" {
     pageBreak: {
       setPageBreak: () => ReturnType;
     };
+    textCase: {
+      /** Google Docs' Định dạng › Văn bản › Viết hoa, on the selected text. */
+      setTextCase: (kind: TextCase) => ReturnType;
+    };
     borderlessTable: {
       toggleTableBorders: () => ReturnType;
       /** Lines of the table at the caret: width in points (0 draws none) and colour; null goes back to 1pt black. */
@@ -467,6 +471,56 @@ export function stepSize(editor: Editor, dir: 1 | -1) {
   const next = dir > 0 ? (SIZES.find((s) => s > now) ?? now + 10) : ([...SIZES].reverse().find((s) => s < now) ?? Math.max(1, now - 1));
   return setSize(editor, next);
 }
+
+export type TextCase = "upper" | "lower" | "title";
+
+const LETTER = /[\p{L}\p{N}]/u;
+
+/** Changes the case of the selected text, each piece keeping its formatting. */
+export const TextCaseCommand = Extension.create({
+  name: "textCase",
+  addCommands() {
+    return {
+      setTextCase:
+        (kind) =>
+        ({ state, tr, dispatch }) => {
+          const { from, to, empty } = state.selection;
+          if (empty) return false;
+          const change = (text: string, before: string) => {
+            if (kind === "upper") return text.toLocaleUpperCase("vi");
+            if (kind === "lower") return text.toLocaleLowerCase("vi");
+            let prev = before;
+            let out = "";
+            for (const ch of text) {
+              out += LETTER.test(prev) ? ch.toLocaleLowerCase("vi") : ch.toLocaleUpperCase("vi");
+              prev = ch;
+            }
+            return out;
+          };
+          const pieces: { from: number; to: number; text: string; node: PMNode }[] = [];
+          state.doc.nodesBetween(from, to, (node, pos) => {
+            if (!node.isText) return true;
+            const start = Math.max(from, pos);
+            const end = Math.min(to, pos + node.nodeSize);
+            const $start = state.doc.resolve(start);
+            // A word goes on from the text just before, within the paragraph.
+            const before = start > $start.start() ? state.doc.textBetween(start - 1, start, " ", " ") : " ";
+            const text = node.text!.slice(start - pos, end - pos);
+            const next = change(text, before);
+            if (next !== text) pieces.push({ from: start, to: end, text: next, node });
+            return false;
+          });
+          if (!pieces.length) return false;
+          if (dispatch) {
+            for (const p of pieces.reverse()) tr.replaceWith(p.from, p.to, state.schema.text(p.text, p.node.marks));
+            tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(from, -1), tr.mapping.map(to, 1)));
+            dispatch(tr);
+          }
+          return true;
+        },
+    };
+  },
+});
 
 export const FormatKeys = Extension.create({
   name: "formatKeys",
