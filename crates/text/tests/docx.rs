@@ -163,7 +163,7 @@ fn reads_what_word_writes() {
 
 ## Phần một
 
-**Đậm** <mark>đỏ</mark> [liên kết](https://example.com/) thêm trang 7
+**Đậm** <mark>đỏ</mark> [liên kết](https://example.com/) thêm trang 
 
 - Chấm
   - Con
@@ -192,12 +192,14 @@ Trong khung
     let Block::Paragraph { inlines, .. } = &blocks[2] else { panic!() };
     let Inline::Text(_, red) = &inlines[1] else { panic!() };
     assert_eq!((red.color.as_deref(), red.highlight.as_deref()), (Some("#ff0000"), Some("#ffff00")));
+    // The page number field stays a field.
+    assert_eq!(inlines.last(), Some(&Inline::PageNumber));
     let Some(Block::Table { rows, .. }) = blocks.iter().find(|b| matches!(b, Block::Table { .. })) else { panic!() };
     assert_eq!((rows[0][0].colspan, rows[1][0].rowspan, rows[2].len()), (2, 2, 1));
     assert!(matches!(&blocks[3], Block::List { kind: ListKind::Bullet, .. }));
     let kinds: Vec<&String> = report.0.keys().collect();
     assert!(blocks.contains(&Block::PageBreak));
-    for what in ["footnotes", "equations", "page headers", "tracked deletions (left out)"] {
+    for what in ["footnotes", "equations", "tracked deletions (left out)"] {
         assert!(report.0.contains_key(what), "{what} not in {kinds:?}");
     }
 }
@@ -233,7 +235,7 @@ fn formatting_survives_docx() {
         Block::Table { rows: vec![vec![cell("a"), cell("b")]], look: TableLook { borderless: true, ..TableLook::default() } },
         Block::paragraph(vec![Inline::Text("cuối".into(), Marks::default())]),
     ];
-    let setup = PageSetup { width: 297.0, height: 210.0, top: 20.0, right: 15.0, bottom: 20.0, left: 30.0, color: Some("#d9ead3".into()) };
+    let setup = PageSetup { width: 297.0, height: 210.0, top: 20.0, right: 15.0, bottom: 20.0, left: 30.0, color: Some("#d9ead3".into()), ..PageSetup::default() };
     let (bytes, report) = docx::export("f", &blocks, &setup, &images).unwrap();
     assert!(report.is_empty(), "{report:?}");
     if let Ok(dir) = std::env::var("PP_DOCX_OUT") {
@@ -399,4 +401,46 @@ fn a_table_of_contents_survives_docx() {
     assert_eq!(back[0], Block::Toc);
     assert_eq!(pp_office_text::model::headings(&back), vec![(1, "Mở đầu".to_string()), (2, "Chi tiết".to_string())]);
     assert_eq!(back.len(), 3);
+}
+
+/// Headers and footers go to Word with a PAGE field for the page number, and
+/// come back from it.
+#[test]
+fn headers_and_footers_survive_docx() {
+    let para = |align: &str, inlines| Block::Paragraph { align: Some(align.into()), layout: Layout::default(), inlines };
+    let setup = PageSetup {
+        header: vec![para("right", vec![Inline::Text("Công ty PP".into(), Marks { bold: true, ..Marks::default() })])],
+        footer: vec![para("center", vec![Inline::Text("Trang ".into(), Marks::default()), Inline::PageNumber])],
+        ..PageSetup::default()
+    };
+    let blocks = vec![Block::paragraph(vec![Inline::Text("Nội dung".into(), Marks::default())])];
+    let (bytes, report) = docx::export("f", &blocks, &setup, &images).unwrap();
+    assert!(report.is_empty(), "{report:?}");
+    if let Ok(dir) = std::env::var("PP_DOCX_OUT") {
+        std::fs::write(format!("{dir}/header.docx"), &bytes).unwrap();
+    }
+    let (back, page, report) = docx::import(&bytes, &mut store()).unwrap();
+    assert!(report.is_empty(), "{report:?}");
+    assert_eq!(back, blocks);
+    assert_eq!((page.header, page.footer), (setup.header, setup.footer));
+
+    // What Word writes: a complex PAGE field in the footer, a first-page header it does not show on others.
+    let document = format!(
+        r#"<?xml version="1.0"?><w:document {NS}><w:body><w:p><w:r><w:t>x</w:t></w:r></w:p>
+<w:sectPr><w:headerReference w:type="first" r:id="rId8"/><w:footerReference w:type="default" r:id="rId9"/><w:titlePg/></w:sectPr></w:body></w:document>"#
+    );
+    let rels = r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header2.xml"/>
+<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/></Relationships>"#;
+    let footer = format!(
+        r#"<?xml version="1.0"?><w:ftr {NS}><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t xml:space="preserve">Trang </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE \* MERGEFORMAT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>2</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve"> / </w:t></w:r><w:fldSimple w:instr=" NUMPAGES "><w:r><w:t>9</w:t></w:r></w:fldSimple></w:p></w:ftr>"#
+    );
+    let header = format!(r#"<?xml version="1.0"?><w:hdr {NS}><w:p><w:r><w:t>Bìa</w:t></w:r></w:p></w:hdr>"#);
+    let bytes = package(&[("word/document.xml", &document), ("word/_rels/document.xml.rels", rels), ("word/footer1.xml", &footer), ("word/header2.xml", &header)], &[]);
+    let (_, page, report) = docx::import(&bytes, &mut store()).unwrap();
+    let Block::Paragraph { align, inlines, .. } = &page.footer[0] else { panic!("{:?}", page.footer) };
+    assert_eq!(align.as_deref(), Some("right"));
+    assert_eq!(inlines, &vec![Inline::Text("Trang ".into(), Marks::default()), Inline::PageNumber, Inline::Text(" / 9".into(), Marks::default())]);
+    assert!(page.header.is_empty());
+    assert_eq!(report.0.keys().map(String::as_str).collect::<Vec<_>>(), vec!["first-page headers and footers (left out)", "total page counts (kept as text)"]);
 }

@@ -217,6 +217,8 @@ impl<'a> Writer<'a> {
         for i in inlines {
             match i {
                 Inline::Break => out.push_str("<w:r><w:br/></w:r>"),
+                // Word fills the field in on every page; the 1 is what shows before it does.
+                Inline::PageNumber => out.push_str("<w:fldSimple w:instr=\" PAGE \"><w:r><w:t>1</w:t></w:r></w:fldSimple>"),
                 Inline::Text(t, m) => {
                     if m.comment.is_some() {
                         self.report.add("comment marks (threads are not exported)");
@@ -526,13 +528,27 @@ fn numbering(nums: &[(u32, Option<u32>)]) -> String {
 pub fn export(title: &str, blocks: &[Block], setup: &PageSetup, image: &dyn Fn(&str) -> Option<Image>) -> Result<(Vec<u8>, Report), String> {
     let text_width = ((setup.width - setup.left - setup.right).max(20.0) * EMU_PER_MM) as u64;
     let mut w = Writer { body: String::new(), rels: vec![], media: vec![], nums: vec![], image, report: Report::default(), next_pic: 0, text_width, toc: crate::model::headings(blocks) };
+    // The header and footer are parts of their own, with their own links.
+    let mut parts = vec![];
+    for (kind, tag, blocks) in [("header", "hdr", &setup.header), ("footer", "ftr", &setup.footer)] {
+        if blocks.is_empty() {
+            continue;
+        }
+        for b in blocks {
+            w.block(b, 0, 0);
+        }
+        let body = std::mem::take(&mut w.body);
+        let rels = std::mem::take(&mut w.rels);
+        parts.push((kind, format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{tag} xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{WP}" xmlns:a="{A}" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">{body}</w:{tag}>"#), part_rels(&rels)));
+    }
     for b in blocks {
         w.block(b, 0, 0);
     }
     let tw = |mm: f64| (mm * TWIPS_PER_MM).round() as i64;
+    let references: String = parts.iter().map(|(kind, _, _)| format!("<w:{kind}Reference w:type=\"default\" r:id=\"{}\"/>", part_id(kind))).collect();
     let orient = if setup.width > setup.height { " w:orient=\"landscape\"" } else { "" };
     let sect = format!(
-        "<w:sectPr><w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr>",
+        "<w:sectPr>{references}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr>",
         tw(setup.width),
         tw(setup.height),
         tw(setup.top),
@@ -550,16 +566,17 @@ pub fn export(title: &str, blocks: &[Block], setup: &PageSetup, image: &dyn Fn(&
     let mut rels = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>"#
     );
-    for (id, kind, target, external) in &w.rels {
-        let mode = if *external { " TargetMode=\"External\"" } else { "" };
-        rels.push_str(&format!("<Relationship Id=\"{id}\" Type=\"{kind}\" Target=\"{}\"{mode}/>", esc(target)));
+    for (kind, _, _) in &parts {
+        rels.push_str(&format!("<Relationship Id=\"{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}\" Target=\"{kind}1.xml\"/>", part_id(kind)));
     }
+    rels.push_str(&relationships(&w.rels));
     rels.push_str("</Relationships>");
     let core = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{}</dc:title></cp:coreProperties>"#,
         esc(title)
     );
-    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>"#;
+    let overrides: String = parts.iter().map(|(kind, _, _)| format!("<Override PartName=\"/word/{kind}1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml\"/>")).collect();
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>"#.to_string() + &overrides + "</Types>";
     let package_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>"#;
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -576,11 +593,36 @@ pub fn export(title: &str, blocks: &[Block], setup: &PageSetup, image: &dyn Fn(&
     put("word/numbering.xml", numbering(&w.nums).as_bytes())?;
     put("word/settings.xml", settings.as_bytes())?;
     put("word/_rels/document.xml.rels", rels.as_bytes())?;
+    for (kind, xml, rels) in &parts {
+        put(&format!("word/{kind}1.xml"), xml.as_bytes())?;
+        if let Some(rels) = rels {
+            put(&format!("word/_rels/{kind}1.xml.rels"), rels.as_bytes())?;
+        }
+    }
     for (name, bytes) in &w.media {
         put(&format!("word/media/{name}"), bytes)?;
     }
     let bytes = zip.finish().map_err(|e| e.to_string())?.into_inner();
     Ok((bytes, w.report))
+}
+
+/// The document's relationship to its header or footer part.
+fn part_id(kind: &str) -> &'static str {
+    if kind == "header" { "rId4" } else { "rId5" }
+}
+
+fn relationships(rels: &[(String, String, String, bool)]) -> String {
+    let mut out = String::new();
+    for (id, kind, target, external) in rels {
+        let mode = if *external { " TargetMode=\"External\"" } else { "" };
+        out.push_str(&format!("<Relationship Id=\"{id}\" Type=\"{kind}\" Target=\"{}\"{mode}/>", esc(target)));
+    }
+    out
+}
+
+/// The relationships file of a header or footer part, when it links anywhere.
+fn part_rels(rels: &[(String, String, String, bool)]) -> Option<String> {
+    (!rels.is_empty()).then(|| format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}</Relationships>"#, relationships(rels)))
 }
 
 // =====================================================================
@@ -612,10 +654,6 @@ impl Package {
 
     fn text(&mut self, name: &str) -> Result<Option<String>, String> {
         Ok(self.part(name, MAX_PART)?.map(|b| String::from_utf8_lossy(&b).into_owned()))
-    }
-
-    fn names(&self) -> Vec<String> {
-        self.zip.file_names().filter_map(|n| n.ok()).map(|n| n.into_owned()).collect()
     }
 }
 
@@ -769,6 +807,10 @@ struct Reader<'a> {
     /// The font and size of text that says nothing (the document's defaults).
     base_font: Option<String>,
     base_size: Option<u32>,
+    /// The instruction of the field being read, until its result starts.
+    instr: Option<String>,
+    /// The field's shown result is left out: the field itself was kept.
+    skip_result: bool,
 }
 
 /// One paragraph as read, before lists and quotes are put together.
@@ -935,6 +977,54 @@ impl<'a> Reader<'a> {
         m
     }
 
+    /// Keeps a field the editor has; true when it did, so the result Word
+    /// last showed is not wanted.
+    fn field(&mut self, instr: &str, out: &mut Para) -> bool {
+        match instr.split_whitespace().next().map(str::to_ascii_uppercase).as_deref() {
+            Some("PAGE") => {
+                out.inlines.push(Inline::PageNumber);
+                true
+            }
+            Some("NUMPAGES" | "SECTIONPAGES") => {
+                self.report.add("total page counts (kept as text)");
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// The blocks of a section's default header or footer.
+    fn part(&mut self, sect: Node, kind: &str) -> Result<Vec<Block>, String> {
+        let first = child(sect, "titlePg").is_some_and(|t| !matches!(wattr(t, "val"), Some("0" | "false")));
+        let mut target = None;
+        for r in sect.children().filter(|c| is_w(c, &format!("{kind}Reference"))) {
+            match wattr(r, "type") {
+                Some("first") if first => self.report.add("first-page headers and footers (left out)"),
+                Some("even") => self.report.add("even-page headers and footers (left out)"),
+                Some("default") | None => target = r.attribute((R, "id")).and_then(|id| self.rels.get(id)).map(|(_, t)| t.clone()),
+                _ => {}
+            }
+        }
+        let Some(target) = target else { return Ok(vec![]) };
+        let name = match target.strip_prefix('/') {
+            Some(abs) => abs.to_string(),
+            None => format!("word/{target}"),
+        };
+        let Some(text) = self.pkg.text(&name)? else { return Ok(vec![]) };
+        let rels_name = match name.rsplit_once('/') {
+            Some((dir, file)) => format!("{dir}/_rels/{file}.rels"),
+            None => format!("_rels/{name}.rels"),
+        };
+        // Its images and links are named in its own relationships.
+        let rels = read_rels(&self.pkg.text(&rels_name)?.unwrap_or_default())?;
+        let rels = std::mem::replace(&mut self.rels, rels);
+        let doc = parse_xml(&text)?;
+        let mut pieces = Vec::new();
+        self.pieces(doc.root_element(), &mut pieces);
+        self.rels = rels;
+        Ok(normalize(assemble(pieces, &self.numbering)))
+    }
+
     /// Reads the runs of a paragraph (or of something inside it).
     fn runs(&mut self, n: Node, marks: &Marks, out: &mut Para, in_field: &mut bool) {
         for c in n.children().filter(|c| c.is_element()) {
@@ -952,7 +1042,7 @@ impl<'a> Reader<'a> {
                     let m = self.run_marks(child(c, "rPr"), marks);
                     for part in c.children().filter(|p| p.is_element()) {
                         match part.tag_name().name() {
-                            "t" if !*in_field => out.inlines.push(Inline::Text(part.text().unwrap_or("").to_string(), m.clone())),
+                            "t" if !*in_field && !self.skip_result => out.inlines.push(Inline::Text(part.text().unwrap_or("").to_string(), m.clone())),
                             "tab" | "ptab" => out.inlines.push(Inline::Text("\t".into(), m.clone())),
                             "br" | "cr" => match wattr(part, "type") {
                                 Some("page") => {
@@ -974,10 +1064,21 @@ impl<'a> Reader<'a> {
                                     out.inlines.push(Inline::Text(ch.to_string(), m.clone()));
                                 }
                             }
+                            "instrText" if *in_field => self.instr.get_or_insert_with(String::new).push_str(part.text().unwrap_or("")),
                             "fldChar" => match wattr(part, "fldCharType") {
-                                Some("begin") => *in_field = true,
+                                Some("begin") => {
+                                    *in_field = true;
+                                    self.instr = Some(String::new());
+                                }
                                 // The field's shown result follows `separate`.
-                                Some("separate") | Some("end") => *in_field = false,
+                                Some(t @ ("separate" | "end")) => {
+                                    *in_field = false;
+                                    if let Some(instr) = self.instr.take() {
+                                        self.skip_result = self.field(&instr, out) && t == "separate";
+                                    } else if t == "end" {
+                                        self.skip_result = false;
+                                    }
+                                }
                                 _ => {}
                             },
                             "drawing" => {
@@ -1024,7 +1125,12 @@ impl<'a> Reader<'a> {
                     self.runs(c, &m, out, in_field);
                 }
                 // Tracked insertions count; tracked deletions are gone.
-                "ins" | "smartTag" | "customXml" | "fldSimple" | "dir" | "bdo" => self.runs(c, marks, out, in_field),
+                "fldSimple" => {
+                    if !self.field(wattr(c, "instr").unwrap_or(""), out) {
+                        self.runs(c, marks, out, in_field);
+                    }
+                }
+                "ins" | "smartTag" | "customXml" | "dir" | "bdo" => self.runs(c, marks, out, in_field),
                 "sdt" => {
                     if let Some(content) = child(c, "sdtContent") {
                         self.runs(content, marks, out, in_field);
@@ -1293,6 +1399,8 @@ fn page_setup(sect: Node) -> Option<PageSetup> {
         bottom: mm(mar, "bottom").map(f64::abs).unwrap_or(d.bottom),
         left: mm(mar, "left").unwrap_or(d.left),
         color: None,
+        header: vec![],
+        footer: vec![],
     };
     (setup.width > 50.0 && setup.height > 50.0).then_some(setup)
 }
@@ -1432,6 +1540,20 @@ fn parse_xml(text: &str) -> Result<Document<'_>, String> {
     roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: false, nodes_limit: 20_000_000 }).map_err(|e| format!("bad XML: {e}"))
 }
 
+/// A relationships file: id -> (type, target).
+fn read_rels(text: &str) -> Result<HashMap<String, (String, String)>, String> {
+    let mut rels = HashMap::new();
+    if !text.is_empty() {
+        let doc = parse_xml(text)?;
+        for r in doc.descendants().filter(|n| n.tag_name().name() == "Relationship") {
+            if let (Some(id), Some(kind), Some(target)) = (r.attribute("Id"), r.attribute("Type"), r.attribute("Target")) {
+                rels.insert(id.to_string(), (kind.to_string(), target.to_string()));
+            }
+        }
+    }
+    Ok(rels)
+}
+
 /// Reads a `.docx`. `store` keeps an image's bytes and returns the `src` its
 /// node will use.
 pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, String>) -> Result<(Vec<Block>, PageSetup, Report), String> {
@@ -1447,15 +1569,7 @@ pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, Str
     let theme = ThemeFonts::read(&pkg.text("word/theme/theme1.xml")?.unwrap_or_default());
     let (mut base_font, mut base_size) = (None, None);
 
-    let mut rels = HashMap::new();
-    if !rels_text.is_empty() {
-        let doc = parse_xml(&rels_text)?;
-        for r in doc.descendants().filter(|n| n.tag_name().name() == "Relationship") {
-            if let (Some(id), Some(kind), Some(target)) = (r.attribute("Id"), r.attribute("Type"), r.attribute("Target")) {
-                rels.insert(id.to_string(), (kind.to_string(), target.to_string()));
-            }
-        }
-    }
+    let rels = read_rels(&rels_text)?;
 
     let mut styles = HashMap::new();
     let mut default_para = None;
@@ -1532,25 +1646,19 @@ pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, Str
         }
     }
 
-    let names = pkg.names();
-    let has_header = names.iter().any(|n| n.starts_with("word/header"));
-    let has_footer = names.iter().any(|n| n.starts_with("word/footer"));
-
     let doc = parse_xml(&document)?;
     let body = doc.descendants().find(|n| is_w(n, "body")).ok_or("the document has no body")?;
-    let mut reader = Reader { rels, styles, default_para, numbering, pkg: &mut pkg, store, report: Report::default(), defaults, page: None, theme, base_font, base_size };
+    let mut reader = Reader { rels, styles, default_para, numbering, pkg: &mut pkg, store, report: Report::default(), defaults, page: None, theme, base_font, base_size, instr: None, skip_result: false };
     let mut pieces = Vec::new();
     reader.pieces(body, &mut pieces);
-    let numbering = std::mem::take(&mut reader.numbering);
-    let mut report = std::mem::take(&mut reader.report);
     let mut page = reader.page.clone().unwrap_or_default();
+    // The last section's header and footer are the document's.
+    if let Some(sect) = body.children().find(|n| is_w(n, "sectPr")) {
+        (page.header, page.footer) = (reader.part(sect, "header")?, reader.part(sect, "footer")?);
+    }
+    let numbering = std::mem::take(&mut reader.numbering);
+    let report = std::mem::take(&mut reader.report);
     page.color = doc.root_element().children().find(|n| is_w(n, "background")).and_then(|b| wattr(b, "color")).filter(|c| !c.eq_ignore_ascii_case("auto")).and_then(hex_color).filter(|c| c != "#ffffff");
     let blocks = assemble(pieces, &numbering);
-    if has_header {
-        report.add("page headers");
-    }
-    if has_footer {
-        report.add("page footers");
-    }
     Ok((normalize(blocks), page, report))
 }

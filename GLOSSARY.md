@@ -39,6 +39,17 @@ The other way to see a text document (Xem › Bố cục in off, and on phones):
 **Page setup**:
 The paper size, orientation, margins and page colour a text document is printed and exported with.
 
+**Header / footer**:
+The text every page of a text document shows in its top or bottom margin, the same on all pages; it may hold a page number. Kept with the document, not in its body.
+_Avoid_: Running head, margin text
+
+**Page number**:
+A field in a header, footer or the body that shows the number of the page it is printed on.
+
+**Table of contents**:
+A block that lists a text document's headings, kept up to date by itself; only the block is stored.
+_Avoid_: Index, outline (the outline is the side panel of headings)
+
 **Page break**:
 A mark in a text document that starts a new page when printed or exported.
 

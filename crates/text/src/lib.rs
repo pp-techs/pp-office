@@ -19,17 +19,22 @@ pub use model::Block;
 
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{Any, Doc, GetString, Map, Out, ReadTxn, StateVector, Transact, Update};
+use yrs::{Any, Doc, GetString, Map, Out, ReadTxn, StateVector, Transact, Update, XmlFragment};
 
 /// The Yjs field the editor's content lives in. Tiptap's collaboration
 /// extension uses this name unless told otherwise.
 pub const FIELD: &str = "default";
 
-/// The largest update accepted in one piece. Images are stored outside the
-/// document, so ordinary edits are far below this.
 /// The Yjs map holding the page setup (millimetres).
 pub const PAGE: &str = "page";
 
+/// The Yjs fragments holding the header and footer every page shows; the
+/// editor (`web/src/text/headers.ts`) edits them like the body.
+pub const HEADER: &str = "header";
+pub const FOOTER: &str = "footer";
+
+/// The largest update accepted in one piece. Images are stored outside the
+/// document, so ordinary edits are far below this.
 pub const MAX_UPDATE: usize = 4 << 20;
 
 #[derive(thiserror::Error, Debug, Clone, PartialEq)]
@@ -133,8 +138,15 @@ impl TextDoc {
         markdown::blocks_md(&self.blocks())
     }
 
-    /// The paper and margins, as the editor's page setup dialog left them.
+    /// The page setup as the editor left it: paper, margins, colour, header and footer.
     pub fn page(&self) -> model::PageSetup {
+        let mut setup = self.paper();
+        (setup.header, setup.footer) = (self.part(HEADER), self.part(FOOTER));
+        setup
+    }
+
+    /// The paper, margins and colour of the page setup.
+    fn paper(&self) -> model::PageSetup {
         let txn = self.doc.transact();
         let mut setup = model::PageSetup::default();
         let Some(map) = txn.get_map(PAGE) else { return setup };
@@ -168,6 +180,31 @@ impl TextDoc {
         }
         if let Some(c) = &setup.color {
             map.insert(&mut txn, "color", Any::String(c.as_str().into()));
+        }
+        drop(txn);
+        for (name, blocks) in [(HEADER, &setup.header), (FOOTER, &setup.footer)] {
+            let fragment = self.doc.get_or_insert_xml_fragment(name);
+            let mut txn = self.doc.transact_mut();
+            let len = fragment.len(&txn);
+            fragment.remove_range(&mut txn, 0, len);
+            if !blocks.is_empty() {
+                yjs::write(&mut txn, &fragment, 0, blocks.clone());
+            }
+        }
+    }
+
+    /// The blocks of a header or footer; none when it is empty.
+    fn part(&self, name: &str) -> Vec<Block> {
+        let txn = self.doc.transact();
+        let blocks: Vec<Block> = match txn.get_xml_fragment(name) {
+            Some(fragment) => yjs::read(&txn, &fragment).into_iter().map(|(_, b)| b).collect(),
+            None => vec![],
+        };
+        // An empty paragraph left from editing is no header.
+        if blocks.iter().all(|b| matches!(b, Block::Paragraph { inlines, .. } if inlines.is_empty())) {
+            vec![]
+        } else {
+            blocks
         }
     }
 

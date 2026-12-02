@@ -19,6 +19,7 @@ import { DocFontFamily, DocTable, DocTableCell, DocTableHeader, FormatKeys, Text
 import { Find } from "./find";
 import { Pages } from "./pages";
 import { TableOfContents } from "./toc";
+import { PageNumber, type Part } from "./headers";
 import { DocKeys, TRAILING_NOT_NEEDED } from "./keys";
 
 declare module "@tiptap/core" {
@@ -86,7 +87,10 @@ function assetImage(docId: string) {
   }).configure({ inline: false, allowBase64: false, resize: { enabled: true, directions: ["bottom-right", "bottom-left", "top-right", "top-left"], minWidth: 24, minHeight: 24, alwaysPreserveAspectRatio: true } });
 }
 
-export function extensions(session: TextSession, user: { name: string; color: string }) {
+/** The editor's extensions; with `part`, for that header or footer: the same
+ * schema, without what only the body has (pages, carets, counts). */
+export function extensions(session: TextSession, user: { name: string; color: string }, part?: Part) {
+  const body = !part;
   return [
     StarterKit.configure({
       // Collaboration brings its own undo, which only undoes this person's edits.
@@ -110,9 +114,9 @@ export function extensions(session: TextSession, user: { name: string; color: st
     PageBreak.extend({ priority: 110 }),
     FormatKeys,
     TextCaseCommand,
-    Find,
-    Pages,
+    ...(body ? [Find, Pages] : []),
     TableOfContents,
+    PageNumber,
     Highlight.configure({ multicolor: true }),
     TextAlign.configure({ types: ["heading", "paragraph"] }),
     TaskList,
@@ -124,9 +128,8 @@ export function extensions(session: TextSession, user: { name: string; color: st
     DocTableCell,
     assetImage(session.id),
     CommentMark,
-    Placeholder.configure({ placeholder: "Bắt đầu soạn thảo…" }),
-    CharacterCount,
-    Collaboration.configure({ document: session.doc, field: FIELD }),
-    ...(session.frozen ? [] : [CollaborationCaret.configure({ provider: { awareness: session.awareness }, user })]),
+    ...(body ? [Placeholder.configure({ placeholder: "Bắt đầu soạn thảo…" }), CharacterCount] : []),
+    Collaboration.configure({ document: session.doc, field: part ?? FIELD }),
+    ...(session.frozen || !body ? [] : [CollaborationCaret.configure({ provider: { awareness: session.awareness }, user })]),
   ];
 }

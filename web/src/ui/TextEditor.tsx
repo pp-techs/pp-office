@@ -17,6 +17,7 @@ import { Dialog, keepFocus, MenuList, Popover, Prompt, type Anchor } from "./kit
 import { IndentDialog, PageSetupDialog, SpacingDialog, TableDialog } from "./TextDialogs";
 import { DocMenuBar, tableItems, type DocActions } from "./TextMenus";
 import { Ruler, VerticalRuler } from "./TextRuler";
+import { PageFrames, type FramesControl } from "./PageFrames";
 import { TextToolbar } from "./TextToolbar";
 import { FindBar, LinkBubble, OutlinePanel, ShortcutsDialog, SpecialCharsDialog, WordCountDialog } from "./TextTools";
 
@@ -178,6 +179,9 @@ function Writer({
   const ruler = rulerChoice && !narrow;
   const sheet = useRef<HTMLDivElement>(null);
   const [cellMenu, setCellMenu] = useState<Anchor | null>(null);
+  const frames = useRef<FramesControl | null>(null);
+  // The header or footer being edited: the toolbar works on it.
+  const [partEditor, setPartEditor] = useState<Tiptap | null>(null);
   useEffect(() => watchPage(session.doc, setPage), [session]);
 
   const downloadDocx = useCallback(async () => {
@@ -386,6 +390,8 @@ function Writer({
         ruler: rulerChoice,
         toggleRuler,
         indentOptions: () => setDialog({ kind: "indent" }),
+        headerFooter: (part) => frames.current?.edit(part),
+        pageNumber: (part) => frames.current?.pageNumber(part),
       }
     : null;
 
@@ -504,7 +510,7 @@ function Writer({
         </div>
       )}
       {editor && editable && (
-        <TextToolbar editor={editor} onLink={openLink} onImage={() => fileInput.current?.click()} onComment={openComment} onSpacing={() => setDialog({ kind: "spacing" })} onTableProps={() => setDialog({ kind: "table" })} zoom={zoom} setZoom={setZoom} />
+        <TextToolbar editor={partEditor ?? editor} onLink={openLink} onImage={() => fileInput.current?.click()} onComment={openComment} onSpacing={() => setDialog({ kind: "spacing" })} onTableProps={() => setDialog({ kind: "table" })} zoom={zoom} setZoom={setZoom} />
       )}
       <div className="main">
         {outline && editor && <OutlinePanel editor={editor} onClose={toggleOutline} />}
@@ -526,6 +532,7 @@ function Writer({
               }}
             >
               <EditorContent editor={editor} />
+              {editor && <PageFrames editor={editor} session={session} user={user} page={page} zoom={zoom} paged={paged} editable={editable} sheet={sheet} control={frames} onEditing={setPartEditor} />}
               <OpenComments session={session} />
             </div>
             <style>

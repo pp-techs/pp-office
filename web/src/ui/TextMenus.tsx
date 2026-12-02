@@ -4,6 +4,7 @@ import type { Editor } from "@tiptap/react";
 import { useRef, useState } from "react";
 import { DEFAULT_LINE_HEIGHT, LINE_HEIGHTS, stepSize } from "../text/format";
 import { clearFormatting } from "../text/keys";
+import type { Part } from "../text/headers";
 import { ColorGrid, keepFocus, MenuList, Popover, type Anchor, type MenuItem } from "./kit";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -40,6 +41,9 @@ export interface DocActions {
   ruler: boolean;
   toggleRuler: () => void;
   indentOptions: () => void;
+  /** Edits the header or footer (print layout only). */
+  headerFooter: (part: Part) => void;
+  pageNumber: (part: Part) => void;
 }
 
 export const STYLES: { label: string; level: number }[] = [
@@ -227,6 +231,22 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
         { label: "Ký tự đặc biệt…", onClick: a.specialChars },
         { label: "Ngắt trang", hint: `${K}Enter`, onClick: () => c().setPageBreak().run() },
         { label: "Mục lục", onClick: () => c().insertTableOfContents().run() },
+        {
+          label: "Đầu trang và chân trang",
+          disabled: !a.paged,
+          children: [
+            { label: "Đầu trang", onClick: () => a.headerFooter("header") },
+            { label: "Chân trang", onClick: () => a.headerFooter("footer") },
+          ],
+        },
+        {
+          label: "Số trang",
+          disabled: !a.paged,
+          children: [
+            { label: "Ở đầu trang", onClick: () => a.pageNumber("header") },
+            { label: "Ở chân trang", onClick: () => a.pageNumber("footer") },
+          ],
+        },
         { label: "Khối mã", onClick: () => c().toggleCodeBlock().run() },
       ],
     },

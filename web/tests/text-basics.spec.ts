@@ -70,3 +70,54 @@ test("a table of contents lists the headings, keeps up and goes to one", async (
   await a.reload();
   await expect(body(a).locator(".toc .toc-title")).toHaveText(["Mở đầu", "XChi tiết", "Kết luận", "Phụ lục"]);
 });
+
+test("headers, footers and page numbers show on every sheet and are kept", async ({ browser, page }) => {
+  const id = await newDoc(page, "x", "Trang đầu\n\n<!-- page break -->\n\nTrang sau");
+  const a = await open(browser, id, "An");
+  await body(a).getByText("Trang đầu").click();
+  await a.keyboard.press("Home");
+  await menu(a, "Chèn", "Đầu trang và chân trang", "Đầu trang");
+  const header = a.getByRole("textbox", { name: "Đầu trang" });
+  await expect(header).toBeFocused();
+  await a.keyboard.type("Công ty PP");
+  // Every sheet shows it.
+  await expect(a.locator(".page-header")).toHaveText(["Công ty PP", "Công ty PP"]);
+  // Escape goes back to the body, where the caret was.
+  await a.keyboard.press("Escape");
+  await a.keyboard.type("X");
+  await expect(body(a).locator("p").first()).toHaveText("XTrang đầu");
+  // Page numbers count the sheets.
+  await menu(a, "Chèn", "Số trang", "Ở chân trang");
+  await expect(a.locator(".page-footer")).toHaveText(["1", "2"]);
+  await a.keyboard.press("Escape");
+  // A double click on any sheet's header edits it.
+  await a.locator(".page-header").nth(1).dblclick();
+  await expect(header).toBeFocused();
+  await a.keyboard.press("End");
+  await a.keyboard.type(" – Hợp đồng");
+  // The toolbar formats the part being edited.
+  await a.keyboard.press("ControlOrMeta+a");
+  await a.getByRole("button", { name: "In đậm" }).click();
+  await expect(header.locator("strong")).toHaveText("Công ty PP – Hợp đồng");
+  await expect(body(a).locator("strong")).toHaveCount(0);
+  await a.keyboard.press("Escape");
+  await expect(a.locator(".page-header")).toHaveText(["Công ty PP – Hợp đồng", "Công ty PP – Hợp đồng"]);
+  // Not part of the text, and kept in the exports.
+  await expect(a.locator(".page-header strong")).toHaveCount(2);
+  expect(await markdown(a, id)).toBe("XTrang đầu\n\n<!-- page break -->\n\nTrang sau");
+  const html = await (await a.request.get(`/api/docs/${id}/export.html`)).text();
+  expect(html).toContain('@top-left{content:"Công ty PP – Hợp đồng"}');
+  expect(html).toContain("@bottom-right{content:counter(page)}");
+  // Pageless has no pages to head.
+  await menu(a, "Xem", "Bố cục in");
+  await expect(a.locator(".page-header")).toHaveCount(0);
+  await menu(a, "Xem", "Bố cục in");
+  await a.reload();
+  await expect(a.locator(".page-footer")).toHaveText(["1", "2"]);
+  // Through Word and back.
+  const bytes = await (await a.request.get(`/api/docs/${id}/export.docx`)).body();
+  const made = await (await a.request.post("/api/docs/import?name=Lai.docx", { data: bytes, headers: { "content-type": "application/octet-stream" } })).json();
+  const c = await open(browser, made.id, "An");
+  await expect(c.locator(".page-header")).toHaveText(["Công ty PP – Hợp đồng", "Công ty PP – Hợp đồng"]);
+  await expect(c.locator(".page-footer")).toHaveText(["1", "2"]);
+});

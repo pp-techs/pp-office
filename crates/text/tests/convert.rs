@@ -253,3 +253,36 @@ fn a_table_of_contents_survives() {
         "{html}"
     );
 }
+
+/// Headers and footers are kept with the page setup; a page number is an
+/// inline of its own. Printed, they go in the page's margin boxes.
+#[test]
+fn headers_and_footers_survive_the_yjs_document() {
+    use pp_office_text::model::PageSetup;
+    let para = |align: &str, inlines| Block::Paragraph { align: Some(align.into()), layout: Layout::default(), inlines };
+    let setup = PageSetup {
+        header: vec![para("right", vec![Inline::Text("Hợp đồng \"lao động\"".into(), Marks::default())])],
+        footer: vec![para("center", vec![Inline::Text("Trang ".into(), Marks::default()), Inline::PageNumber])],
+        ..PageSetup::default()
+    };
+    let doc = TextDoc::from_markdown("Nội dung");
+    doc.set_page(&setup);
+    let back = TextDoc::from_snapshot(&doc.snapshot()).unwrap();
+    assert_eq!(back.page(), setup);
+    // The body does not change.
+    assert_eq!(back.markdown(), "Nội dung");
+    let html = pp_office_text::html::page("t", &back.blocks(), &back.page(), &|s| s.to_string());
+    assert!(html.contains(r#"@top-right{content:"Hợp đồng \"lao động\""}"#), "{html}");
+    assert!(html.contains(r#"@bottom-center{content:"Trang " counter(page)}"#), "{html}");
+}
+
+#[test]
+fn a_header_is_read_without_a_page_setup() {
+    // The editor writes the header fragment; the page map may never exist.
+    let doc = TextDoc::from_markdown("Nội dung");
+    let fragment = doc.yrs().get_or_insert_xml_fragment(pp_office_text::HEADER);
+    pp_office_text::yjs::write(&mut yrs::Transact::transact_mut(doc.yrs()), &fragment, 0, vec![Block::paragraph(vec![Inline::Text("Công ty".into(), Marks::default())])]);
+    let page = doc.page();
+    assert_eq!(page.header, vec![Block::paragraph(vec![Inline::Text("Công ty".into(), Marks::default())])]);
+    assert_eq!((page.width, page.height), (pp_office_text::model::PageSetup::default().width, pp_office_text::model::PageSetup::default().height));
+}

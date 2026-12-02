@@ -1557,6 +1557,8 @@ kbd {
 }
 
 .doc-page {
+  /* The header and footer frames are placed on the sheets inside it. */
+  position: relative;
   box-sizing: content-box;
   max-width: none;
   min-height: calc(100% - 20px);
@@ -2548,5 +2550,117 @@ kbd {
   }
   .doc-body .find-match {
     background: none;
+  }
+}
+
+/* Headers and footers (ui/PageFrames.tsx): a copy on every sheet's margins,
+   one live editor where it is being edited. */
+.page-frames {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.page-header,
+.page-footer,
+.hf-live {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 11pt;
+  line-height: 1.3225;
+  color: #000;
+  white-space: pre-wrap;
+  tab-size: 48px;
+  word-wrap: break-word;
+}
+
+.page-footer,
+.hf-live.hf-footer {
+  justify-content: flex-end;
+}
+
+.page-header,
+.page-footer {
+  cursor: default;
+}
+
+.page-header > *,
+.page-footer > * {
+  margin: 0;
+}
+
+/* Copies are for reading: links and images do nothing there. */
+.page-header *,
+.page-footer * {
+  pointer-events: none;
+}
+
+.page-header.covered,
+.page-footer.covered {
+  visibility: hidden;
+}
+
+.hf-live {
+  z-index: 2;
+}
+
+.hf-live[hidden] {
+  display: none;
+}
+
+.hf-live.hf-header {
+  border-bottom: 1px dashed #8ab4f8;
+}
+
+.hf-live.hf-footer {
+  border-top: 1px dashed #8ab4f8;
+}
+
+.hf-label {
+  position: absolute;
+  left: -4px;
+  padding: 1px 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: #444;
+  background: #f1f3f4;
+  border: 1px solid #dadce0;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.hf-live.hf-header .hf-label {
+  bottom: -18px;
+}
+
+.hf-live.hf-footer .hf-label {
+  top: -18px;
+}
+
+.hf-body {
+  outline: none;
+}
+
+.hf-body p {
+  margin: 0;
+}
+
+.hf-live .page-number::after {
+  content: counter(pp-page);
+}
+
+.doc-body .page-number::after {
+  content: "#";
+}
+
+@media print {
+  .page-header,
+  .page-footer,
+  .hf-live {
+    display: none !important;
   }
 }

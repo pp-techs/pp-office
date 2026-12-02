@@ -139,6 +139,8 @@ pub fn inlines_md(inlines: &[Inline], br: &str) -> String {
     for i in inlines {
         match i {
             Inline::Break => runs.push(("\n".into(), Marks::default())),
+            // Only headers and footers have one; Markdown has neither.
+            Inline::PageNumber => {}
             Inline::Text(t, m) => {
                 let m = Marks { comment: None, color: None, ..m.clone() };
                 if m.code || m.is_plain() {

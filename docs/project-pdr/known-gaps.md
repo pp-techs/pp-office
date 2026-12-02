@@ -41,11 +41,11 @@ Sharing UI, pivot tables, filter views, slicers, moving rows/columns, CSV import
 - Edits made offline are kept only while the tab stays open (no `y-indexeddb`).
 - Agent edits address top-level blocks only; text inside a table or list is changed with `replaceText` or by replacing the whole block.
 - `.docx` limits (footnotes, headers, equations, …) are listed in [text-documents.md](../architecture/text-documents.md#docx); they are reported, not silently dropped.
-- Print layout is worked out in the browser: a table, image or list item taller than a page is not split (its sheet grows), nested list items move with their parent, and the browser's own print can break pages a little differently. No page numbers, headers or footers.
-- The ruler is horizontal only (top and bottom margins in Thiết lập trang) and has no first-line or hanging indent, which documents do not keep yet.
+- Print layout is worked out in the browser: a table, image or list item taller than a page is not split (its sheet grows), nested list items move with their parent, and the browser's own print can break pages a little differently. Body text does not make room for a header or footer taller than its margin.
+- One header and one footer for the whole document: no different first page, odd and even pages, or sections. A page number in the body shows `#`; no total page count field.
 - Tables: one line style for the whole table (no per-cell or per-side borders); dragging a column changes that column only, so the table grows or shrinks.
-- Character styles' fonts in `.docx`, exact line spacing ("at least"/"exactly"), first-line and hanging indents are not read; font sizes are whole points.
-- No suggesting mode and no table of contents yet. Find looks within a paragraph (not across paragraphs or inside images' text) and does not use regular expressions.
+- Character styles' fonts in `.docx` and exact line spacing ("at least"/"exactly") are not read; font sizes are whole points. Indents inside lists come from the list level.
+- No suggesting mode yet. The table of contents lists top-level headings only (none inside tables or quotes) and links them all; its `.docx` export lists levels 1–3. Find looks within a paragraph (not across paragraphs or inside images' text) and does not use regular expressions.
 
 ## Not verified
 

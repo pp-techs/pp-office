@@ -68,12 +68,15 @@ pub struct PageSetup {
     pub left: f64,
     /// `#rrggbb`; none is white.
     pub color: Option<String>,
+    /// What every page shows above and below its text.
+    pub header: Vec<Block>,
+    pub footer: Vec<Block>,
 }
 
 impl Default for PageSetup {
     /// A4 with one-inch margins, as Google Docs starts.
     fn default() -> Self {
-        PageSetup { width: 210.0, height: 297.0, top: 25.4, right: 25.4, bottom: 25.4, left: 25.4, color: None }
+        PageSetup { width: 210.0, height: 297.0, top: 25.4, right: 25.4, bottom: 25.4, left: 25.4, color: None, header: vec![], footer: vec![] }
     }
 }
 
@@ -81,6 +84,8 @@ impl Default for PageSetup {
 pub enum Inline {
     Text(String, Marks),
     Break,
+    /// The number of the page it is printed on (headers and footers).
+    PageNumber,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,6 +206,7 @@ pub fn plain(inlines: &[Inline]) -> String {
         match i {
             Inline::Text(t, _) => out.push_str(t),
             Inline::Break => out.push('\n'),
+            Inline::PageNumber => out.push('#'),
         }
     }
     out
