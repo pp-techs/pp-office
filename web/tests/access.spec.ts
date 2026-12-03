@@ -93,6 +93,12 @@ test("text editor: a commenter adds a comment others receive, a reader cannot", 
   await reader.keyboard.press("Escape");
   await reader.getByRole("button", { name: "Chèn", exact: true }).click();
   await expect(reader.getByRole("menuitem", { name: /^Nhận xét/ })).toHaveAttribute("aria-disabled", "true");
+  await reader.keyboard.press("Escape");
+  // A greyed-out row does not open its submenu either.
+  await reader.getByRole("button", { name: "Định dạng", exact: true }).click();
+  await reader.getByRole("menuitem", { name: /Kiểu đoạn/ }).hover();
+  await expect(reader.getByRole("menuitem", { name: /Tiêu đề 1/ })).toHaveCount(0);
+  expect((await request.get(`${base}/api/docs/nope/snapshot`, { headers: key })).status()).toBe(404);
 });
 
 test("spreadsheet editor: a commenter comments on a cell and cannot type into it", async ({ page, request }) => {

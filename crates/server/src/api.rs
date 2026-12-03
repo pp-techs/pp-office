@@ -168,7 +168,7 @@ async fn import_docx(app: App, given: &str, body: Bytes) -> ApiResult<Json<Value
 pub async fn get_doc(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Json<Value>> {
     app.on(&headers, &q, &id, Access::Read)?;
     let meta = app.store().meta(&id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "document not found".into()))?;
-    let info = app.rooms.with(&id, |s| json!({"rev": s.rev(), "workbook": s.sheet().map(|d| d.sheets_json()).ok()})).await.map_err(internal)?;
+    let info = documents::in_room(&app, &id, |s| Ok(json!({"rev": s.rev(), "workbook": s.sheet().map(|d| d.sheets_json()).ok()}))).await?;
     let mut out = json!({"id": meta.id, "kind": meta.kind, "name": meta.name, "createdAt": meta.created_at, "updatedAt": meta.updated_at, "rev": info["rev"]});
     if meta.kind == Kind::Sheet {
         out["sheets"] = info["workbook"]["sheets"].clone();
@@ -185,7 +185,7 @@ pub async fn delete_doc(State(app): State<App>, headers: HeaderMap, Path(id): Pa
 
 pub async fn snapshot(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
     let who = app.on(&headers, &q, &id, Access::Read)?;
-    let (rev, kind, bytes) = app.rooms.with(&id, |s| (s.rev(), s.content.kind(), s.snapshot())).await.map_err(internal)?;
+    let (rev, kind, bytes) = documents::in_room(&app, &id, |s| Ok((s.rev(), s.content.kind(), s.snapshot()))).await?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream".to_string()),
@@ -222,7 +222,11 @@ pub async fn rename(State(app): State<App>, headers: HeaderMap, Path(id): Path<S
     let store = app.store().clone();
     documents::in_room(&app, &id, move |s| match s.content.kind() {
         // A workbook keeps its name inside the workbook, as an edit.
-        Kind::Sheet => documents::apply_in(s, &who, None, vec![Op::WorkbookName { name }]).map(|_| ()),
+        // A name the workbook will not take is a bad request.
+        Kind::Sheet => documents::apply_in(s, &who, None, vec![Op::WorkbookName { name }]).map(|_| ()).map_err(|e| match e {
+            Failure::Refused(Refusal::Invalid(m)) => Failure::Bad(m),
+            e => e,
+        }),
         Kind::Text => {
             store.rename(&s.id, &name).map_err(Failure::Internal)?;
             s.notify(json!({"t": "renamed", "name": name}).to_string());

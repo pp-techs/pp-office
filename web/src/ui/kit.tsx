@@ -116,7 +116,7 @@ export function MenuList({ items, onClose }: { items: MenuItem[]; onClose: () =>
             aria-disabled={item.disabled || undefined}
             className={`menu-item${item.disabled ? " disabled" : ""}${item.danger ? " danger" : ""}${open ? " open" : ""}`}
             onMouseEnter={(e) => {
-              if (item.children || item.render) setSub({ index: i, anchor: anchorOf(e.currentTarget, "right") });
+              if (!item.disabled && (item.children || item.render)) setSub({ index: i, anchor: anchorOf(e.currentTarget, "right") });
               else setSub(null);
             }}
             onClick={() => {

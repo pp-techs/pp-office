@@ -75,6 +75,8 @@ test("a reload says whether to listen again, start over or give up", () => {
     r.tick();
     if (then === "again") expect(r.sockets.length).toBe(2);
     else expect(r.seen).toContain(then);
+    // A deleted document's line is also a lost line: cursors and pending sends go.
+    if (then === "gone") expect(r.seen).toContain("disconnected");
     if (then === "gone") expect(r.sockets.length).toBe(1);
   }
 });

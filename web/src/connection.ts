@@ -160,6 +160,7 @@ export class Connection {
         else if (msg.reason === "not found") {
           this.close();
           this.peers.clear();
+          this.on.disconnected();
           this.on.peers();
           this.setStatus("offline");
           this.on.gone();
