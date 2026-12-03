@@ -68,7 +68,7 @@ export function CommentsPanel({
 
   return (
     <Panel title="Nhận xét" onClose={onClose}>
-      {session.canWrite && (
+      {session.canComment && (
         <button type="button" className="btn" onClick={onAdd}>
           Thêm nhận xét cho đoạn đang chọn
         </button>
@@ -111,7 +111,7 @@ function ThreadCard({ t, session, me, active, orphan, onFocus, onDelete }: { t: 
           <p>{m.text}</p>
         </div>
       ))}
-      {session.canWrite && (
+      {session.canComment && (
         <div className="thread-actions" onClick={(e) => e.stopPropagation()}>
           {!t.resolved && (
             <input
@@ -127,9 +127,9 @@ function ThreadCard({ t, session, me, active, orphan, onFocus, onDelete }: { t: 
           <button type="button" className="icon-btn" title={t.resolved ? "Mở lại" : "Đánh dấu đã giải quyết"} aria-label={t.resolved ? "Mở lại" : "Đánh dấu đã giải quyết"} onClick={() => setResolved(session.doc, t.id, !t.resolved)}>
             {t.resolved ? <RotateCcw size={15} /> : <Check size={15} />}
           </button>
-          <button type="button" className="icon-btn" title="Xoá nhận xét" aria-label="Xoá nhận xét" onClick={() => window.confirm("Xoá cả chuỗi nhận xét này?") && onDelete()}>
+          {session.canWrite && <button type="button" className="icon-btn" title="Xoá nhận xét" aria-label="Xoá nhận xét" onClick={() => window.confirm("Xoá cả chuỗi nhận xét này?") && onDelete()}>
             <Trash2 size={15} />
-          </button>
+          </button>}
         </div>
       )}
     </div>

@@ -174,7 +174,7 @@ export function menuBar(ctx: EditorCtx): { label: string; items: MenuItem[] }[] 
     { label: "Biểu đồ", icon: <ChartColumn size={15} />, disabled: ro, onClick: () => ui.dialog({ kind: "chart" }) },
     { label: "Hình ảnh…", icon: <ImageIcon size={15} />, disabled: ro, onClick: () => ui.insertImage() },
     { label: "Liên kết", icon: <Link size={15} />, hint: `${K}K`, disabled: ro, onClick: () => ui.dialog({ kind: "link" }) },
-    { label: "Nhận xét", icon: <MessageSquarePlus size={15} />, disabled: ro, onClick: () => ui.comment() },
+    { label: "Nhận xét", icon: <MessageSquarePlus size={15} />, disabled: !session.canComment, onClick: () => ui.comment() },
     "sep",
     { label: "Hộp kiểm", icon: <ListChecks size={15} />, disabled: ro, onClick: () => insertCheckboxes(ctx) },
     { label: "Danh sách thả xuống…", disabled: ro, onClick: () => ui.dialog({ kind: "validation" }) },
@@ -319,7 +319,7 @@ export function contextItems(ctx: EditorCtx, kind: "cell" | "row" | "col"): Menu
       .map((i) => (i === "sep" ? i : { ...i, disabled: ro })),
     "sep",
     { label: "Chèn liên kết", icon: <Link size={15} />, hint: `${K}K`, disabled: ro, onClick: () => ui.dialog({ kind: "link" }) },
-    { label: "Nhận xét", icon: <MessageSquarePlus size={15} />, disabled: ro, onClick: () => ui.comment() },
+    { label: "Nhận xét", icon: <MessageSquarePlus size={15} />, disabled: !session.canComment, onClick: () => ui.comment() },
     { label: "Xác thực dữ liệu…", disabled: ro, onClick: () => ui.dialog({ kind: "validation" }) },
     { label: "Định dạng có điều kiện", disabled: ro, onClick: () => ui.panel("cf") },
   ];

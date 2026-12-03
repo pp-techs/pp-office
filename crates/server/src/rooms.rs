@@ -17,6 +17,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc as tmpsc, oneshot};
 
+use crate::auth::Access;
 use crate::store::{Kind, Store};
 
 /// A room with nobody in it is saved and closed after this long.
@@ -34,6 +35,7 @@ pub struct Peer {
     pub name: String,
     pub color: String,
     pub can_write: bool,
+    pub access: Access,
 }
 
 struct Conn {
@@ -55,7 +57,7 @@ pub struct Joined {
 type Job = Box<dyn FnOnce(Result<&mut RoomState, String>) + Send>;
 
 pub enum Msg {
-    Join { user: String, name: String, can_write: bool, since: u64, out: tmpsc::Sender<String>, reply: oneshot::Sender<Result<Joined, String>> },
+    Join { user: String, name: String, access: Access, since: u64, out: tmpsc::Sender<String>, reply: oneshot::Sender<Result<Joined, String>> },
     Leave { peer: String },
     Submit { peer: String, id: u64, cid: String, base: u64, tx: Vec<Op> },
     /// A text document's Yjs update.
@@ -280,6 +282,28 @@ impl RoomState {
         Ok(rev)
     }
 
+    /// Refuses a transaction that does more than somebody with `access` may.
+    pub fn permit_tx(&self, access: Access, author: &str, base: u64, tx: &[Op]) -> Result<(), SubmitError> {
+        match (access, &self.content) {
+            (Access::Write, _) => Ok(()),
+            (Access::Comment, Content::Sheet(room)) => {
+                // Checked as it will be applied, after what its author has not seen.
+                let rebased = room.rebase(base, tx)?;
+                crate::comments::check(&room.doc, author, &rebased).map_err(SubmitError::Invalid)
+            }
+            _ => Err(SubmitError::Invalid("read-only".into())),
+        }
+    }
+
+    /// The same for a text document's update.
+    pub fn permit_update(&self, access: Access, author: &str, update: &[u8]) -> Result<(), TextError> {
+        match (access, &self.content) {
+            (Access::Write, _) => Ok(()),
+            (Access::Comment, Content::Text(room)) => pp_office_text::access::comment_only(&room.doc, update, author).map_err(TextError::Invalid),
+            _ => Err(TextError::Invalid("read-only".into())),
+        }
+    }
+
     fn send_to(&mut self, peer: &str, text: String) {
         let failed = self.conns.get(peer).is_some_and(|c| c.out.try_send(text).is_err());
         if failed {
@@ -329,7 +353,7 @@ impl RoomState {
 
     fn handle(&mut self, msg: Msg) -> bool {
         match msg {
-            Msg::Join { user, name, can_write, since, out, reply } => {
+            Msg::Join { user, name, access, since, out, reply } => {
                 self.last_used = Instant::now();
                 let rev = self.rev();
                 if since > rev {
@@ -363,7 +387,8 @@ impl RoomState {
                     user,
                     name,
                     color: COLORS[self.next_color % COLORS.len()].to_string(),
-                    can_write,
+                    can_write: access == Access::Write,
+                    access,
                 };
                 self.next_color += 1;
                 let peers: Vec<Value> = self.conns.values().map(|c| json!({"peer": c.peer, "sel": c.sel})).collect();
@@ -374,12 +399,10 @@ impl RoomState {
             Msg::Leave { peer } => self.leave(&peer),
             Msg::Submit { peer, id, cid, base, tx } => {
                 let Some(conn) = self.conns.get(&peer) else { return true };
-                let (name, can_write, out) = (conn.peer.name.clone(), conn.peer.can_write, conn.out.clone());
-                let result = if can_write {
-                    self.submit(&name, Some((&peer, id)), Some(&cid), base, tx)
-                } else {
-                    Err(SubmitError::Invalid("read-only".into()))
-                };
+                let (name, access, out) = (conn.peer.name.clone(), conn.peer.access, conn.out.clone());
+                // One already applied is acknowledged again, not judged again.
+                let permitted = if self.seen.contains_key(&cid) { Ok(()) } else { self.permit_tx(access, &name, base, &tx) };
+                let result = permitted.and_then(|()| self.submit(&name, Some((&peer, id)), Some(&cid), base, tx));
                 if let Err(e) = result {
                     let reason = match &e {
                         SubmitError::Stale => "stale",
@@ -394,12 +417,9 @@ impl RoomState {
             }
             Msg::Update { peer, id, cid, update } => {
                 let Some(conn) = self.conns.get(&peer) else { return true };
-                let (name, can_write, out) = (conn.peer.name.clone(), conn.peer.can_write, conn.out.clone());
-                let result = if can_write {
-                    self.submit_text(&name, Some((&peer, id)), Some(&cid), &update)
-                } else {
-                    Err(TextError::Invalid("read-only".into()))
-                };
+                let (name, access, out) = (conn.peer.name.clone(), conn.peer.access, conn.out.clone());
+                let permitted = if self.seen.contains_key(&cid) { Ok(()) } else { self.permit_update(access, &name, &update) };
+                let result = permitted.and_then(|()| self.submit_text(&name, Some((&peer, id)), Some(&cid), &update));
                 if let Err(e) = result {
                     let reason = match &e {
                         TextError::Invalid(_) => "invalid",

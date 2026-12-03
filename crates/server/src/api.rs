@@ -15,7 +15,7 @@ use pp_office_text::TextDoc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::auth::{AuthConfig, Identity};
+use crate::auth::{Access, AuthConfig, Identity};
 use crate::rooms::{Content, RoomState, Rooms};
 use crate::store::{Kind, Store};
 
@@ -68,6 +68,13 @@ impl App {
         let who = self.who(headers, q)?;
         if !who.may_write(doc) {
             return Err(ApiError(StatusCode::FORBIDDEN, "no write access to this workbook".into()));
+        }
+        Ok(who)
+    }
+    fn commenter(&self, headers: &HeaderMap, q: &HashMap<String, String>, doc: &str) -> ApiResult<Identity> {
+        let who = self.who(headers, q)?;
+        if !who.may_comment(doc) {
+            return Err(ApiError(StatusCode::FORBIDDEN, "no access to comment on this document".into()));
         }
         Ok(who)
     }
@@ -226,8 +233,9 @@ pub async fn snapshot(State(app): State<App>, headers: HeaderMap, Path(id): Path
             (header::CACHE_CONTROL, "no-store".to_string()),
             (header::HeaderName::from_static("x-rev"), rev.to_string()),
             (header::HeaderName::from_static("x-can-write"), who.may_write(&id).to_string()),
+            (header::HeaderName::from_static("x-access"), who.access.as_str().to_string()),
             (header::HeaderName::from_static("x-kind"), kind.as_str().to_string()),
-            (header::ACCESS_CONTROL_EXPOSE_HEADERS, "x-rev, x-can-write, x-kind".to_string()),
+            (header::ACCESS_CONTROL_EXPOSE_HEADERS, "x-rev, x-can-write, x-access, x-kind".to_string()),
         ],
         bytes,
     )
@@ -312,7 +320,7 @@ pub struct EditBody {
 }
 
 /// Applies agent edits to a text document as one update through the room.
-pub fn apply_text_edits(s: &mut RoomState, author: &str, edits: &[pp_office_text::Edit], key: Option<&str>) -> Result<Value, String> {
+pub fn apply_text_edits(s: &mut RoomState, author: &str, access: Access, edits: &[pp_office_text::Edit], key: Option<&str>) -> Result<Value, String> {
     if edits.is_empty() {
         return Err("no edits".into());
     }
@@ -329,16 +337,17 @@ pub fn apply_text_edits(s: &mut RoomState, author: &str, edits: &[pp_office_text
     let mut new_id = || format!("c{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
     let update = pp_office_text::edit::update_for(s.text()?, edits, author, now, &mut new_id)?;
     let Some(update) = update else { return Ok(json!({"rev": s.rev(), "changed": false})) };
+    s.permit_update(access, author, &update).map_err(|e| e.to_string())?;
     let rev = s.submit_text(author, None, cid.as_deref(), &update).map_err(|e| e.to_string())?;
     Ok(json!({"rev": rev, "changed": true}))
 }
 
 pub async fn edit_text(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, Json(body): Json<EditBody>) -> ApiResult<Json<Value>> {
-    let who = app.writer(&headers, &q, &id)?;
+    let who = app.commenter(&headers, &q, &id)?;
     text_only(&app, &id)?;
     let out = app
         .rooms
-        .with(&id, move |s| apply_text_edits(s, &who.name, &body.edits, body.key.as_deref()))
+        .with(&id, move |s| apply_text_edits(s, &who.name, who.access, &body.edits, body.key.as_deref()))
         .await
         .map_err(room_err)?
         .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e))?;
@@ -581,12 +590,18 @@ pub fn apply_ops(state: &mut RoomState, author: &str, base: Option<u64>, ops: Ve
     Ok(json!({"rev": seq.rev, "ops": seq.tx}))
 }
 
+/// [`apply_ops`] for a caller who may only be allowed to comment.
+pub fn apply_ops_as(state: &mut RoomState, who: &str, access: Access, base: Option<u64>, ops: Vec<Op>) -> Result<Value, SubmitError> {
+    state.permit_tx(access, who, base.unwrap_or(state.rev()), &ops)?;
+    apply_ops(state, who, base, ops)
+}
+
 pub async fn ops(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, Json(body): Json<OpsBody>) -> ApiResult<Json<Value>> {
-    let who = app.writer(&headers, &q, &id)?;
+    let who = app.commenter(&headers, &q, &id)?;
     if body.ops.is_empty() {
         return Err(bad("no ops"));
     }
-    let out = app.rooms.with(&id, move |s| apply_ops(s, &who.name, body.base, body.ops)).await.map_err(room_err)?.map_err(submit_error)?;
+    let out = app.rooms.with(&id, move |s| apply_ops_as(s, &who.name, who.access, body.base, body.ops)).await.map_err(room_err)?.map_err(submit_error)?;
     Ok(Json(out))
 }
 

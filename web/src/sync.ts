@@ -76,6 +76,8 @@ export interface Shift {
 export class Session {
   wb!: Workbook;
   canWrite = true;
+  /** True for writers too. */
+  canComment = true;
   status: Status = "connecting";
   /** Bumped on every change to the replica; readers cache against it. */
   version = 0;
@@ -122,6 +124,7 @@ export class Session {
     if (!res.ok) throw new Error(`không tải được phiên bản ${rev}`);
     s.wb = new Workbook(new Uint8Array(await res.arrayBuffer()), rev, s.client);
     s.canWrite = false;
+    s.canComment = false;
     s.status = "online";
     return s;
   }
@@ -137,6 +140,7 @@ export class Session {
     }
     const rev = Number(res.headers.get("x-rev") ?? 0);
     this.canWrite = res.headers.get("x-can-write") !== "false";
+    this.canComment = res.headers.get("x-access") !== "read";
     const bytes = new Uint8Array(await res.arrayBuffer());
     const old = this.wb as Workbook | undefined;
     let rescued: unknown[] = [];
@@ -221,6 +225,7 @@ export class Session {
       case "welcome":
         this.me = msg.peer;
         this.canWrite = this.canWrite && msg.peer?.can_write !== false;
+        this.canComment = this.canComment && msg.peer?.access !== "read";
         this.peers.clear();
         this.presence.clear();
         for (const entry of msg.peers ?? []) {
@@ -329,8 +334,9 @@ export class Session {
   /** Applies an edit made here. Returns false (and reports why) if it was refused. */
   apply(ops: Op[]): boolean {
     if (ops.length === 0) return true;
-    if (!this.canWrite) {
-      this.emit("error", "Bạn chỉ có quyền xem bảng tính này.");
+    const commenting = this.canComment && ops.every((o) => o.t === "extra" && o.kind === "comment" && o.value != null);
+    if (!this.canWrite && !commenting) {
+      this.emit("error", this.canComment ? "Bạn chỉ có quyền nhận xét bảng tính này." : "Bạn chỉ có quyền xem bảng tính này.");
       return false;
     }
     try {

@@ -336,7 +336,14 @@ function Writer({
 
   function openComment() {
     const e = editorRef.current;
-    if (!e || !e.isEditable) return;
+    if (!e || !session.canComment || session.frozen) return;
+    // A page that cannot be typed into does not follow the browser's selection.
+    const picked = window.getSelection();
+    if (!e.isEditable && picked?.rangeCount && !picked.isCollapsed) {
+      const range = picked.getRangeAt(0);
+      if (e.view.dom.contains(range.commonAncestorContainer))
+        e.commands.setTextSelection({ from: e.view.posAtDOM(range.startContainer, range.startOffset), to: e.view.posAtDOM(range.endContainer, range.endOffset) });
+    }
     const { from, to, empty } = e.state.selection;
     if (empty) {
       notice("Chọn một đoạn văn bản để nhận xét.");
@@ -344,6 +351,19 @@ function Writer({
     }
     setDialog({ kind: "comment", quote: e.state.doc.textBetween(from, to, " ") });
   }
+
+  // The editor's own shortcut does not reach a page that cannot be typed into.
+  useEffect(() => {
+    if (editable || !session.canComment || session.frozen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.altKey && event.code === "KeyM") {
+        event.preventDefault();
+        openComment();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   const rename = async (n: string) => {
     try {
@@ -452,7 +472,7 @@ function Writer({
             )}
             {!session.canWrite && !session.frozen && (
               <span className="save-state">
-                <Lock size={13} /> Chỉ xem
+                <Lock size={13} /> {session.canComment ? "Chỉ nhận xét" : "Chỉ xem"}
               </span>
             )}
           </div>

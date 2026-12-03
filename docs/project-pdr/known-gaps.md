@@ -1,14 +1,16 @@
 # Known gaps and risks
 
-State as of 2026-12-02.
+State as of 2026-12-03.
 
 ## Security — resolve before shared use
 
 No security review has been done.
 
 - **Open mode is the default**: without `PP_OFFICE_SECRET` or `PP_OFFICE_API_KEY`, anyone who can reach the server can read and edit everything.
-- CORS is permissive. Combined with open mode, a web page visited in a browser on the same machine or network may be able to call the server (not tested).
-- A token without `mode`, or with any value other than `ro`, can write; without `doc` it covers every workbook.
+- Cross-origin browser requests are refused (`Origin` must match `Host`). DNS rebinding passes that check, so open mode stays for development only. A reverse proxy must pass `Host` through.
+- A token without `doc` covers every document; `admin` allows create, delete and import even with a read-only `mode`.
+- Comment authorship is the token's `name`, which need not be unique; writers can still change any comment.
+- In a text document, a commenter cannot comment on text that already has a comment: the change is refused and the page reloads.
 - Permissions are fixed when a socket connects: an expired token or removed access does not end an open session.
 - Tokens may travel in the URL (`?token=`), where logs and history can keep them.
 - No range- or sheet-level permissions, rate limits or quotas.
@@ -19,7 +21,7 @@ No security review has been done.
 - Undo of a paste that carried conditional formatting is not exact.
 - HTTP/MCP writes are not idempotent on retry.
 - No restore from history in place: view an old revision and make a copy.
-- No backup procedure.
+- Backups are taken by hand (`pp-office-server backup`); nothing schedules or ships them.
 - Engine upgrades can break old snapshots and change how logs replay.
 
 ## Performance — unmeasured

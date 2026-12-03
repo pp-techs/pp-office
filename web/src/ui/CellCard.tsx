@@ -36,6 +36,7 @@ export function CellCard({
   const box = grid.cellClientBox(row, col);
   const me = session.me?.name ?? credentials().user;
   const ro = !session.canWrite;
+  const mute = !session.canComment;
   if (!cell.link && !value && !pinned) return null;
 
   const send = () => {
@@ -83,14 +84,14 @@ export function CellCard({
           <div className="card-thread">
             <div className="card-head">
               <strong>Nhận xét · {cellName(row, col)}</strong>
-              {value && !ro && (
+              {value && !mute && (
                 <span>
                   <button type="button" className="icon-btn" title="Đánh dấu đã giải quyết" aria-label="Đánh dấu đã giải quyết" onClick={() => (session.apply([{ t: "extra", sheet: grid.sheet, kind: "comment", id: thread!.id, value: { ...value, resolved: true } }]), onClose())}>
                     <Check size={15} />
                   </button>
-                  <button type="button" className="icon-btn" title="Xoá chuỗi nhận xét" aria-label="Xoá chuỗi nhận xét" onClick={() => (session.apply([{ t: "extra", sheet: grid.sheet, kind: "comment", id: thread!.id, value: null }]), onClose())}>
+                  {!ro && <button type="button" className="icon-btn" title="Xoá chuỗi nhận xét" aria-label="Xoá chuỗi nhận xét" onClick={() => (session.apply([{ t: "extra", sheet: grid.sheet, kind: "comment", id: thread!.id, value: null }]), onClose())}>
                     <Trash2 size={14} />
-                  </button>
+                  </button>}
                 </span>
               )}
             </div>
@@ -104,7 +105,7 @@ export function CellCard({
                 <p>{item.text}</p>
               </div>
             ))}
-            {!ro && (pinned || value) && (
+            {!mute && (pinned || value) && (
               <div className="comment-new">
                 <textarea
                   autoFocus={pinned}

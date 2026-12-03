@@ -11,13 +11,42 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
 
+/// What somebody may do with a document. Each level includes the ones before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    Read,
+    /// Reads, and starts, answers and resolves comment threads.
+    Comment,
+    Write,
+}
+
+impl Access {
+    /// The `mode` of a token. Anything unknown, or nothing, only reads.
+    fn from_mode(mode: Option<&str>) -> Access {
+        match mode {
+            Some("write" | "rw") => Access::Write,
+            Some("comment") => Access::Comment,
+            _ => Access::Read,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Access::Read => "read",
+            Access::Comment => "comment",
+            Access::Write => "write",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Identity {
     pub user: String,
     pub name: String,
     /// The one workbook the token is for; `None` for all of them.
     pub doc: Option<String>,
-    pub can_write: bool,
+    pub access: Access,
     /// May create, list and delete workbooks.
     pub admin: bool,
 }
@@ -26,8 +55,11 @@ impl Identity {
     pub fn may_read(&self, doc: &str) -> bool {
         self.doc.as_deref().map_or(true, |d| d == doc)
     }
+    pub fn may_comment(&self, doc: &str) -> bool {
+        self.access >= Access::Comment && self.may_read(doc)
+    }
     pub fn may_write(&self, doc: &str) -> bool {
-        self.can_write && self.may_read(doc)
+        self.access == Access::Write && self.may_read(doc)
     }
 }
 
@@ -83,7 +115,7 @@ impl AuthConfig {
             name: claims.name.unwrap_or_else(|| claims.sub.clone()),
             user: claims.sub,
             doc: claims.doc.filter(|d| d != "*"),
-            can_write: claims.mode.as_deref() != Some("ro"),
+            access: Access::from_mode(claims.mode.as_deref()),
             admin: claims.admin.unwrap_or(false),
         })
     }
@@ -103,13 +135,13 @@ impl AuthConfig {
                 .or_else(|| headers.get("x-user").and_then(|v| v.to_str().ok()).map(str::to_string))
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| "anonymous".to_string());
-            return Ok(Identity { user: name.clone(), name, doc: None, can_write: true, admin: true });
+            return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true });
         }
         let Some(given) = given else { return Err("missing credentials".into()) };
         if let Some(key) = &self.api_key {
             if constant_eq(key.as_bytes(), given.as_bytes()) {
                 let name = headers.get("x-user").and_then(|v| v.to_str().ok()).unwrap_or("api").to_string();
-                return Ok(Identity { user: name.clone(), name, doc: None, can_write: true, admin: true });
+                return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true });
             }
         }
         self.verify_jwt(given)
@@ -137,6 +169,10 @@ mod tests {
         let id = cfg.identify(&HeaderMap::new(), Some(&t), None).unwrap();
         assert_eq!((id.user.as_str(), id.name.as_str()), ("u1", "An"));
         assert!(id.may_read("d1") && !id.may_read("d2") && !id.may_write("d1") && !id.admin);
+        for (mode, access) in [(Some("write"), Access::Write), (Some("rw"), Access::Write), (Some("comment"), Access::Comment), (Some("ro"), Access::Read), (Some("RW"), Access::Read), (None, Access::Read)] {
+            let t = sign("s3cret", serde_json::json!({"sub": "u1", "mode": mode, "exp": exp}));
+            assert_eq!(cfg.identify(&HeaderMap::new(), Some(&t), None).unwrap().access, access, "{mode:?}");
+        }
         assert!(cfg.identify(&HeaderMap::new(), Some(&sign("other", serde_json::json!({"sub": "u1", "exp": exp}))), None).is_err());
         assert!(cfg.identify(&HeaderMap::new(), Some(&sign("s3cret", serde_json::json!({"sub": "u1", "exp": 5}))), None).is_err());
         assert!(cfg.identify(&HeaderMap::new(), None, Some("mallory")).is_err());

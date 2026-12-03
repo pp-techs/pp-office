@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test("a workbook still opens in the spreadsheet editor and saves a typed cell", async ({ page }) => {
   const res = await page.request.post("/api/docs", { data: { name: "Bảng thử" } });
@@ -12,4 +12,51 @@ test("a workbook still opens in the spreadsheet editor and saves a typed cell", 
   await expect
     .poll(async () => (await (await page.request.get(`/api/docs/${id}/range?ref=A1`)).json()).values?.[0]?.[0])
     .toBe("Xin chào");
+});
+
+async function sheet(page: Page, user = "An", id?: string) {
+  id ??= (await (await page.request.post("/api/docs", { data: { name: "Bảng thử" } })).json()).id as string;
+  await page.goto(`/d/${id}?user=${user}`);
+  await expect(page.locator(".save-state")).toContainText("Đã lưu");
+  return id;
+}
+
+const values = (page: Page, id: string, ref: string) => async () => (await (await page.request.get(`/api/docs/${id}/range?ref=${ref}`)).json()).values;
+
+async function enter(page: Page, ...cells: string[]) {
+  for (const text of cells) {
+    await page.keyboard.type(text);
+    await page.keyboard.press("Enter");
+  }
+}
+
+async function goTo(page: Page, ref: string) {
+  await page.getByLabel("Ô hoặc dải ô").fill(ref);
+  await page.getByLabel("Ô hoặc dải ô").press("Enter");
+}
+
+test("a formula recalculates when its input changes, and undo takes the change back", async ({ page }) => {
+  const id = await sheet(page);
+  await enter(page, "2", "3", "=SUM(A1:A2)");
+  await expect.poll(values(page, id, "A3")).toEqual([[5]]);
+  await goTo(page, "A1");
+  await enter(page, "10");
+  await expect.poll(values(page, id, "A3")).toEqual([[13]]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(values(page, id, "A3")).toEqual([[5]]);
+});
+
+test("two people see each other's cells, and they are still there after a reload", async ({ page, browser }) => {
+  const id = await sheet(page);
+  const other = await (await browser.newContext()).newPage();
+  await sheet(other, "Binh", id);
+  await enter(page, "từ An");
+  await goTo(other, "B1");
+  await enter(other, "từ Bình");
+  await expect.poll(values(page, id, "A1:B1")).toEqual([["từ An", "từ Bình"]]);
+  await goTo(page, "B1");
+  await expect(page.getByLabel("Thanh công thức")).toHaveValue("từ Bình");
+  await page.reload();
+  await goTo(page, "B1");
+  await expect(page.getByLabel("Thanh công thức")).toHaveValue("từ Bình");
 });

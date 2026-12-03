@@ -310,7 +310,7 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
       <Btn icon={<WrapText size={16} />} title="Xuống dòng tự động" onClick={() => ui.wrap(!st.wr)} active={!!st.wr} disabled={ro} />
       <span className="tb-sep" />
       <Btn icon={<Link size={16} />} title="Chèn liên kết (Ctrl+K)" onClick={() => ui.dialog({ kind: "link" })} disabled={ro} />
-      <Btn icon={<MessageSquarePlus size={16} />} title="Thêm nhận xét (Ctrl+Alt+M)" onClick={() => ui.comment()} disabled={ro} />
+      <Btn icon={<MessageSquarePlus size={16} />} title="Thêm nhận xét (Ctrl+Alt+M)" onClick={() => ui.comment()} disabled={!session.canComment} />
       <Btn icon={<ChartColumn size={16} />} title="Chèn biểu đồ" onClick={() => ui.dialog({ kind: "chart" })} disabled={ro} />
       <Btn icon={<ListFilter size={16} />} title={filter ? "Xoá bộ lọc" : "Tạo bộ lọc"} onClick={() => cmd.toggleFilter(ctx)} active={!!filter} disabled={ro} />
       <Drop

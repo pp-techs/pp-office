@@ -364,7 +364,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
             )}
             {!session.canWrite && !session.frozen && (
               <span className="save-state">
-                <Lock size={13} /> Chỉ xem
+                <Lock size={13} /> {session.canComment ? "Chỉ nhận xét" : "Chỉ xem"}
               </span>
             )}
           </div>

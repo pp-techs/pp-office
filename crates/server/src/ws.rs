@@ -38,8 +38,8 @@ pub async fn serve(socket: WebSocket, rooms: Arc<Rooms>, doc: String, who: Ident
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<String>(OUT_BUFFER);
     let (reply_tx, reply_rx) = oneshot::channel();
-    let can_write = who.may_write(&doc);
-    let join = Msg::Join { user: who.user.clone(), name: who.name.clone(), can_write, since, out: out_tx, reply: reply_tx };
+    let access = who.access;
+    let join = Msg::Join { user: who.user.clone(), name: who.name.clone(), access, since, out: out_tx, reply: reply_tx };
     let joined = match rooms.send(&doc, join) {
         Ok(()) => reply_rx.await.unwrap_or_else(|_| Err("room closed".into())),
         Err(e) => Err(e),

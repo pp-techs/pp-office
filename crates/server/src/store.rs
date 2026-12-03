@@ -112,6 +112,18 @@ fn e<T: std::fmt::Display>(err: T) -> String {
     err.to_string()
 }
 
+/// Copies the database into `dest`, which must not exist yet. The copy is one
+/// consistent state, with no `-wal` file beside it.
+pub fn backup(db: &Path, dest: &Path) -> Res<()> {
+    if dest.exists() {
+        return Err(format!("{} already exists", dest.display()));
+    }
+    let conn = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(e)?;
+    conn.pragma_update(None, "busy_timeout", 5000).map_err(e)?;
+    conn.execute("VACUUM INTO ?1", params![dest.to_str().ok_or("backup path is not UTF-8")?]).map_err(e)?;
+    Ok(())
+}
+
 impl Store {
     pub fn open(path: &Path, full_fsync: bool) -> Res<Store> {
         if let Some(dir) = path.parent() {

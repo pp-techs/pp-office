@@ -100,6 +100,8 @@ fn arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Value, String> {
     let need_read = |doc: &str| if who.may_read(doc) { Ok(()) } else { Err("no access to this workbook".to_string()) };
     let need_write = |doc: &str| if who.may_write(doc) { Ok(()) } else { Err("no write access to this workbook".to_string()) };
+    let need_comment = |doc: &str| if who.may_comment(doc) { Ok(()) } else { Err("no access to comment on this document".to_string()) };
+    let access = who.access;
     match name {
         "list_workbooks" => {
             if !who.admin {
@@ -159,13 +161,13 @@ async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Val
         }
         "apply_ops" => {
             let doc = arg(args, "workbook")?;
-            need_write(doc)?;
+            need_comment(doc)?;
             let ops: Vec<Op> = serde_json::from_value(args.get("ops").cloned().unwrap_or(Value::Null)).map_err(|e| format!("invalid ops: {e}"))?;
             if ops.is_empty() {
                 return Err("no ops".into());
             }
             let author = who.name.clone();
-            app.rooms.with(doc, move |s| api::apply_ops(s, &author, None, ops).map_err(|e| e.to_string())).await?
+            app.rooms.with(doc, move |s| api::apply_ops_as(s, &author, access, None, ops).map_err(|e| e.to_string())).await?
         }
         "list_documents" => {
             if !who.admin {
@@ -190,11 +192,11 @@ async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Val
         }
         "edit_document" => {
             let doc = arg(args, "document")?;
-            need_write(doc)?;
+            need_comment(doc)?;
             let edits: Vec<pp_office_text::Edit> = serde_json::from_value(args.get("edits").cloned().unwrap_or(Value::Null)).map_err(|e| format!("invalid edits: {e}"))?;
             let key = args.get("key").and_then(|v| v.as_str()).map(str::to_string);
             let author = who.name.clone();
-            app.rooms.with(doc, move |s| api::apply_text_edits(s, &author, &edits, key.as_deref())).await?
+            app.rooms.with(doc, move |s| api::apply_text_edits(s, &author, access, &edits, key.as_deref())).await?
         }
         "export_csv" => {
             let doc = arg(args, "workbook")?;

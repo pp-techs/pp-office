@@ -38,6 +38,8 @@ export class TextSession {
   readonly doc = new Y.Doc();
   readonly awareness = new Awareness(this.doc);
   canWrite = true;
+  /** True for writers too. */
+  canComment = true;
   status: Status = "connecting";
   me: Peer | null = null;
   peers = new Map<string, Peer>();
@@ -82,6 +84,7 @@ export class TextSession {
     const s = new TextSession(id, true);
     await s.load(`/docs/${id}/versions/${rev}/snapshot`);
     s.canWrite = false;
+    s.canComment = false;
     s.status = "online";
     return s;
   }
@@ -94,6 +97,7 @@ export class TextSession {
     if (kind && kind !== "text") throw new Error("Đây không phải tài liệu văn bản.");
     this.rev = Math.max(this.rev, Number(res.headers.get("x-rev") ?? 0));
     if (res.headers.get("x-can-write") === "false") this.canWrite = false;
+    if (res.headers.get("x-access") === "read") this.canComment = false;
     Y.applyUpdate(this.doc, new Uint8Array(await res.arrayBuffer()), REMOTE);
   }
 
@@ -156,6 +160,7 @@ export class TextSession {
       case "welcome":
         this.me = msg.peer;
         if (msg.peer?.can_write === false) this.canWrite = false;
+        if (msg.peer?.access === "read") this.canComment = false;
         this.dropPeers();
         for (const entry of msg.peers ?? []) {
           const p: Peer | undefined = entry?.peer;
@@ -182,7 +187,12 @@ export class TextSession {
         break;
       case "reject":
         this.unacked.delete(msg.id);
-        if (msg.detail === "read-only") {
+        if (msg.detail === "you may only comment") {
+          // This replica holds a change the server does not: start again from the server's.
+          this.unacked.clear();
+          window.alert("Thay đổi vừa rồi vượt quá quyền nhận xét. Trang sẽ được tải lại.");
+          location.reload();
+        } else if (msg.detail === "read-only") {
           this.canWrite = false;
           this.emit("error", "Bạn chỉ có quyền xem tài liệu này.");
         } else if (msg.reason === "storage") this.emit("error", "Máy chủ không lưu được thay đổi vừa rồi. Tải lại trang để tiếp tục.");

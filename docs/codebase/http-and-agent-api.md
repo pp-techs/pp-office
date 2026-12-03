@@ -25,6 +25,8 @@ Routes are defined in `crates/server/src/main.rs`. All paths below are under `/a
 
 Writing a value: a string starting with `=` is a formula; other strings stay text unless `parse` is true; `null` empties the cell.
 
+Access ([levels](../architecture/host-integration.md#access-levels)): `ops`, `edit`, `apply_ops` and `edit_document` also accept `comment` callers for comment-only changes, otherwise `422`. `snapshot` answers `x-access`.
+
 `409` means the `base` revision is too old; `422` an invalid operation or text edit (the message names the failing edit).
 
 ## WebSocket frames

@@ -11,7 +11,7 @@ cd web && bun install && bun run wasm && bun run build   # build the web client
 cd .. && cargo run --release -p pp-office-server         # http://127.0.0.1:8787
 ```
 
-Without `PP_OFFICE_SECRET` or `PP_OFFICE_API_KEY` the server is **open**: anyone who can reach it can read and edit every workbook. Development only.
+Without `PP_OFFICE_SECRET` or `PP_OFFICE_API_KEY` the server is **open**: anyone who can reach it can read and edit every workbook. Development only; an open server refuses to listen beyond loopback unless `PP_OFFICE_ALLOW_OPEN=1`.
 
 ## Documentation
 

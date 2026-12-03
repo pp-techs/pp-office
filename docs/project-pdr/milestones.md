@@ -26,14 +26,15 @@ Dates and order of planned milestones are not committed. "Done" means implemente
 
 - [ ] Real use with company files for several days
 - [ ] Vietnamese IME (Telex/VNI) checked with a real input method
-- [ ] Close the security items in [known-gaps.md](known-gaps.md)
-- [ ] Backup and restore procedure
-- [ ] Browser tests in the repository
+- [ ] Close the security items in [known-gaps.md](known-gaps.md) — done 2026-12-03: cross-origin requests refused, no open server beyond loopback; token and session items remain
+- [x] Backup and restore procedure (2026-12-03; restore steps not rehearsed)
+- [ ] Browser tests in the repository — first formula, undo and two-person tests (2026-12-03); most of the editor is untested
 - [ ] Measure large and formula-heavy workbooks
 
 ### S4 — Host integration and permissions
 
-- [ ] Share roles enforced from the token, session revocation
+- [x] Read, comment and write enforced from the token (2026-12-03)
+- [ ] Session revocation
 - [ ] Webhooks, embedding, management API
 - [ ] Protected ranges and sheets
 - [ ] `@` mentions

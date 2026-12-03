@@ -2,7 +2,9 @@
 
 mod api;
 mod auth;
+mod comments;
 mod mcp;
+mod origin;
 mod rooms;
 mod store;
 mod ws;
@@ -14,7 +16,6 @@ use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
 use axum::Router;
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 fn env(name: &str) -> Option<String> {
@@ -31,7 +32,21 @@ async fn main() -> anyhow::Result<()> {
     let data = PathBuf::from(env("PP_OFFICE_DATA").unwrap_or_else(|| "data".into()));
     let web = PathBuf::from(env("PP_OFFICE_WEB_DIR").unwrap_or_else(|| "web/dist".into()));
     let auth = auth::AuthConfig { secret: env("PP_OFFICE_SECRET"), api_key: env("PP_OFFICE_API_KEY") };
+    // `backup <file>`: a consistent copy of the database, safe while a server runs.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => {}
+        ["backup", dest] => {
+            store::backup(&data.join("pp-office.db"), std::path::Path::new(dest)).map_err(anyhow::Error::msg)?;
+            println!("backup written to {dest}");
+            return Ok(());
+        }
+        _ => anyhow::bail!("usage: pp-office-server [backup <file>]"),
+    }
     if auth.is_open() {
+        if !addr.ip().is_loopback() && env("PP_OFFICE_ALLOW_OPEN").is_none() {
+            anyhow::bail!("refusing to listen on {addr} without credentials: set PP_OFFICE_SECRET or PP_OFFICE_API_KEY, or PP_OFFICE_ALLOW_OPEN=1 to let anyone who reaches it read and edit everything");
+        }
         tracing::warn!("no PP_OFFICE_SECRET or PP_OFFICE_API_KEY set: anybody who can reach this server can read and edit every workbook");
     }
 
@@ -77,7 +92,7 @@ async fn main() -> anyhow::Result<()> {
         .fallback_service(ServeDir::new(&web).fallback(ServeFile::new(web.join("index.html"))))
         .layer(DefaultBodyLimit::max(64 << 20))
         .layer(CompressionLayer::new())
-        .layer(CorsLayer::permissive())
+        .layer(axum::middleware::from_fn(origin::same_origin))
         .with_state(app);
 
     let listener = tokio::net::TcpListener::bind(addr).await?;

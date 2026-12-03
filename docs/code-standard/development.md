@@ -43,7 +43,18 @@ Use a separate `PP_OFFICE_ADDR` and `PP_OFFICE_DATA` for experiments so real dat
 | `PP_OFFICE_WEB_DIR` | `web/dist` | built web client |
 | `PP_OFFICE_SECRET` | – | HS256 secret for host-signed tokens |
 | `PP_OFFICE_API_KEY` | – | static key for agents and services |
+| `PP_OFFICE_ALLOW_OPEN` | – | allow a server without credentials to listen beyond loopback |
 | `PP_OFFICE_FULLFSYNC` | – | `F_FULLFSYNC` on every write (macOS) |
+
+## Backup and restore
+
+```sh
+PP_OFFICE_DATA=data pp-office-server backup /somewhere/pp-office-2026-12-03.db   # safe while the server runs
+```
+
+The file must not exist yet. It holds every document, its history and images.
+
+To restore: stop the server, move the old `data/` aside, create an empty `data/`, copy the backup to `data/pp-office.db`, start the server. Do not leave an old `pp-office.db-wal` beside the restored file.
 
 ## Data safety
 

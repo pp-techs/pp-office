@@ -4,10 +4,20 @@ PP Office is meant to run alone or inside a host application (the first one plan
 
 ## Implemented today
 
-- **No user store.** The host signs an HS256 JWT with the shared secret: `sub`, `name`, `exp` (required), `doc` (one workbook; absent or `*` means all), `mode` (`ro` is read-only; anything else, or absent, can write), `admin` (create, list, import, delete).
+- **No user store.** The host signs an HS256 JWT with the shared secret: `sub`, `name`, `exp` (required), `doc` (one workbook; absent or `*` means all), `mode` (`write` or `rw`, `comment`, otherwise read-only, also when absent), `admin` (create, list, import, delete).
 - A static API key for server-side callers, with `X-User` naming the author.
 - Credentials arrive as `Authorization: Bearer` or `?token=`.
 - With neither secret nor key configured the server is **open** to anyone who can reach it.
+
+### Access levels
+
+| `mode` | May |
+| ------ | --- |
+| `read` (`ro`, absent, unknown) | open, read, export, see history |
+| `comment` | also start threads, add messages under its own name, resolve and reopen |
+| `write` (`rw`) | everything on the document, including deleting threads |
+
+The server enforces this on the socket, the HTTP API and MCP. A commenter cannot edit or delete a message or thread, its own included. `admin` is separate: it covers create, list, import, delete and copy whatever the `mode`. The API key has `write` and `admin`.
 
 ## Proposed contract (not built)
 
