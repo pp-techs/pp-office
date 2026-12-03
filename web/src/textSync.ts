@@ -7,7 +7,8 @@
 
 import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
-import { apiUrl, credentials, type Status } from "./sync";
+import { Connection, mayStill, type Status } from "./connection";
+import { apiUrl, socketUrl } from "./sync";
 import type { Peer } from "./types";
 
 /** Origin of changes that came from the server, so they are not sent back. */
@@ -40,16 +41,11 @@ export class TextSession {
   canWrite = true;
   /** True for writers too. */
   canComment = true;
-  status: Status = "connecting";
-  me: Peer | null = null;
-  peers = new Map<string, Peer>();
   /** The highest revision this replica has seen. */
   rev = 0;
   readonly frozen: boolean;
 
-  private ws: WebSocket | null = null;
-  private closed = false;
-  private retry = 0;
+  private line: Connection;
   private next = 0;
   private unacked = new Map<number, Unacked>();
   private batch: Uint8Array[] = [];
@@ -62,6 +58,45 @@ export class TextSession {
 
   private constructor(readonly id: string, frozen: boolean) {
     this.frozen = frozen;
+    this.line = new Connection({
+      url: () => socketUrl(this.id, this.rev),
+      status: () => this.emit("status"),
+      welcome: (msg) => {
+        ({ write: this.canWrite, comment: this.canComment } = mayStill({ write: this.canWrite, comment: this.canComment }, msg.peer));
+        this.dropCursors();
+        for (const op of msg.ops ?? []) this.applyRemote(op.u, op.rev);
+        // Everything not yet confirmed goes again; the server knows the ids.
+        for (const [id, u] of this.unacked) this.line.send(JSON.stringify({ t: "update", id, cid: u.cid, u: u.u }));
+        this.flush();
+        this.sendAwareness();
+      },
+      message: (msg) => this.receive(msg),
+      peers: () => this.emit("peers"),
+      presence: (peer, sel) => this.applyPresence(peer, sel),
+      left: (peer) => {
+        const client = this.peerClient.get(peer);
+        if (client != null) removeAwarenessStates(this.awareness, [client], REMOTE);
+        this.peerClient.delete(peer);
+      },
+      disconnected: () => this.dropCursors(),
+      // Taking the whole state merges, so nothing local is lost.
+      resync: () => void this.load(`/docs/${this.id}/snapshot`).then(() => this.line.restart(), (e) => this.emit("error", String(e.message ?? e))),
+      gone: () => {
+        this.close();
+        this.emit("error", "Tài liệu này đã bị xoá.");
+      },
+    });
+  }
+
+  get status(): Status {
+    // A frozen replica has no line to wait for.
+    return this.frozen ? "online" : this.line.status;
+  }
+  get me(): Peer | null {
+    return this.line.me;
+  }
+  get peers(): Map<string, Peer> {
+    return this.line.peers;
   }
 
   static async open(id: string): Promise<TextSession> {
@@ -75,7 +110,7 @@ export class TextSession {
       if ([...added, ...updated, ...removed].includes(s.doc.clientID)) s.sendAwareness();
     });
     window.addEventListener("beforeunload", s.warnUnsaved);
-    s.connect();
+    s.line.connect();
     return s;
   }
 
@@ -85,7 +120,6 @@ export class TextSession {
     await s.load(`/docs/${id}/versions/${rev}/snapshot`);
     s.canWrite = false;
     s.canComment = false;
-    s.status = "online";
     return s;
   }
 
@@ -110,13 +144,6 @@ export class TextSession {
     for (const fn of [...this.listeners[event]]) (fn as (...a: any[]) => void)(...args);
   }
 
-  private setStatus(s: Status) {
-    if (this.status !== s) {
-      this.status = s;
-      this.emit("status");
-    }
-  }
-
   /** Updates made here that the server has not confirmed. */
   get pending(): number {
     return this.unacked.size + (this.batch.length ? 1 : 0);
@@ -128,55 +155,8 @@ export class TextSession {
 
   // ---- the wire ----
 
-  private connect() {
-    if (this.closed || this.frozen) return;
-    this.setStatus(this.retry === 0 ? "connecting" : "offline");
-    const { token, user } = credentials();
-    const q = new URLSearchParams({ since: String(this.rev) });
-    if (token) q.set("token", token);
-    else q.set("user", user);
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/api/docs/${this.id}/ws?${q}`);
-    this.ws = ws;
-    ws.onmessage = (ev) => this.receive(String(ev.data));
-    ws.onclose = () => {
-      if (this.ws !== ws) return;
-      this.ws = null;
-      this.dropPeers();
-      this.setStatus("offline");
-      if (!this.closed) setTimeout(() => this.connect(), Math.min(8000, 400 * 2 ** this.retry++));
-    };
-    ws.onerror = () => ws.close();
-  }
-
-  private receive(frame: string) {
-    let msg: any;
-    try {
-      msg = JSON.parse(frame);
-    } catch {
-      return;
-    }
+  private receive(msg: any) {
     switch (msg.t) {
-      case "welcome":
-        this.me = msg.peer;
-        if (msg.peer?.can_write === false) this.canWrite = false;
-        if (msg.peer?.access === "read") this.canComment = false;
-        this.dropPeers();
-        for (const entry of msg.peers ?? []) {
-          const p: Peer | undefined = entry?.peer;
-          if (!p || p.id === msg.peer.id) continue;
-          this.peers.set(p.id, p);
-          if (entry.sel) this.applyPresence(p.id, entry.sel);
-        }
-        for (const op of msg.ops ?? []) this.applyRemote(op.u, op.rev);
-        this.retry = 0;
-        this.setStatus("online");
-        this.emit("peers");
-        // Everything not yet confirmed goes again; the server knows the ids.
-        for (const [id, u] of this.unacked) this.ws?.send(JSON.stringify({ t: "update", id, cid: u.cid, u: u.u }));
-        this.flush();
-        this.sendAwareness();
-        break;
       case "update":
         this.applyRemote(msg.u, msg.rev);
         break;
@@ -199,32 +179,8 @@ export class TextSession {
         else this.emit("error", `Thay đổi không áp dụng được: ${msg.detail ?? ""}`);
         this.emit("status");
         break;
-      case "presence":
-        this.applyPresence(msg.peer, msg.sel);
-        break;
-      case "peer":
-        if (msg.event === "join") this.peers.set(msg.peer.id, msg.peer);
-        else {
-          const gone = typeof msg.peer === "string" ? msg.peer : msg.peer?.id;
-          this.peers.delete(gone);
-          const client = this.peerClient.get(gone);
-          if (client != null) removeAwarenessStates(this.awareness, [client], REMOTE);
-          this.peerClient.delete(gone);
-        }
-        this.emit("peers");
-        break;
       case "renamed":
         this.emit("renamed", String(msg.name));
-        break;
-      case "reload":
-        if (msg.reason === "not found") {
-          this.close();
-          this.setStatus("offline");
-          this.emit("error", "Tài liệu này đã bị xoá.");
-        } else if (msg.reason === "behind") {
-          // Too far behind for the log: take the whole state, which merges.
-          void this.load(`/docs/${this.id}/snapshot`).then(() => this.ws?.close(), (e) => this.emit("error", String(e.message ?? e)));
-        } else this.ws?.close();
         break;
     }
   }
@@ -251,7 +207,7 @@ export class TextSession {
     const id = ++this.next;
     const entry = { cid: `${this.client}-${id}`, u: toB64(u) };
     this.unacked.set(id, entry);
-    if (this.ws?.readyState === WebSocket.OPEN && this.status === "online") this.ws.send(JSON.stringify({ t: "update", id, ...entry }));
+    if (this.status === "online") this.line.send(JSON.stringify({ t: "update", id, ...entry }));
   }
 
   // ---- cursors ----
@@ -259,9 +215,9 @@ export class TextSession {
   private sendAwareness() {
     this.awarenessTimer ??= window.setTimeout(() => {
       this.awarenessTimer = null;
-      if (this.ws?.readyState !== WebSocket.OPEN || !this.awareness.getLocalState()) return;
+      if (!this.awareness.getLocalState()) return;
       const aw = toB64(encodeAwarenessUpdate(this.awareness, [this.doc.clientID]));
-      this.ws.send(JSON.stringify({ t: "presence", sel: { client: this.doc.clientID, aw } }));
+      this.line.send(JSON.stringify({ t: "presence", sel: { client: this.doc.clientID, aw } }));
     }, 60);
   }
 
@@ -275,21 +231,16 @@ export class TextSession {
     }
   }
 
-  private dropPeers() {
+  private dropCursors() {
     const clients = [...this.awareness.getStates().keys()].filter((c) => c !== this.doc.clientID);
     if (clients.length) removeAwarenessStates(this.awareness, clients, REMOTE);
-    this.peers.clear();
     this.peerClient.clear();
-    this.emit("peers");
   }
 
   close() {
-    this.closed = true;
     this.flush();
     window.removeEventListener("beforeunload", this.warnUnsaved);
-    const ws = this.ws;
-    this.ws = null;
-    ws?.close();
+    this.line.close();
     this.awareness.destroy();
   }
 }

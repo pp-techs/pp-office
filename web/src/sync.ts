@@ -4,6 +4,7 @@
 // the replica itself reconciles them with what other people and agents did.
 
 import init, { Workbook } from "./wasm/pp_office";
+import { Connection, mayStill, type Status } from "./connection";
 import type { CellInfo, Extra, Layout, Op, Peer, PeerSel, SheetInfo, Viewport } from "./types";
 
 let wasmReady: Promise<unknown> | null = null;
@@ -38,6 +39,16 @@ export function apiUrl(path: string, extra: Record<string, string> = {}): string
   return `/api${path}?${q}`;
 }
 
+/** The address of a document's room, catching up from revision `since`. */
+export function socketUrl(id: string, since: number): string {
+  const { token, user } = credentials();
+  const q = new URLSearchParams({ since: String(since) });
+  if (token) q.set("token", token);
+  else q.set("user", user);
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  return `${proto}://${location.host}/api/docs/${id}/ws?${q}`;
+}
+
 export async function api<T = any>(path: string, init?: RequestInit, extra?: Record<string, string>): Promise<T> {
   const res = await fetch(apiUrl(path, extra), init);
   if (!res.ok) {
@@ -53,7 +64,7 @@ export async function api<T = any>(path: string, init?: RequestInit, extra?: Rec
   return res.json();
 }
 
-export type Status = "connecting" | "online" | "offline";
+export type { Status };
 
 type Events = {
   change: () => void;
@@ -78,18 +89,13 @@ export class Session {
   canWrite = true;
   /** True for writers too. */
   canComment = true;
-  status: Status = "connecting";
   /** Bumped on every change to the replica; readers cache against it. */
   version = 0;
-  me: Peer | null = null;
-  peers = new Map<string, Peer>();
   presence = new Map<string, PeerSel>();
   /** True when this replica shows an old revision and takes no edits. */
   readonly frozen: boolean;
 
-  private ws: WebSocket | null = null;
-  private closed = false;
-  private retry = 0;
+  private line: Connection;
   /** Names this replica in the ids of its transactions; a fresh replica gets a fresh one, so ids are never reused. */
   private client = Math.random().toString(36).slice(2, 10);
   private listeners: { [K in keyof Events]: Set<Events[K]> } = {
@@ -106,13 +112,52 @@ export class Session {
 
   private constructor(readonly id: string, frozen: boolean) {
     this.frozen = frozen;
+    this.line = new Connection({
+      url: () => socketUrl(this.id, this.wb.rev()),
+      status: () => this.emit("status"),
+      welcome: (msg, _others, frame) => {
+        ({ write: this.canWrite, comment: this.canComment } = mayStill({ write: this.canWrite, comment: this.canComment }, msg.peer));
+        this.presence.clear();
+        this.feed(frame);
+        if (this.lastSel) this.sendPresenceNow();
+      },
+      message: (msg, frame) => {
+        if (msg.t !== "op" && msg.t !== "ack" && msg.t !== "reject") return;
+        this.feed(frame);
+        if (msg.t === "reject" && msg.reason !== "stale") this.emit("error", rejectText(msg));
+      },
+      peers: () => this.emit("peers"),
+      presence: (peer, sel) => {
+        if (sel) this.presence.set(peer, sel);
+        else this.presence.delete(peer);
+        this.emit("peers");
+      },
+      left: (peer) => void this.presence.delete(peer),
+      disconnected: () => {
+        this.wb.connectionReset();
+        this.presence.clear();
+      },
+      resync: () => void this.resync(),
+      gone: () => this.emit("error", "Bảng tính này đã bị xoá."),
+    });
+  }
+
+  get status(): Status {
+    // A frozen replica has no line to wait for.
+    return this.frozen ? "online" : this.line.status;
+  }
+  get me(): Peer | null {
+    return this.line.me;
+  }
+  get peers(): Map<string, Peer> {
+    return this.line.peers;
   }
 
   static async open(id: string): Promise<Session> {
     const s = new Session(id, false);
     await loadWasm();
     await s.load();
-    s.connect();
+    s.line.connect();
     return s;
   }
 
@@ -125,7 +170,6 @@ export class Session {
     s.wb = new Workbook(new Uint8Array(await res.arrayBuffer()), rev, s.client);
     s.canWrite = false;
     s.canComment = false;
-    s.status = "online";
     return s;
   }
 
@@ -178,105 +222,6 @@ export class Session {
     this.emit("change");
   }
 
-  private setStatus(s: Status) {
-    if (this.status !== s) {
-      this.status = s;
-      this.emit("status");
-    }
-  }
-
-  // ---- the wire ----
-
-  private connect() {
-    if (this.closed || this.frozen) return;
-    this.setStatus(this.retry === 0 ? "connecting" : "offline");
-    const { token, user } = credentials();
-    const q = new URLSearchParams({ since: String(this.wb.rev()) });
-    if (token) q.set("token", token);
-    else q.set("user", user);
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/api/docs/${this.id}/ws?${q}`);
-    this.ws = ws;
-    ws.onmessage = (ev) => this.receive(String(ev.data));
-    ws.onclose = () => {
-      if (this.ws !== ws) return;
-      this.ws = null;
-      this.wb.connectionReset();
-      this.peers.clear();
-      this.presence.clear();
-      this.emit("peers");
-      this.setStatus("offline");
-      if (!this.closed) {
-        const wait = Math.min(8000, 400 * 2 ** this.retry++);
-        setTimeout(() => this.connect(), wait);
-      }
-    };
-    ws.onerror = () => ws.close();
-  }
-
-  private receive(frame: string) {
-    let msg: any;
-    try {
-      msg = JSON.parse(frame);
-    } catch {
-      return;
-    }
-    switch (msg.t) {
-      case "welcome":
-        this.me = msg.peer;
-        this.canWrite = this.canWrite && msg.peer?.can_write !== false;
-        this.canComment = this.canComment && msg.peer?.access !== "read";
-        this.peers.clear();
-        this.presence.clear();
-        for (const entry of msg.peers ?? []) {
-          const p: Peer | undefined = entry?.peer;
-          if (!p || p.id === msg.peer.id) continue;
-          this.peers.set(p.id, p);
-          if (entry.sel) this.presence.set(p.id, entry.sel);
-        }
-        this.retry = 0;
-        this.emit("peers");
-        this.setStatus("online");
-        this.feed(frame);
-        if (this.lastSel) this.sendPresenceNow();
-        break;
-      case "op":
-      case "ack":
-        this.feed(frame);
-        break;
-      case "reject":
-        this.feed(frame);
-        if (msg.reason !== "stale") this.emit("error", rejectText(msg));
-        break;
-      case "presence":
-        if (msg.sel) this.presence.set(msg.peer, msg.sel);
-        else this.presence.delete(msg.peer);
-        this.emit("peers");
-        break;
-      case "peer":
-        if (msg.event === "join") this.peers.set(msg.peer.id, msg.peer);
-        else {
-          // A leave names the peer by its id alone.
-          const gone = typeof msg.peer === "string" ? msg.peer : msg.peer?.id;
-          this.peers.delete(gone);
-          this.presence.delete(gone);
-        }
-        this.emit("peers");
-        break;
-      case "reload":
-        // The room was closed (the server is stopping, or nobody was in it):
-        // this replica is still good, it only has to listen again.
-        if (/closed|shutting down|unavailable/.test(String(msg.reason))) this.ws?.close();
-        else if (msg.reason === "not found") {
-          this.closed = true;
-          this.ws?.close();
-          this.setStatus("offline");
-          this.emit("error", "Bảng tính này đã bị xoá.");
-        } else void this.resync();
-        break;
-    }
-  }
-
   private feed(frame: string) {
     const out = JSON.parse(this.wb.receive(frame));
     if (out.resync) {
@@ -290,10 +235,9 @@ export class Session {
   }
 
   private pump() {
-    const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN || this.status !== "online") return;
+    if (this.status !== "online") return;
     const frame = this.wb.nextToSend();
-    if (frame) ws.send(frame);
+    if (frame) this.line.send(frame);
   }
 
   private resyncing = false;
@@ -301,19 +245,15 @@ export class Session {
   private async resync() {
     if (this.resyncing) return;
     this.resyncing = true;
-    const ws = this.ws;
-    this.ws = null;
-    ws?.close();
+    this.line.suspend();
     this.wb.connectionReset();
-    this.setStatus("offline");
-    for (let attempt = 0; !this.closed; attempt++) {
+    for (let attempt = 0; !this.line.isClosed; attempt++) {
       try {
         const lost = await this.load();
         if (lost > 0) this.emit("error", `${lost} thay đổi chưa gửi không áp dụng lại được sau khi tải lại bảng tính.`);
         this.emit("reloaded");
-        this.retry = 0;
         this.resyncing = false;
-        this.connect();
+        this.line.resume();
         return;
       } catch (e) {
         if (attempt === 0) this.emit("error", String((e as Error).message ?? e));
@@ -324,9 +264,7 @@ export class Session {
   }
 
   close() {
-    this.closed = true;
-    this.ws?.close();
-    this.ws = null;
+    this.line.close();
   }
 
   // ---- editing ----
@@ -391,9 +329,7 @@ export class Session {
   }
 
   private sendPresenceNow() {
-    if (this.ws?.readyState === WebSocket.OPEN && this.lastSel) {
-      this.ws.send(JSON.stringify({ t: "presence", sel: this.lastSel }));
-    }
+    if (this.lastSel) this.line.send(JSON.stringify({ t: "presence", sel: this.lastSel }));
   }
 
   // ---- reading (parsed and cached until the next change) ----

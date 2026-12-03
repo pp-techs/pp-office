@@ -45,7 +45,8 @@ Tests (`crates/core/tests`): `converge.rs` random concurrent replicas, `trace.rs
 | Path | Responsibility |
 | ---- | -------------- |
 | `main.tsx`, `App.tsx` | entry; routes `/` and `/d/{id}` |
-| `sync.ts` | wasm replica + WebSocket, presence, reconnect |
+| `connection.ts` | the socket lifecycle of both editors: reconnect, status, who is there, `reload` |
+| `sync.ts` | wasm replica of a workbook, presence |
 | `commands.ts` | spreadsheet toolbar/menu/keyboard actions as ops |
 | `types.ts`, `extras.ts` | shared shapes; sheet-object types and validation rules |
 | `grid/GridView.ts` | canvas grid: selection, editing, clipboard, IME, resize, fill |
@@ -76,7 +77,7 @@ Tests: `sync.rs`, `convert.rs`, `docx.rs`, `schema.rs` (against `fixtures/schema
 
 | Path | Responsibility |
 | ---- | -------------- |
-| `textSync.ts` | `TextSession`: Yjs document, awareness, socket, unacknowledged updates, image upload |
+| `textSync.ts` | `TextSession`: Yjs document, awareness (over `connection.ts`), unacknowledged updates, image upload |
 | `text/extensions.ts`, `text/comments.ts`, `text/report.ts` | Tiptap extensions and the comment mark; comment threads; `.docx` report wording |
 | `text/commands.ts` | every command with a shortcut or button: keys, access, action |
 | `text/format.ts`, `text/keys.ts`, `text/paint.ts`, `text/page.ts`, `text/pages.ts`, `text/find.ts`, `text/toc.ts`, `text/headers.ts` | formatting extensions (tables, indents, text case included) and shortcuts; Google Docs keys and clear formatting; paint format; page setup in the document; print layout on screen; find and replace; table of contents; the page number node |
