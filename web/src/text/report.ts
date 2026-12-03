@@ -3,10 +3,10 @@
 export type Report = Record<string, number>;
 
 const WORDS: Record<string, string> = {
-  "comment marks (threads are not exported)": "nhận xét",
+  "comments on text that is gone": "nhận xét của đoạn đã bị xoá",
+  "comments over no text of their own (kept without it)": "vị trí của một số nhận xét chồng nhau",
   "images in a format .docx does not take (WebP)": "ảnh WebP",
   "images from other sites (kept as links)": "ảnh từ trang khác (giữ dạng liên kết)",
-  comments: "nhận xét",
   footnotes: "chú thích cuối trang",
   endnotes: "chú thích cuối tài liệu",
   "page headers": "đầu trang",

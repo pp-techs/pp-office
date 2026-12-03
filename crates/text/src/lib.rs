@@ -9,6 +9,8 @@
 pub mod access;
 #[cfg(feature = "docx")]
 pub mod docx;
+#[cfg(feature = "docx")]
+mod docx_comments;
 pub mod edit;
 pub mod html;
 pub mod markdown;
@@ -207,6 +209,12 @@ impl TextDoc {
         } else {
             blocks
         }
+    }
+
+    /// Adds comment threads, as the editor stores them. Only a new document is
+    /// given threads this way; their marks are in its blocks.
+    pub fn add_threads(&self, threads: &[Thread]) {
+        edit::write_threads(&self.doc, threads);
     }
 
     /// Comment threads, oldest first.

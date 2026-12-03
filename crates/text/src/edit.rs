@@ -135,6 +135,26 @@ fn message(id: &str, author: &str, ts: i64, text: &str) -> Any {
     Any::Map(Arc::new(m))
 }
 
+/// Puts threads into the `comments` map.
+pub(crate) fn write_threads(doc: &Doc, threads: &[Thread]) {
+    let comments = doc.get_or_insert_map("comments");
+    let mut txn = doc.transact_mut();
+    for t in threads {
+        let messages: Vec<Any> = t.messages.iter().map(|m| message(&m.id, &m.author, m.ts, &m.text)).collect();
+        comments.insert(&mut txn, t.id.as_str(), thread(&t.quote, &t.author, t.ts, t.resolved, messages));
+    }
+}
+
+fn thread(quote: &str, author: &str, ts: i64, resolved: bool, messages: Vec<Any>) -> MapPrelim {
+    MapPrelim::from([
+        ("quote", In::Any(Any::String(quote.into()))),
+        ("author", In::Any(Any::String(author.into()))),
+        ("ts", In::Any(Any::Number(yrs::Number::Int(ts)))),
+        ("resolved", In::Any(Any::Bool(resolved))),
+        ("messages", In::Array(ArrayPrelim::from(messages))),
+    ])
+}
+
 /// Every run of text in the document, in reading order.
 fn texts<T: ReadTxn>(txn: &T, fragment: &XmlFragmentRef) -> Vec<XmlTextRef> {
     fragment
@@ -245,17 +265,7 @@ fn apply_one(txn: &mut TransactionMut, fragment: &XmlFragmentRef, comments: &Map
             }
             let quote: String = find.chars().take(500).collect();
             let first = message(&(cx.new_id)(), cx.author, cx.now, body.trim());
-            comments.insert(
-                txn,
-                id.as_str(),
-                MapPrelim::from([
-                    ("quote", In::Any(Any::String(quote.into()))),
-                    ("author", In::Any(Any::String(cx.author.into()))),
-                    ("ts", In::Any(Any::Number(yrs::Number::Int(cx.now)))),
-                    ("resolved", In::Any(Any::Bool(false))),
-                    ("messages", In::Array(ArrayPrelim::from([first]))),
-                ]),
-            );
+            comments.insert(txn, id.as_str(), thread(&quote, cx.author, cx.now, false, vec![first]));
         }
         Edit::Reply { thread, text } => {
             let Some(Out::YMap(t)) = comments.get(txn, thread) else { return Err(format!("no comment thread '{thread}'")) };

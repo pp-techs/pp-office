@@ -184,11 +184,12 @@ async fn import_docx(app: App, given: &str, body: Bytes) -> ApiResult<Json<Value
             }
             Ok(format!("asset:{hash}"))
         };
-        let (blocks, setup, report) = pp_office_text::docx::import(&body, &mut keep)?;
+        let (blocks, setup, threads, report) = pp_office_text::docx::import_with_comments(&body, &mut keep)?;
         let doc = TextDoc::from_blocks(blocks);
         if setup != pp_office_text::model::PageSetup::default() {
             doc.set_page(&setup);
         }
+        doc.add_threads(&threads);
         Ok::<_, String>((doc.snapshot(), images, report))
     })
     .await
@@ -409,7 +410,7 @@ pub async fn export_docx(State(app): State<App>, headers: HeaderMap, Path(id): P
     app.reader(&headers, &q, &id)?;
     text_only(&app, &id)?;
     let name = app.store().meta(&id).map_err(internal)?.map(|m| m.name).unwrap_or_default();
-    let (blocks, setup) = app.rooms.with(&id, |s| s.text().map(|d| (d.blocks(), d.page()))).await.map_err(room_err)?.map_err(bad)?;
+    let (blocks, setup, threads) = app.rooms.with(&id, |s| s.text().map(|d| (d.blocks(), d.page(), d.threads()))).await.map_err(room_err)?.map_err(bad)?;
     let store = app.store().clone();
     let title = name.clone();
     let (bytes, report) = tokio::task::spawn_blocking(move || {
@@ -417,7 +418,7 @@ pub async fn export_docx(State(app): State<App>, headers: HeaderMap, Path(id): P
             let (mime, bytes) = store.asset(&id, src.strip_prefix("asset:")?).ok().flatten()?;
             Some(pp_office_text::docx::Image { mime, bytes })
         };
-        pp_office_text::docx::export(&title, &blocks, &setup, &image)
+        pp_office_text::docx::export_with_comments(&title, &blocks, &setup, &threads, &image)
     })
     .await
     .map_err(|e| internal(e.to_string()))?

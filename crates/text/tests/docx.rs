@@ -444,3 +444,42 @@ fn headers_and_footers_survive_docx() {
     assert!(page.header.is_empty());
     assert_eq!(report.0.keys().map(String::as_str).collect::<Vec<_>>(), vec!["first-page headers and footers (left out)", "total page counts (kept as text)"]);
 }
+
+#[test]
+fn comment_threads_go_out_and_come_back() {
+    use pp_office_text::{Message, Thread};
+    let doc = pp_office_text::TextDoc::from_markdown("Giá bán là **100** nghìn.\n\nĐoạn thứ hai.");
+    let mut n = 0;
+    let mut id = || {
+        n += 1;
+        format!("c{n}")
+    };
+    let edits: Vec<pp_office_text::Edit> = serde_json::from_str(r#"[{"op":"comment","find":"100","text":"Xem lại <giá> & thuế\ndòng hai"},{"op":"comment","find":"thứ hai","text":"ổn"}]"#).unwrap();
+    let update = pp_office_text::edit::update_for(&doc, &edits, "An", 1_796_292_000_000, &mut id).unwrap().unwrap();
+    let mut room = pp_office_text::TextRoom::new(doc, 0);
+    room.submit(&update).unwrap();
+    let mut threads = room.doc.threads();
+    threads[0].messages.push(Message { id: "r".into(), author: "Bình".into(), ts: 1_796_292_060_000, text: "Đã sửa".into() });
+    threads[1].resolved = true;
+    threads.push(Thread { id: "gone".into(), quote: "mất".into(), author: "An".into(), ts: 0, resolved: false, messages: vec![Message { id: "g".into(), author: "An".into(), ts: 0, text: "?".into() }] });
+
+    let (bytes, report) = pp_office_text::docx::export_with_comments("t", &room.doc.blocks(), &room.doc.page(), &threads, &|_| None).unwrap();
+    assert_eq!(report.0.get("comments on text that is gone"), Some(&1));
+    let (blocks, _, back, report) = pp_office_text::docx::import_with_comments(&bytes, &mut |_| Err("no images".into())).unwrap();
+    assert!(report.is_empty(), "{report:?}");
+    let shown = |t: &[Thread]| t.iter().map(|t| (t.quote.clone(), t.resolved, t.messages.iter().map(|m| (m.author.clone(), m.text.clone(), m.ts)).collect::<Vec<_>>())).collect::<Vec<_>>();
+    assert_eq!(shown(&back), shown(&threads[..2]));
+    // The marks are on the same words.
+    let marked: Vec<(String, String)> = blocks
+        .iter()
+        .flat_map(|b| match b {
+            pp_office_text::Block::Paragraph { inlines, .. } => inlines.clone(),
+            _ => vec![],
+        })
+        .filter_map(|i| match i {
+            pp_office_text::model::Inline::Text(t, m) => m.comment.map(|c| (t, c)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(marked, vec![("100".to_string(), back[0].id.clone()), ("thứ hai".to_string(), back[1].id.clone())]);
+}

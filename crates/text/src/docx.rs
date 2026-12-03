@@ -8,6 +8,8 @@ use std::io::{Cursor, Read, Write};
 use roxmltree::{Document, Node};
 use zip::write::SimpleFileOptions;
 
+use crate::docx_comments;
+use crate::edit::Thread;
 use crate::model::{hex_color, normalize, Block, Cell, Inline, Item, Layout, ListKind, Marks, PageSetup, TableLook};
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -220,10 +222,10 @@ impl<'a> Writer<'a> {
                 // Word fills the field in on every page; the 1 is what shows before it does.
                 Inline::PageNumber => out.push_str("<w:fldSimple w:instr=\" PAGE \"><w:r><w:t>1</w:t></w:r></w:fldSimple>"),
                 Inline::Text(t, m) => {
-                    if m.comment.is_some() {
-                        self.report.add("comment marks (threads are not exported)");
+                    let mut runs = Self::text_run(&Self::run_props(m), t);
+                    if let Some(thread) = &m.comment {
+                        runs = docx_comments::wrap(thread, &runs);
                     }
-                    let runs = Self::text_run(&Self::run_props(m), t);
                     match m.link.as_deref() {
                         Some(href) if href.starts_with('#') => out.push_str(&runs),
                         Some(href) => {
@@ -526,6 +528,11 @@ fn numbering(nums: &[(u32, Option<u32>)]) -> String {
 /// A `.docx` package holding `blocks`. `image` gives the bytes behind a
 /// stored image's `src`.
 pub fn export(title: &str, blocks: &[Block], setup: &PageSetup, image: &dyn Fn(&str) -> Option<Image>) -> Result<(Vec<u8>, Report), String> {
+    export_with_comments(title, blocks, setup, &[], image)
+}
+
+/// [`export`], with the comment threads anchored to the text they are about.
+pub fn export_with_comments(title: &str, blocks: &[Block], setup: &PageSetup, threads: &[Thread], image: &dyn Fn(&str) -> Option<Image>) -> Result<(Vec<u8>, Report), String> {
     let text_width = ((setup.width - setup.left - setup.right).max(20.0) * EMU_PER_MM) as u64;
     let mut w = Writer { body: String::new(), rels: vec![], media: vec![], nums: vec![], image, report: Report::default(), next_pic: 0, text_width, toc: crate::model::headings(blocks) };
     // The header and footer are parts of their own, with their own links.
@@ -537,12 +544,17 @@ pub fn export(title: &str, blocks: &[Block], setup: &PageSetup, image: &dyn Fn(&
         for b in blocks {
             w.block(b, 0, 0);
         }
-        let body = std::mem::take(&mut w.body);
+        let body = docx_comments::write(std::mem::take(&mut w.body), &[]).body;
         let rels = std::mem::take(&mut w.rels);
         parts.push((kind, format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{tag} xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{WP}" xmlns:a="{A}" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">{body}</w:{tag}>"#), part_rels(&rels)));
     }
     for b in blocks {
         w.block(b, 0, 0);
+    }
+    let comments = docx_comments::write(std::mem::take(&mut w.body), threads);
+    w.body = comments.body;
+    for _ in 0..comments.orphans {
+        w.report.add("comments on text that is gone");
     }
     let tw = |mm: f64| (mm * TWIPS_PER_MM).round() as i64;
     let references: String = parts.iter().map(|(kind, _, _)| format!("<w:{kind}Reference w:type=\"default\" r:id=\"{}\"/>", part_id(kind))).collect();
@@ -570,13 +582,16 @@ pub fn export(title: &str, blocks: &[Block], setup: &PageSetup, image: &dyn Fn(&
         rels.push_str(&format!("<Relationship Id=\"{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}\" Target=\"{kind}1.xml\"/>", part_id(kind)));
     }
     rels.push_str(&relationships(&w.rels));
+    if comments.files.is_some() {
+        rels.push_str(&format!("<Relationship Id=\"rId6\" Type=\"{}\" Target=\"comments.xml\"/><Relationship Id=\"rId7\" Type=\"{}\" Target=\"commentsExtended.xml\"/>", docx_comments::REL_COMMENTS, docx_comments::REL_EXTENDED));
+    }
     rels.push_str("</Relationships>");
     let core = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{}</dc:title></cp:coreProperties>"#,
         esc(title)
     );
     let overrides: String = parts.iter().map(|(kind, _, _)| format!("<Override PartName=\"/word/{kind}1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml\"/>")).collect();
-    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>"#.to_string() + &overrides + "</Types>";
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>"#.to_string() + &overrides + &comments.files.as_ref().map_or(String::new(), |_| format!("<Override PartName=\"/word/comments.xml\" ContentType=\"{}\"/><Override PartName=\"/word/commentsExtended.xml\" ContentType=\"{}\"/>", docx_comments::TYPE_COMMENTS, docx_comments::TYPE_EXTENDED)) + "</Types>";
     let package_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>"#;
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -593,6 +608,10 @@ pub fn export(title: &str, blocks: &[Block], setup: &PageSetup, image: &dyn Fn(&
     put("word/numbering.xml", numbering(&w.nums).as_bytes())?;
     put("word/settings.xml", settings.as_bytes())?;
     put("word/_rels/document.xml.rels", rels.as_bytes())?;
+    if let Some((list, extended)) = &comments.files {
+        put("word/comments.xml", list.as_bytes())?;
+        put("word/commentsExtended.xml", extended.as_bytes())?;
+    }
     for (kind, xml, rels) in &parts {
         put(&format!("word/{kind}1.xml"), xml.as_bytes())?;
         if let Some(rels) = rels {
@@ -811,6 +830,9 @@ struct Reader<'a> {
     instr: Option<String>,
     /// The field's shown result is left out: the field itself was kept.
     skip_result: bool,
+    comments: docx_comments::Read,
+    /// Threads whose range is open, the innermost last: `(comment id, thread)`.
+    commented: Vec<(String, usize)>,
 }
 
 /// One paragraph as read, before lists and quotes are put together.
@@ -977,6 +999,32 @@ impl<'a> Reader<'a> {
         m
     }
 
+    /// Follows a comment range as it opens and closes.
+    fn range(&mut self, n: Node) {
+        let Some(id) = wattr(n, "id") else { return };
+        match n.tag_name().name() {
+            "commentRangeStart" => {
+                if let Some(thread) = self.comments.of.get(id) {
+                    self.commented.push((id.to_string(), *thread));
+                }
+            }
+            "commentRangeEnd" => self.commented.retain(|(open, _)| open != id),
+            _ => {}
+        }
+    }
+
+    /// Marks text as the open comment's, and keeps it as the thread's quote.
+    /// Marks do not overlap here: the innermost range wins.
+    fn comment_on(&mut self, marks: &mut Marks, text: Option<&str>) {
+        let Some((_, thread)) = self.commented.last() else { return };
+        let thread = &mut self.comments.threads[*thread];
+        marks.comment = Some(thread.id.clone());
+        if let Some(text) = text {
+            let left = 500usize.saturating_sub(thread.quote.chars().count());
+            thread.quote.extend(text.chars().take(left));
+        }
+    }
+
     /// Keeps a field the editor has; true when it did, so the result Word
     /// last showed is not wanted.
     fn field(&mut self, instr: &str, out: &mut Para) -> bool {
@@ -1038,8 +1086,11 @@ impl<'a> Reader<'a> {
                 continue;
             }
             match name {
+                "commentRangeStart" | "commentRangeEnd" => self.range(c),
                 "r" => {
-                    let m = self.run_marks(child(c, "rPr"), marks);
+                    let mut m = self.run_marks(child(c, "rPr"), marks);
+                    let words: String = c.children().filter(|p| is_w(p, "t")).filter_map(|p| p.text()).collect();
+                    self.comment_on(&mut m, (!words.is_empty()).then_some(words.as_str()));
                     for part in c.children().filter(|p| p.is_element()) {
                         match part.tag_name().name() {
                             "t" if !*in_field && !self.skip_result => out.inlines.push(Inline::Text(part.text().unwrap_or("").to_string(), m.clone())),
@@ -1108,7 +1159,6 @@ impl<'a> Reader<'a> {
                             }
                             "footnoteReference" => self.report.add("footnotes"),
                             "endnoteReference" => self.report.add("endnotes"),
-                            "commentReference" => self.report.add("comments"),
                             "AlternateContent" => {
                                 self.report.add("drawings and shapes");
                             }
@@ -1255,6 +1305,8 @@ impl<'a> Reader<'a> {
                 }
             } else if is_w(&c, "customXml") || is_w(&c, "ins") {
                 self.pieces(c, out);
+            } else if is_w(&c, "commentRangeStart") || is_w(&c, "commentRangeEnd") {
+                self.range(c);
             } else if is_w(&c, "sectPr") {
                 self.page = page_setup(c);
             } else if is_w(&c, "del") || is_w(&c, "moveFrom") {
@@ -1557,6 +1609,14 @@ fn read_rels(text: &str) -> Result<HashMap<String, (String, String)>, String> {
 /// Reads a `.docx`. `store` keeps an image's bytes and returns the `src` its
 /// node will use.
 pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, String>) -> Result<(Vec<Block>, PageSetup, Report), String> {
+    import_with_comments(bytes, store).map(|(blocks, page, _, report)| (blocks, page, report))
+}
+
+type Imported = (Vec<Block>, PageSetup, Vec<Thread>, Report);
+
+/// [`import`], with the file's comment threads. The text they are about
+/// carries their ids.
+pub fn import_with_comments(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, String>) -> Result<Imported, String> {
     let zip = zip::ZipArchive::new(Cursor::new(bytes.to_vec())).map_err(|e| format!("not a .docx package: {e}"))?;
     if zip.len() > MAX_ENTRIES {
         return Err("the package has too many parts".into());
@@ -1646,19 +1706,30 @@ pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, Str
         }
     }
 
+    let extended = pkg.text("word/commentsExtended.xml")?;
+    let comments = match pkg.text("word/comments.xml")? {
+        Some(xml) => docx_comments::read(&xml, extended.as_deref(), |i| format!("cdocx{i}")),
+        None => Default::default(),
+    };
     let doc = parse_xml(&document)?;
     let body = doc.descendants().find(|n| is_w(n, "body")).ok_or("the document has no body")?;
-    let mut reader = Reader { rels, styles, default_para, numbering, pkg: &mut pkg, store, report: Report::default(), defaults, page: None, theme, base_font, base_size, instr: None, skip_result: false };
+    let mut reader = Reader { rels, styles, default_para, numbering, pkg: &mut pkg, store, report: Report::default(), defaults, page: None, theme, base_font, base_size, instr: None, skip_result: false, comments, commented: vec![] };
     let mut pieces = Vec::new();
     reader.pieces(body, &mut pieces);
     let mut page = reader.page.clone().unwrap_or_default();
+    // A header or footer carries no comments.
+    reader.commented.clear();
+    let threads = std::mem::take(&mut reader.comments).threads;
     // The last section's header and footer are the document's.
     if let Some(sect) = body.children().find(|n| is_w(n, "sectPr")) {
         (page.header, page.footer) = (reader.part(sect, "header")?, reader.part(sect, "footer")?);
     }
     let numbering = std::mem::take(&mut reader.numbering);
-    let report = std::mem::take(&mut reader.report);
+    let mut report = std::mem::take(&mut reader.report);
+    for _ in threads.iter().filter(|t| t.quote.is_empty()) {
+        report.add("comments over no text of their own (kept without it)");
+    }
     page.color = doc.root_element().children().find(|n| is_w(n, "background")).and_then(|b| wattr(b, "color")).filter(|c| !c.eq_ignore_ascii_case("auto")).and_then(hex_color).filter(|c| c != "#ffffff");
     let blocks = assemble(pieces, &numbering);
-    Ok((normalize(blocks), page, report))
+    Ok((normalize(blocks), page, threads, report))
 }

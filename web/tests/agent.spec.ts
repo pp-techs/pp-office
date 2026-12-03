@@ -140,3 +140,14 @@ test("a .docx goes out and comes back", async ({ page, request }) => {
   const xlsx = await (await request.get(`/api/docs/${sheet.id}/export.xlsx`)).body();
   expect((await (await request.post("/api/docs/import?name=b.xlsx", { data: xlsx })).json()).kind).toBe("sheet");
 });
+
+test("comment threads travel with a .docx", async ({ request }) => {
+  const { id } = await (await request.post("/api/docs", { data: { name: "Góp ý", kind: "text", markdown: "Một đoạn văn." } })).json();
+  await request.post(`/api/docs/${id}/edit`, { headers: { "x-user": "An" }, data: { edits: [{ op: "comment", find: "đoạn", text: "xem lại" }] } });
+  const file = await (await request.get(`/api/docs/${id}/export.docx`)).body();
+  const copy = await (await request.post("/api/docs/import?name=gop-y.docx", { data: file })).json();
+  const { comments } = await (await request.get(`/api/docs/${copy.id}/content`)).json();
+  expect(comments).toHaveLength(1);
+  expect(comments[0].quote).toBe("đoạn");
+  expect(comments[0].messages[0].text).toBe("xem lại");
+});

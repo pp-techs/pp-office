@@ -137,6 +137,7 @@ fn sheets(zip: &mut Zip) -> Vec<(String, String)> {
 pub(crate) fn import(bytes: &[u8], book: &mut Doc) {
     let Ok(mut zip) = ZipArchive::new(Cursor::new(bytes)) else { return };
     let mut found = Found { total: 0, count: 0 };
+    let persons = persons(&mut zip);
     for (name, part) in sheets(&mut zip) {
         let Some(sheet) = book.sheet_id_by_name(&name) else { continue };
         let rels = relationships(&mut zip, &part);
@@ -148,9 +149,16 @@ pub(crate) fn import(bytes: &[u8], book: &mut Doc) {
         for drawing in targets("/drawing") {
             import_pictures(&mut zip, &drawing, book, sheet, &mut found);
         }
+        let mut threaded = BTreeSet::new();
+        for part in targets("/threadedComment") {
+            if let Some(xml) = text(&mut zip, &part) {
+                import_threads(&xml, &persons, book, sheet, &mut found, &mut threaded);
+            }
+        }
+        // A note on a cell with a thread is that thread, for older programs.
         for comments in targets("/comments") {
             if let Some(xml) = text(&mut zip, &comments) {
-                import_comments(&xml, book, sheet, &mut found);
+                import_comments(&xml, book, sheet, &mut found, &threaded);
             }
         }
         let Some(xml) = text(&mut zip, &part) else { continue };
@@ -255,7 +263,69 @@ fn deep_text(node: Node) -> String {
     node.descendants().filter(|n| n.is_text()).filter_map(|n| n.text()).collect()
 }
 
-fn import_comments(xml: &str, book: &mut Doc, sheet: SheetId, found: &mut Found) {
+/// `id -> name` of the people threaded comments are written by.
+fn persons(zip: &mut Zip) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let parts: Vec<String> = relationships(zip, "xl/workbook.xml").into_values().filter(|(kind, _)| kind.ends_with("/person")).map(|(_, t)| t).collect();
+    for part in parts {
+        let Some(xml) = text(zip, &part) else { continue };
+        let Ok(parsed) = Document::parse(&xml) else { continue };
+        for p in parsed.descendants().filter(|n| n.tag_name().name() == "person") {
+            if let (Some(id), Some(name)) = (p.attribute("id"), p.attribute("displayName")) {
+                out.insert(id.to_string(), name.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Threaded comments: a message without `parentId` starts a thread.
+fn import_threads(xml: &str, persons: &HashMap<String, String>, book: &mut Doc, sheet: SheetId, found: &mut Found, cells: &mut BTreeSet<(i32, i32)>) {
+    let Ok(parsed) = Document::parse(xml) else { return };
+    // `(id, cell, messages, resolved)` in the order the threads start.
+    let mut threads: Vec<(&str, (i32, i32), Vec<Value>, bool)> = Vec::new();
+    for c in parsed.descendants().filter(|n| n.tag_name().name() == "threadedComment").take(MAX_OBJECTS) {
+        let words = child(c, "text").map(deep_text).unwrap_or_default().replace("\r\n", "\n");
+        let author = c.attribute("personId").and_then(|p| persons.get(p)).map(String::as_str).unwrap_or("");
+        let item = json!({"author": author, "text": words.trim(), "ts": c.attribute("dT").map_or(0, millis)});
+        match c.attribute("parentId") {
+            Some(parent) => {
+                if let Some(thread) = threads.iter_mut().find(|t| t.0 == parent) {
+                    thread.2.push(item);
+                }
+            }
+            None => {
+                let (Some(id), Some(at)) = (c.attribute("id"), c.attribute("ref").and_then(parse_rect)) else { continue };
+                threads.push((id, (at.r1, at.c1), vec![item], c.attribute("done") == Some("1")));
+            }
+        }
+    }
+    for (_, (r, c), items, resolved) in threads {
+        cells.insert((r, c));
+        let mut value = json!({"anchor": {"r": r, "c": c}, "items": items});
+        if resolved {
+            value["resolved"] = json!(true);
+        }
+        found.add(book, sheet, "comment", value);
+    }
+}
+
+/// Milliseconds since 1970 of `2026-12-03T10:00:00.00`; 0 when unreadable.
+fn millis(text: &str) -> i64 {
+    let part = |from: usize, to: usize| text.get(from..to).and_then(|p| p.parse::<i64>().ok());
+    let (Some(y), Some(m), Some(d)) = (part(0, 4), part(5, 7), part(8, 10)) else { return 0 };
+    let time = part(11, 13).unwrap_or(0) * 3600 + part(14, 16).unwrap_or(0) * 60 + part(17, 19).unwrap_or(0);
+    (days(y, m, d) * 86400 + time) * 1000
+}
+
+fn date_time(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let (y, m, d) = civil(secs.div_euclid(86400));
+    let rest = secs.rem_euclid(86400);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.00", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+fn import_comments(xml: &str, book: &mut Doc, sheet: SheetId, found: &mut Found, threaded: &BTreeSet<(i32, i32)>) {
     let Ok(parsed) = Document::parse(xml) else { return };
     let authors: Vec<String> = parsed.descendants().filter(|n| n.tag_name().name() == "author").map(deep_text).collect();
     for comment in parsed.descendants().filter(|n| n.tag_name().name() == "comment") {
@@ -264,7 +334,7 @@ fn import_comments(xml: &str, book: &mut Doc, sheet: SheetId, found: &mut Found)
         let words: String = body.descendants().filter(|n| n.tag_name().name() == "t").map(deep_text).collect();
         let words = words.replace("_x000D_", "").replace("\r\n", "\n");
         let words = words.trim();
-        if words.is_empty() {
+        if words.is_empty() || threaded.contains(&(at.r1, at.c1)) {
             continue;
         }
         let author = comment
@@ -530,6 +600,9 @@ struct Additions {
 
 #[derive(Default)]
 struct Package {
+    /// Names of those who wrote threaded comments, and how many messages.
+    persons: Vec<String>,
+    messages: usize,
     parts: Vec<(String, Vec<u8>)>,
     /// `(part, content type)` for `[Content_Types].xml`.
     overrides: Vec<(String, &'static str)>,
@@ -730,37 +803,74 @@ fn write_pictures(book: &Doc, sheet: SheetId, number: usize, package: &mut Packa
     adds.elements.push(("drawing", "<drawing r:id=\"rIdPpDrawing\"/>".to_string()));
 }
 
-/// Open threads become the cell's note; resolved ones are closed and stay out.
+const THREADS: &str = "http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments";
+
+fn guid(group: &str, n: usize) -> String {
+    format!("{{{group}0000000-0000-4000-8000-{n:012X}}}")
+}
+
+/// A cell has one thread in a file: its open threads joined, or else the last
+/// resolved one. The thread is written as Excel 365 reads it, and again as a
+/// note for programs that know nothing of threads.
 fn write_comments(book: &Doc, sheet: SheetId, number: usize, package: &mut Package, adds: &mut Additions) {
-    // A file has one note per cell: `(row, column) -> (author, text)` pairs.
-    let mut cells: std::collections::BTreeMap<(i32, i32), Vec<(String, String)>> = Default::default();
+    // `(row, column) -> (resolved, [(author, text, ts)])`.
+    let mut cells: std::collections::BTreeMap<(i32, i32), (bool, Vec<(String, String, i64)>)> = Default::default();
     for value in objects(book, sheet, "comment") {
-        if value.get("resolved").and_then(Value::as_bool) == Some(true) {
+        let resolved = value.get("resolved").and_then(Value::as_bool) == Some(true);
+        let Some(at) = anchor_of(value) else { continue };
+        let items: Vec<(String, String, i64)> = value
+            .get("items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                let part = |name: &str| item.get(name).and_then(Value::as_str).unwrap_or("").trim().to_string();
+                let ts = item.get("ts").and_then(Value::as_i64).unwrap_or(0);
+                (!part("text").is_empty()).then(|| (part("author"), part("text"), ts))
+            })
+            .collect();
+        if items.is_empty() {
             continue;
         }
-        let Some(at) = anchor_of(value) else { continue };
-        for item in value.get("items").and_then(Value::as_array).into_iter().flatten() {
-            let part = |name: &str| item.get(name).and_then(Value::as_str).unwrap_or("").trim().to_string();
-            if !part("text").is_empty() {
-                cells.entry(at).or_default().push((part("author"), part("text")));
-            }
+        let cell = cells.entry(at).or_insert((true, Vec::new()));
+        match (cell.0, resolved) {
+            (true, _) => *cell = (resolved, items),
+            (false, false) => cell.1.extend(items),
+            (false, true) => {}
         }
     }
     if cells.is_empty() {
         return;
     }
     let mut authors: Vec<String> = Vec::new();
-    let (mut list, mut shapes, mut blocks) = (String::new(), String::new(), BTreeSet::new());
-    for ((row, col), items) in &cells {
-        let author = &items[0].0;
-        let id = authors.iter().position(|a| a == author).unwrap_or_else(|| {
-            authors.push(author.clone());
-            authors.len() - 1
-        });
-        let body = match items.as_slice() {
-            [(_, text)] => text.clone(),
-            many => many.iter().map(|(a, t)| format!("{a}: {t}")).collect::<Vec<_>>().join("\n\n"),
-        };
+    let (mut list, mut shapes, mut blocks, mut threads) = (String::new(), String::new(), BTreeSet::new(), String::new());
+    for ((row, col), (resolved, items)) in &cells {
+        let mut root = String::new();
+        for (author, text, ts) in items {
+            package.messages += 1;
+            let message = guid("1", package.messages);
+            let person = package.persons.iter().position(|p| p == author).unwrap_or_else(|| {
+                package.persons.push(author.clone());
+                package.persons.len() - 1
+            });
+            let link = if root.is_empty() {
+                root.clone_from(&message);
+                if *resolved { " done=\"1\"".to_string() } else { String::new() }
+            } else {
+                format!(" parentId=\"{root}\"")
+            };
+            let when = if *ts > 0 { format!(" dT=\"{}\"", date_time(*ts)) } else { String::new() };
+            threads.push_str(&format!(
+                "<threadedComment ref=\"{}\"{when} personId=\"{}\" id=\"{message}\"{link}><text>{}</text></threadedComment>",
+                cell_name(*row, *col),
+                guid("2", person + 1),
+                escape(text).replace("&#10;", "\n"),
+            ));
+        }
+        // The note's author is how Excel pairs it with its thread.
+        authors.push(format!("tc={root}"));
+        let id = authors.len() - 1;
+        let body = items.iter().map(|(a, t, _)| if a.is_empty() { t.clone() } else { format!("{a}: {t}") }).collect::<Vec<_>>().join("\n\n");
         list.push_str(&format!(
             "<comment ref=\"{}\" authorId=\"{id}\"><text><t xml:space=\"preserve\">{}</t></text></comment>",
             cell_name(*row, *col),
@@ -796,6 +906,10 @@ fn write_comments(book: &Doc, sheet: SheetId, number: usize, package: &mut Packa
     package.parts.push((format!("xl/drawings/vmlDrawing{number}.vml"), vml.into_bytes()));
     package.defaults.insert(("vml", "application/vnd.openxmlformats-officedocument.vmlDrawing"));
     adds.rels.push_str(&relationship("rIdPpComments", "comments", &format!("../comments{number}.xml")));
+    let path = format!("xl/threadedComments/threadedComment{number}.xml");
+    package.overrides.push((path.clone(), "application/vnd.ms-excel.threadedcomments+xml"));
+    package.parts.push((path, format!("{DECLARATION}<ThreadedComments xmlns=\"{THREADS}\">{threads}</ThreadedComments>").into_bytes()));
+    adds.rels.push_str(&format!("<Relationship Id=\"rIdPpThreads\" Type=\"http://schemas.microsoft.com/office/2017/10/relationships/threadedComment\" Target=\"../threadedComments/threadedComment{number}.xml\"/>"));
     adds.rels.push_str(&relationship("rIdPpVml", "vmlDrawing", &format!("../drawings/vmlDrawing{number}.vml")));
     adds.elements.push(("legacyDrawing", "<legacyDrawing r:id=\"rIdPpVml\"/>".to_string()));
 }
@@ -826,6 +940,16 @@ pub(crate) fn export(book: &Doc, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         return Ok(bytes);
     }
 
+    let mut people = String::new();
+    for (i, name) in package.persons.iter().enumerate() {
+        people.push_str(&format!("<person displayName=\"{}\" id=\"{}\" userId=\"{}\" providerId=\"None\"/>", escape(name), guid("2", i + 1), escape(name)));
+    }
+    if !people.is_empty() {
+        let path = "xl/persons/person.xml".to_string();
+        package.overrides.push((path.clone(), "application/vnd.ms-excel.person+xml"));
+        package.parts.push((path, format!("{DECLARATION}<personList xmlns=\"{THREADS}\">{people}</personList>").into_bytes()));
+    }
+
     let fail = |e: zip::result::ZipError| e.to_string();
     let mut zip = ZipArchive::new(Cursor::new(bytes.as_slice())).map_err(fail)?;
     // A sheet that already links to something gets the new links beside it.
@@ -840,6 +964,13 @@ pub(crate) fn export(book: &Doc, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
             None => relationships_part(&adds.rels),
         };
         rels.insert(path, merged);
+    }
+
+    if !people.is_empty() {
+        let path = "xl/_rels/workbook.xml.rels";
+        let old = text(&mut zip, path).ok_or("the workbook has no relationships")?;
+        let link = "<Relationship Id=\"rIdPpPersons\" Type=\"http://schemas.microsoft.com/office/2017/10/relationships/person\" Target=\"persons/person.xml\"/>";
+        rels.insert(path.to_string(), old.replace("</Relationships>", &format!("{link}</Relationships>")));
     }
 
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));

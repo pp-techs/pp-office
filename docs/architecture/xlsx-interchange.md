@@ -10,14 +10,14 @@
 | Object | Import | Export |
 | ------ | ------ | ------ |
 | Images | drawing anchors (one-cell, two-cell, absolute); PNG, JPEG, GIF, WebP, BMP, SVG | one-cell anchors; SVG is skipped |
-| Comments | legacy notes with author; no timestamp (`ts: 0`) | unresolved threads; replies merged into one note |
+| Comments | threaded comments with replies, authors, times and resolved; else legacy notes (no timestamp) | threaded comments plus a note for older programs; one thread per cell (open threads joined, else the last resolved) |
 | Data validation | list (typed or from a range), checkbox, whole, decimal, text length, date; also Excel's `x14` extension | same, as standard `dataValidation` |
 | Filter | the sheet's `autoFilter`, value lists | same |
 
 ## Not carried
 
 - Charts, Excel tables (read by the library, lost on export), macros.
-- Resolved comments (export).
+- A resolved thread on a cell that also has an open one (export). Programs that know only notes show resolved threads as notes.
 - Input prompts without a rule, custom-formula and time validations, bounds that are not constants.
 - Filter conditions that are not value lists (custom, colour, top-N, date groups), sort state.
 - On export: typed lists longer than 255 characters or with a comma inside a value.

@@ -34,6 +34,7 @@ Dates and order of planned milestones are not committed. "Done" means implemente
 ### S4 — Host integration and permissions
 
 - [x] Read, comment and write enforced from the token (2026-12-03)
+- [x] Comment threads through `.docx` and `.xlsx` threaded comments (2026-12-03); not opened in Word or Excel
 - [ ] Session revocation
 - [ ] Webhooks, embedding, management API
 - [ ] Protected ranges and sheets
