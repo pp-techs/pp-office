@@ -58,6 +58,7 @@ left! {
     TextBox => "text boxes",
     Drawing => "drawings and shapes",
     TrackedDeletion => "tracked deletions (left out)",
+    TrackedInsertion => "tracked insertions (kept as ordinary text)",
     NestedTable => "tables inside tables (kept as text)",
     UnshownImage => "images in a format the editor does not show (EMF, WMF, TIFF)",
     ImagesTooLarge => "images over the 40 MB total",
@@ -1230,7 +1231,11 @@ impl<'a> Reader<'a> {
                         self.runs(c, marks, out, in_field);
                     }
                 }
-                "ins" | "smartTag" | "customXml" | "dir" | "bdo" => self.runs(c, marks, out, in_field),
+                "ins" => {
+                    self.report.add(Left::TrackedInsertion);
+                    self.runs(c, marks, out, in_field);
+                }
+                "smartTag" | "customXml" | "dir" | "bdo" => self.runs(c, marks, out, in_field),
                 "sdt" => {
                     if let Some(content) = child(c, "sdtContent") {
                         self.runs(content, marks, out, in_field);
@@ -1353,7 +1358,10 @@ impl<'a> Reader<'a> {
                 } else if let Some(content) = child(c, "sdtContent") {
                     self.pieces(content, out);
                 }
-            } else if is_w(&c, "customXml") || is_w(&c, "ins") {
+            } else if is_w(&c, "customXml") {
+                self.pieces(c, out);
+            } else if is_w(&c, "ins") {
+                self.report.add(Left::TrackedInsertion);
                 self.pieces(c, out);
             } else if is_w(&c, "commentRangeStart") || is_w(&c, "commentRangeEnd") {
                 self.range(c);

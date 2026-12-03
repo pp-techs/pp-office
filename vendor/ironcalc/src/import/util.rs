@@ -8,7 +8,11 @@ use crate::error::XlsxError;
 use ironcalc_base::types::{Color, Theme};
 
 pub(crate) fn get_number(node: &XmlNode, s: &str) -> i32 {
-    node.attribute(s).unwrap_or("0").parse::<i32>().unwrap_or(0)
+    // pp-office: Google Sheets writes whole numbers as "1.0".
+    let value = node.attribute(s).unwrap_or("0");
+    value
+        .parse::<i32>()
+        .unwrap_or_else(|_| value.parse::<f64>().map_or(0, |n| n as i32))
 }
 
 #[inline]

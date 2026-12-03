@@ -17,5 +17,6 @@
   "tables inside tables (kept as text)",
   "text boxes",
   "total page counts (kept as text)",
-  "tracked deletions (left out)"
+  "tracked deletions (left out)",
+  "tracked insertions (kept as ordinary text)"
 ]

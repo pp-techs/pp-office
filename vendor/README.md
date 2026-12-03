@@ -20,4 +20,5 @@ To upgrade: replace the directory with the new release and re-apply these.
   instead of failing the whole file.
 - `src/import/util.rs`: `indexed="65"` (system background) is white, not black.
 - `tests/` removed.
+- `src/import/util.rs`: `get_number` reads "1.0" as 1 (frozen panes from Google Sheets).
 - `src/import/worksheets.rs`: a comment with an empty `<t>` no longer panics.

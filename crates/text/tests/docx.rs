@@ -199,7 +199,7 @@ Trong khung
     assert!(matches!(&blocks[3], Block::List { kind: ListKind::Bullet, .. }));
     let kinds: Vec<&String> = report.0.keys().collect();
     assert!(blocks.contains(&Block::PageBreak));
-    for what in ["footnotes", "equations", "tracked deletions (left out)"] {
+    for what in ["footnotes", "equations", "tracked deletions (left out)", "tracked insertions (kept as ordinary text)"] {
         assert!(report.0.contains_key(what), "{what} not in {kinds:?}");
     }
 }

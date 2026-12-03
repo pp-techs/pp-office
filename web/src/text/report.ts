@@ -17,6 +17,7 @@ export const WORDS: Record<string, string> = {
   "text boxes": "hộp văn bản",
   "drawings and shapes": "hình vẽ",
   "tracked deletions (left out)": "phần xoá đang theo dõi thay đổi",
+  "tracked insertions (kept as ordinary text)": "dấu theo dõi thay đổi của phần chèn (giữ thành chữ thường)",
   "tables inside tables (kept as text)": "bảng lồng trong bảng (giữ dạng chữ)",
   "images in a format the editor does not show (EMF, WMF, TIFF)": "ảnh định dạng EMF/WMF/TIFF",
   "images over the 40 MB total": "ảnh vượt quá 40 MB",

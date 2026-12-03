@@ -67,6 +67,13 @@ impl Identity {
     }
 }
 
+/// Who a server-side caller says it acts for. Read as UTF-8: names are not
+/// always ASCII.
+fn x_user(headers: &HeaderMap) -> Option<String> {
+    let value = std::str::from_utf8(headers.get("x-user")?.as_bytes()).ok()?;
+    Some(value.to_string()).filter(|n| !n.trim().is_empty())
+}
+
 #[derive(Clone, Default)]
 pub struct AuthConfig {
     pub secret: Option<String>,
@@ -136,7 +143,7 @@ impl AuthConfig {
         if self.is_open() {
             let name = user
                 .map(str::to_string)
-                .or_else(|| headers.get("x-user").and_then(|v| v.to_str().ok()).map(str::to_string))
+                .or_else(|| x_user(headers))
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| "anonymous".to_string());
             return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true });
@@ -144,7 +151,7 @@ impl AuthConfig {
         let Some(given) = given else { return Err("missing credentials".into()) };
         if let Some(key) = &self.api_key {
             if constant_eq(key.as_bytes(), given.as_bytes()) {
-                let name = headers.get("x-user").and_then(|v| v.to_str().ok()).unwrap_or("api").to_string();
+                let name = x_user(headers).unwrap_or_else(|| "api".to_string());
                 return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true });
             }
         }
@@ -181,6 +188,9 @@ mod tests {
         assert!(cfg.identify(&HeaderMap::new(), Some(&sign("s3cret", serde_json::json!({"sub": "u1", "exp": 5}))), None).is_err());
         assert!(cfg.identify(&HeaderMap::new(), None, Some("mallory")).is_err());
         assert!(cfg.identify(&HeaderMap::new(), Some("key"), None).unwrap().admin);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-user", axum::http::HeaderValue::from_bytes("Nguyễn An".as_bytes()).unwrap());
+        assert_eq!(cfg.identify(&headers, Some("key"), None).unwrap().name, "Nguyễn An");
         assert!(AuthConfig::default().identify(&HeaderMap::new(), None, Some("dev")).unwrap().admin);
     }
 }
