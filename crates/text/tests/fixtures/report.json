@@ -1,0 +1,21 @@
+[
+  "column breaks",
+  "comments on text that is gone",
+  "comments over no text of their own (kept without it)",
+  "drawings and shapes",
+  "endnotes",
+  "equations",
+  "even-page headers and footers (left out)",
+  "first-page headers and footers (left out)",
+  "footnotes",
+  "images from other sites (kept as links)",
+  "images in a format .docx does not take (WebP)",
+  "images in a format the editor does not show (EMF, WMF, TIFF)",
+  "images over the 40 MB total",
+  "images that could not be read",
+  "images that could not be stored",
+  "tables inside tables (kept as text)",
+  "text boxes",
+  "total page counts (kept as text)",
+  "tracked deletions (left out)"
+]

@@ -17,6 +17,14 @@
 4. `tests/gen.rs`: generate it, then run the convergence test with many seeds.
 5. Web: send it from `commands.ts`; extend the MCP `apply_ops` description if agents should use it.
 
+## Changing the text document schema
+
+A node, mark or attribute of the editor has to be read, written and converted by the server.
+
+1. Web: the extension; `FORMATTING` or `CONTENT_MARKS` (`text/keys.ts`) for a mark. A paragraph length goes in `layoutAttributes` (`text/format.ts`), which paint format follows.
+2. `bun scripts/schema.ts --write`, then `cargo test -p pp-office-text --features docx`: `tests/schema.rs` fails until `model.rs` and `yjs.rs` carry it (a paragraph length is one row of `LAYOUT`, a mark also goes in `MARKS`).
+3. Decide what Markdown, HTML and `.docx` do with it. A new "left out" message is a `Left` variant, `fixtures/report.json` and words in `text/report.ts`.
+
 ## Adding a sheet object
 
 Prefer `Op::Extra` with a new `kind` over a new operation. Put `rect` or `anchor` at the top of the value so it follows the cells. Add its type to `web/src/extras.ts`, and decide its `.xlsx` behaviour in `xlsx_objects.rs` (with a round-trip test) or record that it is not carried.

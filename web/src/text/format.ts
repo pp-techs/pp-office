@@ -2,7 +2,7 @@
 // table borders, cell colours and column widths. Attribute names are what
 // crates/text/src/yjs.rs reads.
 
-import { Extension, Mark, Node, mergeAttributes, type Editor } from "@tiptap/core";
+import { Extension, Mark, Node, mergeAttributes, type Attribute, type Editor } from "@tiptap/core";
 import { Table, TableCell, TableHeader } from "@tiptap/extension-table";
 import { FontFamily } from "@tiptap/extension-text-style";
 import type { Node as PMNode } from "@tiptap/pm/model";
@@ -107,51 +107,51 @@ const tenth = (pt: number | null | undefined, signed: boolean) => {
   return v === 0 || (!signed && v < 0) ? null : v;
 };
 
+const layoutAttributes: Record<string, Partial<Attribute>> = {
+  lineHeight: {
+    default: null,
+    parseHTML: (el) => {
+      const v = el.style.lineHeight;
+      const n = v && !v.endsWith("px") && !v.endsWith("%") ? num(v) : null;
+      return n ? Math.round((n / LINE_FACTOR) * 100) / 100 : null;
+    },
+    renderHTML: (a) => (a.lineHeight ? { style: `line-height: ${Math.round(a.lineHeight * LINE_FACTOR * 1000) / 1000}` } : {}),
+  },
+  spaceBefore: {
+    default: null,
+    parseHTML: (el) => (el.style.marginTop.endsWith("pt") ? num(el.style.marginTop) : null),
+    renderHTML: (a) => (a.spaceBefore != null ? { style: `margin-top: ${a.spaceBefore}pt` } : {}),
+  },
+  spaceAfter: {
+    default: null,
+    parseHTML: (el) => (el.style.marginBottom.endsWith("pt") ? num(el.style.marginBottom) : null),
+    renderHTML: (a) => (a.spaceAfter != null ? { style: `margin-bottom: ${a.spaceAfter}pt` } : {}),
+  },
+  indent: {
+    default: null,
+    parseHTML: (el) => (el.style.marginLeft.endsWith("pt") ? num(el.style.marginLeft) : null),
+    renderHTML: (a) => (a.indent ? { style: `margin-left: ${a.indent}pt` } : {}),
+  },
+  firstLine: {
+    default: null,
+    parseHTML: (el) => (el.style.textIndent.endsWith("pt") ? num(el.style.textIndent) || null : null),
+    renderHTML: (a) => (a.firstLine ? { style: `text-indent: ${a.firstLine}pt` } : {}),
+  },
+  indentRight: {
+    default: null,
+    parseHTML: (el) => (el.style.marginRight.endsWith("pt") ? num(el.style.marginRight) || null : null),
+    renderHTML: (a) => (a.indentRight ? { style: `margin-right: ${a.indentRight}pt` } : {}),
+  },
+};
+
+/** The attributes that say how a paragraph or heading sits, beyond alignment. */
+export const LAYOUT_ATTRS = Object.keys(layoutAttributes);
+
 /** Line spacing, space around paragraphs and indentation, kept on the paragraph. */
 export const ParagraphLayout = Extension.create({
   name: "paragraphLayout",
   addGlobalAttributes() {
-    return [
-      {
-        types: LAYOUT_TYPES,
-        attributes: {
-          lineHeight: {
-            default: null,
-            parseHTML: (el) => {
-              const v = el.style.lineHeight;
-              const n = v && !v.endsWith("px") && !v.endsWith("%") ? num(v) : null;
-              return n ? Math.round((n / LINE_FACTOR) * 100) / 100 : null;
-            },
-            renderHTML: (a) => (a.lineHeight ? { style: `line-height: ${Math.round(a.lineHeight * LINE_FACTOR * 1000) / 1000}` } : {}),
-          },
-          spaceBefore: {
-            default: null,
-            parseHTML: (el) => (el.style.marginTop.endsWith("pt") ? num(el.style.marginTop) : null),
-            renderHTML: (a) => (a.spaceBefore != null ? { style: `margin-top: ${a.spaceBefore}pt` } : {}),
-          },
-          spaceAfter: {
-            default: null,
-            parseHTML: (el) => (el.style.marginBottom.endsWith("pt") ? num(el.style.marginBottom) : null),
-            renderHTML: (a) => (a.spaceAfter != null ? { style: `margin-bottom: ${a.spaceAfter}pt` } : {}),
-          },
-          indent: {
-            default: null,
-            parseHTML: (el) => (el.style.marginLeft.endsWith("pt") ? num(el.style.marginLeft) : null),
-            renderHTML: (a) => (a.indent ? { style: `margin-left: ${a.indent}pt` } : {}),
-          },
-          firstLine: {
-            default: null,
-            parseHTML: (el) => (el.style.textIndent.endsWith("pt") ? num(el.style.textIndent) || null : null),
-            renderHTML: (a) => (a.firstLine ? { style: `text-indent: ${a.firstLine}pt` } : {}),
-          },
-          indentRight: {
-            default: null,
-            parseHTML: (el) => (el.style.marginRight.endsWith("pt") ? num(el.style.marginRight) || null : null),
-            renderHTML: (a) => (a.indentRight ? { style: `margin-right: ${a.indentRight}pt` } : {}),
-          },
-        },
-      },
-    ];
+    return [{ types: LAYOUT_TYPES, attributes: layoutAttributes }];
   },
   addCommands() {
     const each =

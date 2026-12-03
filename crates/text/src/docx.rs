@@ -25,13 +25,63 @@ const MAX_IMAGE: u64 = 8 << 20;
 const MAX_IMAGES_TOTAL: u64 = 40 << 20;
 const MAX_ENTRIES: usize = 5000;
 
+macro_rules! left {
+    ($($name:ident => $words:literal,)*) => {
+        /// What an import or export can leave out. The editor words each one
+        /// (`web/src/text/report.ts`), checked through `tests/fixtures/report.json`.
+        #[derive(Debug, Clone, Copy)]
+        pub enum Left {
+            $($name,)*
+        }
+
+        impl Left {
+            pub const ALL: &'static [Left] = &[$(Left::$name,)*];
+
+            pub fn words(self) -> &'static str {
+                match self {
+                    $(Left::$name => $words,)*
+                }
+            }
+        }
+    };
+}
+
+left! {
+    LostComment => "comments on text that is gone",
+    CommentWithoutText => "comments over no text of their own (kept without it)",
+    WebpImage => "images in a format .docx does not take (WebP)",
+    RemoteImage => "images from other sites (kept as links)",
+    Footnote => "footnotes",
+    Endnote => "endnotes",
+    ColumnBreak => "column breaks",
+    Equation => "equations",
+    TextBox => "text boxes",
+    Drawing => "drawings and shapes",
+    TrackedDeletion => "tracked deletions (left out)",
+    NestedTable => "tables inside tables (kept as text)",
+    UnshownImage => "images in a format the editor does not show (EMF, WMF, TIFF)",
+    ImagesTooLarge => "images over the 40 MB total",
+    UnreadImage => "images that could not be read",
+    UnstoredImage => "images that could not be stored",
+    PageCount => "total page counts (kept as text)",
+    FirstPageHeader => "first-page headers and footers (left out)",
+    EvenPageHeader => "even-page headers and footers (left out)",
+}
+
 /// What a conversion did not carry, by kind, with counts.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Report(pub BTreeMap<String, usize>);
 
 impl Report {
-    pub fn add(&mut self, what: &str) {
-        *self.0.entry(what.to_string()).or_default() += 1;
+    pub fn add(&mut self, what: Left) {
+        self.count(what.words().to_string());
+    }
+    /// An element of a `.docx` there is no name for here.
+    fn add_unsupported(&mut self, element: &str) {
+        self.count(format!("unsupported content ({element})"));
+    }
+    fn count(&mut self, what: String) {
+        *self.0.entry(what).or_default() += 1;
     }
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -258,7 +308,7 @@ impl<'a> Writer<'a> {
     fn image(&mut self, src: &str, alt: &Option<String>, size: (Option<u32>, Option<u32>), prefix: &str) {
         let found = (self.image)(src);
         let Some(img) = found.filter(|i| matches!(i.mime.as_str(), "image/png" | "image/jpeg" | "image/gif")) else {
-            self.report.add(if src.starts_with("asset:") { "images in a format .docx does not take (WebP)" } else { "images from other sites (kept as links)" });
+            self.report.add(if src.starts_with("asset:") { Left::WebpImage } else { Left::RemoteImage });
             let text = alt.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| src.to_string());
             let link = (!src.starts_with("asset:")).then(|| src.to_string());
             self.para(prefix, &[Inline::Text(text, Marks { link, ..Marks::default() })]);
@@ -554,7 +604,7 @@ pub fn export_with_comments(title: &str, blocks: &[Block], setup: &PageSetup, th
     let comments = docx_comments::write(std::mem::take(&mut w.body), threads);
     w.body = comments.body;
     for _ in 0..comments.orphans {
-        w.report.add("comments on text that is gone");
+        w.report.add(Left::LostComment);
     }
     let tw = |mm: f64| (mm * TWIPS_PER_MM).round() as i64;
     let references: String = parts.iter().map(|(kind, _, _)| format!("<w:{kind}Reference w:type=\"default\" r:id=\"{}\"/>", part_id(kind))).collect();
@@ -921,23 +971,23 @@ impl<'a> Reader<'a> {
         let bytes = match self.pkg.part(&path, MAX_IMAGE) {
             Ok(Some(b)) => b,
             _ => {
-                self.report.add("images that could not be read");
+                self.report.add(Left::UnreadImage);
                 return None;
             }
         };
         if image_mime(&bytes).is_none() {
-            self.report.add("images in a format the editor does not show (EMF, WMF, TIFF)");
+            self.report.add(Left::UnshownImage);
             return None;
         }
         self.pkg.images_read += bytes.len() as u64;
         if self.pkg.images_read > MAX_IMAGES_TOTAL {
-            self.report.add("images over the 40 MB total");
+            self.report.add(Left::ImagesTooLarge);
             return None;
         }
         match (self.store)(bytes) {
             Ok(src) => Some(Block::Image { src, alt: alt.filter(|a| !a.is_empty()), title: None, width: size.0, height: size.1 }),
             Err(_) => {
-                self.report.add("images that could not be stored");
+                self.report.add(Left::UnstoredImage);
                 None
             }
         }
@@ -1034,7 +1084,7 @@ impl<'a> Reader<'a> {
                 true
             }
             Some("NUMPAGES" | "SECTIONPAGES") => {
-                self.report.add("total page counts (kept as text)");
+                self.report.add(Left::PageCount);
                 false
             }
             _ => false,
@@ -1047,8 +1097,8 @@ impl<'a> Reader<'a> {
         let mut target = None;
         for r in sect.children().filter(|c| is_w(c, &format!("{kind}Reference"))) {
             match wattr(r, "type") {
-                Some("first") if first => self.report.add("first-page headers and footers (left out)"),
-                Some("even") => self.report.add("even-page headers and footers (left out)"),
+                Some("first") if first => self.report.add(Left::FirstPageHeader),
+                Some("even") => self.report.add(Left::EvenPageHeader),
                 Some("default") | None => target = r.attribute((R, "id")).and_then(|id| self.rels.get(id)).map(|(_, t)| t.clone()),
                 _ => {}
             }
@@ -1079,7 +1129,7 @@ impl<'a> Reader<'a> {
             let ns = c.tag_name().namespace();
             let name = c.tag_name().name();
             if ns == Some("http://schemas.openxmlformats.org/officeDocument/2006/math") {
-                self.report.add("equations");
+                self.report.add(Left::Equation);
                 continue;
             }
             if ns != Some(W) {
@@ -1103,7 +1153,7 @@ impl<'a> Reader<'a> {
                                         out.page_after = true;
                                     }
                                 }
-                                Some("column") => self.report.add("column breaks"),
+                                Some("column") => self.report.add(Left::ColumnBreak),
                                 _ => out.inlines.push(Inline::Break),
                             },
                             "noBreakHyphen" => out.inlines.push(Inline::Text("\u{2011}".into(), m.clone())),
@@ -1144,23 +1194,23 @@ impl<'a> Reader<'a> {
                                             out.images.push(img);
                                         }
                                     }
-                                    None => self.report.add("drawings and shapes"),
+                                    None => self.report.add(Left::Drawing),
                                 }
                                 if part.descendants().any(|d| d.tag_name().name() == "txbx" || d.tag_name().name() == "txbxContent") {
-                                    self.report.add("text boxes");
+                                    self.report.add(Left::TextBox);
                                 }
                             }
                             "pict" | "object" => {
                                 let rid = part.descendants().find(|d| d.tag_name().name() == "imagedata").and_then(|d| d.attribute((R, "id")));
                                 match rid.and_then(|r| self.image(r, None, (None, None))) {
                                     Some(img) => out.images.push(img),
-                                    None => self.report.add("drawings and shapes"),
+                                    None => self.report.add(Left::Drawing),
                                 }
                             }
-                            "footnoteReference" => self.report.add("footnotes"),
-                            "endnoteReference" => self.report.add("endnotes"),
+                            "footnoteReference" => self.report.add(Left::Footnote),
+                            "endnoteReference" => self.report.add(Left::Endnote),
                             "AlternateContent" => {
-                                self.report.add("drawings and shapes");
+                                self.report.add(Left::Drawing);
                             }
                             _ => {}
                         }
@@ -1186,7 +1236,7 @@ impl<'a> Reader<'a> {
                         self.runs(content, marks, out, in_field);
                     }
                 }
-                "del" => self.report.add("tracked deletions (left out)"),
+                "del" => self.report.add(Left::TrackedDeletion),
                 "moveFrom" => {}
                 "moveTo" => self.runs(c, marks, out, in_field),
                 _ => {}
@@ -1310,10 +1360,10 @@ impl<'a> Reader<'a> {
             } else if is_w(&c, "sectPr") {
                 self.page = page_setup(c);
             } else if is_w(&c, "del") || is_w(&c, "moveFrom") {
-                self.report.add("tracked deletions (left out)");
+                self.report.add(Left::TrackedDeletion);
             } else if is_w(&c, "tcPr") || is_w(&c, "bookmarkStart") || is_w(&c, "bookmarkEnd") || is_w(&c, "proofErr") || is_w(&c, "permStart") || is_w(&c, "permEnd") {
             } else {
-                self.report.add(&format!("unsupported content ({})", c.tag_name().name()));
+                self.report.add_unsupported(c.tag_name().name());
             }
         }
     }
@@ -1345,7 +1395,7 @@ impl<'a> Reader<'a> {
                     .into_iter()
                     .flat_map(|b| match b {
                         Block::Table { rows, .. } => {
-                            self.report.add("tables inside tables (kept as text)");
+                            self.report.add(Left::NestedTable);
                             rows.iter().map(|r| Block::paragraph(vec![Inline::Text(r.iter().map(|c| crate::model::plain_blocks(&c.blocks)).collect::<Vec<_>>().join(" | "), Marks::default())])).collect()
                         }
                         b => vec![b],
@@ -1727,7 +1777,7 @@ pub fn import_with_comments(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Resu
     let numbering = std::mem::take(&mut reader.numbering);
     let mut report = std::mem::take(&mut reader.report);
     for _ in threads.iter().filter(|t| t.quote.is_empty()) {
-        report.add("comments over no text of their own (kept without it)");
+        report.add(Left::CommentWithoutText);
     }
     page.color = doc.root_element().children().find(|n| is_w(n, "background")).and_then(|b| wattr(b, "color")).filter(|c| !c.eq_ignore_ascii_case("auto")).and_then(hex_color).filter(|c| c != "#ffffff");
     let blocks = assemble(pieces, &numbering);

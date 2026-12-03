@@ -227,3 +227,16 @@ test("formatting survives .docx export and import", async ({ browser, page }) =>
   await expect(body(c).locator("p span").first()).toHaveCSS("font-size", "24px");
   await expect(body(c).locator(".page-break")).toHaveCount(1);
 });
+
+test("paint format copies the first-line and right indents too", async ({ browser, page }) => {
+  const id = await newDoc(page, "x", "Nguồn\n\nĐích");
+  const a = await open(browser, id, "An");
+  const source = body(a).locator("p").first();
+  const target = body(a).locator("p").nth(1);
+  await source.click();
+  await a.evaluate(() => (document.querySelector(".ProseMirror") as unknown as { editor: { commands: { setIndents(v: object): boolean } } }).editor.commands.setIndents({ firstLine: 36, indentRight: 18 }));
+  await a.getByRole("button", { name: "Sao chép định dạng" }).click();
+  await target.dblclick();
+  await expect(target).toHaveCSS("text-indent", "48px");
+  await expect(target).toHaveCSS("margin-right", "24px");
+});

@@ -2,16 +2,16 @@
 
 export type Report = Record<string, number>;
 
-const WORDS: Record<string, string> = {
+export const WORDS: Record<string, string> = {
   "comments on text that is gone": "nhận xét của đoạn đã bị xoá",
   "comments over no text of their own (kept without it)": "vị trí của một số nhận xét chồng nhau",
   "images in a format .docx does not take (WebP)": "ảnh WebP",
   "images from other sites (kept as links)": "ảnh từ trang khác (giữ dạng liên kết)",
   footnotes: "chú thích cuối trang",
   endnotes: "chú thích cuối tài liệu",
-  "page headers": "đầu trang",
-  "page footers": "chân trang",
-  "page breaks": "ngắt trang",
+  "total page counts (kept as text)": "tổng số trang (giữ dạng chữ)",
+  "first-page headers and footers (left out)": "đầu trang, chân trang riêng của trang đầu",
+  "even-page headers and footers (left out)": "đầu trang, chân trang riêng của trang chẵn",
   "column breaks": "ngắt cột",
   equations: "công thức",
   "text boxes": "hộp văn bản",

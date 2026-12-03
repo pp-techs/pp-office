@@ -64,7 +64,7 @@ Agents do not need to know Yjs. An edit is made on a **copy** of the document (Y
 - `POST /docs/{id}/edit` `{"edits":[…], "key"?}`: `append`, `insert` (`after` a block id, or at the start), `replace` a block, `delete` a block, `replaceText` (`find`, `replace`, `all`; keeps formatting), `comment` (`find`, `text`), `reply` (`thread`, `text`), `resolve` (`thread`, `resolved`). Content is Markdown (GFM tables, task lists, `<u>`, `<mark>`). A repeated `key` is answered with the revision it got and not applied again.
 - MCP: `list_documents`, `create_document`, `read_document`, `edit_document`.
 
-The node and mark names must stay identical between the Tiptap schema and the Rust reader and writer; `tests/fixtures/yjs.json` (written by real Yjs and y-tiptap) and the Playwright tests keep them honest.
+The node and mark names must stay identical between the Tiptap schema and the Rust reader and writer; `tests/schema.rs` checks the server against `tests/fixtures/schema.json`, made from the Tiptap schema by `web/scripts/schema.ts` (part of the web build); `tests/fixtures/yjs.json` (written by real Yjs and y-tiptap) and the Playwright tests cover the stored layout.
 
 ## Interchange
 

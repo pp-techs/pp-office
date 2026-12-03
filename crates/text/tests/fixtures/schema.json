@@ -1,0 +1,100 @@
+{
+  "nodes": {
+    "blockquote": [],
+    "bulletList": [],
+    "codeBlock": [
+      "language"
+    ],
+    "doc": [],
+    "hardBreak": [],
+    "heading": [
+      "firstLine",
+      "indent",
+      "indentRight",
+      "level",
+      "lineHeight",
+      "spaceAfter",
+      "spaceBefore",
+      "textAlign"
+    ],
+    "horizontalRule": [],
+    "image": [
+      "alt",
+      "height",
+      "src",
+      "title",
+      "width"
+    ],
+    "listItem": [],
+    "orderedList": [
+      "start",
+      "type"
+    ],
+    "pageBreak": [],
+    "pageNumber": [],
+    "paragraph": [
+      "firstLine",
+      "indent",
+      "indentRight",
+      "lineHeight",
+      "spaceAfter",
+      "spaceBefore",
+      "textAlign"
+    ],
+    "table": [
+      "borderColor",
+      "borderWidth",
+      "borderless"
+    ],
+    "tableCell": [
+      "align",
+      "background",
+      "colspan",
+      "colwidth",
+      "rowspan",
+      "verticalAlign"
+    ],
+    "tableHeader": [
+      "align",
+      "background",
+      "colspan",
+      "colwidth",
+      "rowspan",
+      "verticalAlign"
+    ],
+    "tableOfContents": [],
+    "tableRow": [],
+    "taskItem": [
+      "checked"
+    ],
+    "taskList": [],
+    "text": []
+  },
+  "marks": {
+    "bold": [],
+    "code": [],
+    "comment": [
+      "id"
+    ],
+    "highlight": [
+      "color"
+    ],
+    "italic": [],
+    "link": [
+      "class",
+      "href",
+      "rel",
+      "target",
+      "title"
+    ],
+    "strike": [],
+    "subscript": [],
+    "superscript": [],
+    "textStyle": [
+      "color",
+      "fontFamily",
+      "fontSize"
+    ],
+    "underline": []
+  }
+}

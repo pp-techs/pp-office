@@ -25,6 +25,22 @@ pub fn element_id(el: &XmlElementRef) -> String {
     }
 }
 
+/// Every mark of the editor.
+const MARKS: [&str; 11] = ["bold", "italic", "underline", "strike", "code", "link", "textStyle", "highlight", "comment", "superscript", "subscript"];
+
+type Slot = fn(&mut Layout) -> &mut Option<f64>;
+
+/// A paragraph's or heading's lengths: the attribute, where [`Layout`] keeps
+/// it, and which values mean something.
+const LAYOUT: [(&str, Slot, fn(f64) -> bool); 6] = [
+    ("lineHeight", |l| &mut l.line_height, |v| v > 0.0),
+    ("spaceBefore", |l| &mut l.space_before, |v| v >= 0.0),
+    ("spaceAfter", |l| &mut l.space_after, |v| v >= 0.0),
+    ("indent", |l| &mut l.indent, |v| v > 0.0),
+    ("firstLine", |l| &mut l.first_line, |v| v != 0.0 && v.abs() <= 1000.0),
+    ("indentRight", |l| &mut l.indent_right, |v| v > 0.0),
+];
+
 // ---- reading ----
 
 fn any_str(v: &Any) -> Option<String> {
@@ -171,13 +187,12 @@ fn child_elements<T: ReadTxn>(txn: &T, el: &XmlElementRef) -> Vec<XmlElementRef>
 pub fn read_block<T: ReadTxn>(txn: &T, el: &XmlElementRef) -> Block {
     let tag = el.tag().to_string();
     let align = || attr_str(txn, el, "textAlign").filter(|a| a != "left");
-    let layout = || Layout {
-        line_height: attr_num(txn, el, "lineHeight").filter(|v| *v > 0.0),
-        space_before: attr_num(txn, el, "spaceBefore").filter(|v| *v >= 0.0),
-        space_after: attr_num(txn, el, "spaceAfter").filter(|v| *v >= 0.0),
-        indent: attr_num(txn, el, "indent").filter(|v| *v > 0.0),
-        first_line: attr_num(txn, el, "firstLine").filter(|v| *v != 0.0 && v.abs() <= 1000.0),
-        indent_right: attr_num(txn, el, "indentRight").filter(|v| *v > 0.0),
+    let layout = || {
+        let mut layout = Layout::default();
+        for (name, slot, valid) in LAYOUT {
+            *slot(&mut layout) = attr_num(txn, el, name).filter(|v| valid(*v));
+        }
+        layout
     };
     match tag.as_str() {
         "paragraph" => Block::Paragraph { align: align(), layout: layout(), inlines: read_inlines(txn, el) },
@@ -333,7 +348,7 @@ pub fn attrs_of(m: &Marks) -> Attrs {
 /// stops formatting from the text before carrying over.
 fn cleared(a: Attrs) -> Attrs {
     let mut out = Attrs::new();
-    for key in ["bold", "italic", "underline", "strike", "code", "link", "textStyle", "highlight", "comment", "superscript", "subscript"] {
+    for key in MARKS {
         out.insert(key.into(), Any::Null);
     }
     out.extend(a);
@@ -382,9 +397,10 @@ fn write_children(txn: &mut TransactionMut, parent: &XmlElementRef, blocks: &[Bl
 pub fn write_block<F: XmlFragment>(txn: &mut TransactionMut, parent: &F, index: u32, block: &Block) {
     let para = |a: &Option<String>, l: &Layout| {
         let mut out: Vec<(&str, Any)> = a.as_ref().map(|a| vec![("textAlign", s(a))]).unwrap_or_default();
-        for (k, v) in [("lineHeight", l.line_height), ("spaceBefore", l.space_before), ("spaceAfter", l.space_after), ("indent", l.indent), ("firstLine", l.first_line), ("indentRight", l.indent_right)] {
-            if let Some(v) = v {
-                out.push((k, num(v)));
+        let mut l = l.clone();
+        for (name, slot, _) in LAYOUT {
+            if let Some(v) = *slot(&mut l) {
+                out.push((name, num(v)));
             }
         }
         out

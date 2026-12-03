@@ -6,8 +6,9 @@
   "scripts": {
     "wasm": "wasm-pack build ../crates/wasm --target web --release --out-dir ../../web/src/wasm --out-name pp_office",
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && bun scripts/schema.ts && vite build",
     "typecheck": "tsc --noEmit",
+    "schema": "bun scripts/schema.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

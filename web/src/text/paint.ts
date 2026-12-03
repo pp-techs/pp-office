@@ -1,6 +1,7 @@
 // Paint format: take the look of the text at the caret, give it to a selection.
 
 import type { Editor } from "@tiptap/core";
+import { LAYOUT_ATTRS } from "./format";
 import { FORMATTING } from "./keys";
 
 export interface CopiedFormat {
@@ -9,7 +10,7 @@ export interface CopiedFormat {
   block: { type: string; attrs: Record<string, unknown> } | null;
 }
 
-const BLOCK_ATTRS = ["textAlign", "lineHeight", "spaceBefore", "spaceAfter", "indent"];
+const BLOCK_ATTRS = ["textAlign", ...LAYOUT_ATTRS];
 
 export function copyFormat(editor: Editor): CopiedFormat {
   const { $from } = editor.state.selection;

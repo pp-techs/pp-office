@@ -28,6 +28,8 @@ function toLineEdge(view: EditorView, direction: "backward" | "forward", alter: 
 
 /** Marks that are formatting. Links and comments are content and stay. */
 export const FORMATTING = ["bold", "italic", "underline", "strike", "code", "textStyle", "highlight", "superscript", "subscript"];
+/** The other marks: what the text means rather than how it looks. */
+export const CONTENT_MARKS = ["link", "comment"];
 
 /** Google Docs' "clear formatting": text formatting goes, links and comments stay. */
 export function clearFormatting(editor: Editor) {
