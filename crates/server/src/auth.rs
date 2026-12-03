@@ -49,6 +49,8 @@ pub struct Identity {
     pub access: Access,
     /// May create, list and delete workbooks.
     pub admin: bool,
+    /// When the token stops counting, in seconds since 1970; `None` for the API key.
+    pub expires: Option<i64>,
 }
 
 impl Identity {
@@ -128,6 +130,7 @@ impl AuthConfig {
             doc: claims.doc.filter(|d| d != "*"),
             access: Access::from_mode(claims.mode.as_deref()),
             admin: claims.admin.unwrap_or(false),
+            expires: claims.exp,
         })
     }
 
@@ -146,13 +149,13 @@ impl AuthConfig {
                 .or_else(|| x_user(headers))
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| "anonymous".to_string());
-            return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true });
+            return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true, expires: None });
         }
         let Some(given) = given else { return Err("missing credentials".into()) };
         if let Some(key) = &self.api_key {
             if constant_eq(key.as_bytes(), given.as_bytes()) {
                 let name = x_user(headers).unwrap_or_else(|| "api".to_string());
-                return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true });
+                return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true, expires: None });
             }
         }
         self.verify_jwt(given)

@@ -328,7 +328,7 @@ mod tests {
     }
 
     fn who(access: Access, admin: bool) -> Identity {
-        Identity { user: "u".into(), name: "Binh".into(), doc: None, access, admin }
+        Identity { user: "u".into(), name: "Binh".into(), doc: None, access, admin, expires: None }
     }
 
     fn made(app: &App, kind: Kind) -> String {

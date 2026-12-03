@@ -13,7 +13,13 @@ function loadWasm() {
   return wasmReady;
 }
 
-/** Credentials and identity come from the page's address: `?token=…` from a host app. */
+/** A token the embedding page handed over (`embed.ts`); it wins over the address. */
+let handed: string | null = null;
+export function setToken(token: string) {
+  handed = token;
+}
+
+/** Credentials and identity: from the embedding page, else the page's address. */
 export function credentials(): { token: string | null; user: string } {
   const q = new URLSearchParams(location.search);
   let user = q.get("user") ?? "";
@@ -28,7 +34,7 @@ export function credentials(): { token: string | null; user: string } {
       user = "Khách";
     }
   }
-  return { token: q.get("token"), user };
+  return { token: handed ?? q.get("token"), user };
 }
 
 export function apiUrl(path: string, extra: Record<string, string> = {}): string {

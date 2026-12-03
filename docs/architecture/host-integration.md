@@ -7,6 +7,9 @@ PP Office is meant to run alone or inside a host application (the first one plan
 - **No user store.** The host signs an HS256 JWT with the shared secret: `sub`, `name`, `exp` (required), `doc` (one workbook; absent or `*` means all), `mode` (`write` or `rw`, `comment`, otherwise read-only, also when absent), `admin` (create, list, import, delete).
 - A static API key for server-side callers, with `X-User` naming the author.
 - Credentials arrive as `Authorization: Bearer` or `?token=`.
+- Embedding: frame `/d/{id}?embed=<host origin>`. The editor posts `{type: "pp-office:ready"}`; the host answers `{type: "pp-office:token", token}` and posts a newer one before the old expires. The token stays out of the frame's address, but the editor's own API and socket requests still carry `?token=`.
+- A socket closes when its token expires and reopens with the newest one. To take access away, stop issuing tokens: it ends within one token lifetime, so keep it short (minutes). There is no immediate revocation.
+- `PP_OFFICE_EMBED_ORIGINS` (space or comma separated) limits which pages may frame the editor; unset, any page may.
 - With neither secret nor key configured the server is **open** to anyone who can reach it.
 
 ### Access levels

@@ -34,6 +34,17 @@ enum ClientFrame {
 /// Frames waiting for a slow client; past this it is disconnected.
 const OUT_BUFFER: usize = 2048;
 
+/// Waits for the time a token expires; for ever without one.
+async fn until(expires: Option<i64>) {
+    match expires {
+        Some(at) => {
+            let left = at.saturating_mul(1000).saturating_sub(crate::store::now_ms() as _).max(0);
+            tokio::time::sleep(std::time::Duration::from_millis(left as u64)).await
+        }
+        None => std::future::pending().await,
+    }
+}
+
 pub async fn serve(socket: WebSocket, rooms: Arc<Rooms>, doc: String, who: Identity, since: u64) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<String>(OUT_BUFFER);
@@ -61,8 +72,13 @@ pub async fn serve(socket: WebSocket, rooms: Arc<Rooms>, doc: String, who: Ident
         let _ = rooms.send(&doc, Msg::Leave { peer: peer_id });
         return;
     }
+    // A socket lasts no longer than the token that opened it: this is how a
+    // host takes access away. The page reconnects with its newest token.
+    let expired = until(who.expires);
+    tokio::pin!(expired);
     loop {
         tokio::select! {
+            _ = &mut expired => break,
             out = out_rx.recv() => match out {
                 Some(text) => {
                     if sink.send(Message::Text(text.into())).await.is_err() {

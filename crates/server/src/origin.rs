@@ -26,6 +26,16 @@ pub async fn same_origin(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
+/// With `PP_OFFICE_EMBED_ORIGINS` set, only those pages (and this server's
+/// own) may put the editor in a frame.
+pub fn frame_ancestors(origins: &str) -> Option<axum::http::HeaderValue> {
+    let list: Vec<&str> = origins.split([' ', ',']).filter(|o| !o.is_empty()).collect();
+    if list.is_empty() {
+        return None;
+    }
+    format!("frame-ancestors 'self' {}", list.join(" ")).parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::allowed;

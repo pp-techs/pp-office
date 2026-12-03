@@ -11,7 +11,7 @@ No security review has been done.
 - A token without `doc` covers every document; `admin` allows create, delete and import even with a read-only `mode`.
 - Comment authorship is the token's `name`, which need not be unique; writers can still change any comment.
 - In a text document, a commenter cannot comment on text that already has a comment: the change is refused and the page reloads.
-- Permissions are fixed when a socket connects: an expired token or removed access does not end an open session.
+- Permissions are fixed when a socket connects: removed access ends only when the token expires; there is no immediate revocation.
 - Tokens may travel in the URL (`?token=`), where logs and history can keep them.
 - No range- or sheet-level permissions, rate limits or quotas.
 

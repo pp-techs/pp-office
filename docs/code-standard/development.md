@@ -45,6 +45,7 @@ Use a separate `PP_OFFICE_ADDR` and `PP_OFFICE_DATA` for experiments so real dat
 | `PP_OFFICE_WEB_DIR` | `web/dist` | built web client |
 | `PP_OFFICE_SECRET` | – | HS256 secret for host-signed tokens |
 | `PP_OFFICE_API_KEY` | – | static key for agents and services |
+| `PP_OFFICE_EMBED_ORIGINS` | – | origins that may frame the editor; unset, any |
 | `PP_OFFICE_ALLOW_OPEN` | – | allow a server without credentials to listen beyond loopback |
 | `PP_OFFICE_FULLFSYNC` | – | `F_FULLFSYNC` on every write (macOS) |
 

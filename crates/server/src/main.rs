@@ -87,6 +87,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/docs/{id}/versions/{rev}/snapshot", get(api::version_snapshot))
         .route("/docs/{id}/versions/{rev}/copy", post(api::version_copy));
 
+    let framing = env("PP_OFFICE_EMBED_ORIGINS").and_then(|o| origin::frame_ancestors(&o));
     let router = Router::new()
         .nest("/api", api)
         .route("/mcp", post(mcp::handle))
@@ -94,6 +95,15 @@ async fn main() -> anyhow::Result<()> {
         .layer(DefaultBodyLimit::max(64 << 20))
         .layer(CompressionLayer::new())
         .layer(axum::middleware::from_fn(origin::same_origin))
+        .layer(axum::middleware::map_response(move |mut res: axum::response::Response| {
+            let framing = framing.clone();
+            async move {
+                if let Some(value) = framing {
+                    res.headers_mut().insert(axum::http::header::CONTENT_SECURITY_POLICY, value);
+                }
+                res
+            }
+        }))
         .with_state(app);
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
