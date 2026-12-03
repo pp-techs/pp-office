@@ -4,7 +4,7 @@
 import { useEditorState, type Editor } from "@tiptap/react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { MIN_TEXT, px, type PageSetup } from "../text/page";
-import { SHEET_GAP } from "../text/pages";
+import { measureSheets } from "../text/pages";
 
 const PT_PER_MM = 72 / 25.4;
 /** Margins and indents move in whole millimetres. */
@@ -224,12 +224,12 @@ export function VerticalRuler({ page, sheet, zoom, onPage }: { page: PageSetup; 
       const o = own.getBoundingClientRect();
       const z = r.width / (el.offsetWidth || r.width);
       const height = px(page.height) * z;
-      const step = height + SHEET_GAP * z;
       const paper = r.top + el.clientTop * z;
-      const sheets = el.querySelectorAll(".page-gap").length + 1;
-      // The sheet across the middle of the window.
-      const i = Math.max(0, Math.min(sheets - 1, Math.floor((o.top + o.height / 2 - paper) / step)));
-      const next = { top: paper + i * step - o.top, height };
+      // The sheet across the middle of the window; a grown one is taller than the paper.
+      const middle = (o.top + o.height / 2 - paper) / z;
+      const sheets = measureSheets(el, z);
+      const current = [...sheets].reverse().find((s) => s.top <= middle) ?? sheets[0];
+      const next = { top: paper + current.top * z - o.top, height };
       setAt((prev) => (prev && Math.abs(prev.top - next.top) < 0.5 && Math.abs(prev.height - next.height) < 0.5 ? prev : next));
     };
     measure();

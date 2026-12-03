@@ -384,3 +384,25 @@ test("the vertical ruler drags the top and bottom margins of the page in view", 
   await menu(a, "Xem", "Bố cục in");
   await expect(top).toHaveCount(0);
 });
+
+test("the vertical ruler finds the sheets after one that grew for a tall block", async ({ browser, page }) => {
+  // One paragraph taller than a page: it is not split, so its sheet grows.
+  const tall = Array.from({ length: 90 }, (_, i) => `Dòng ${i + 1}`).join("\\\n");
+  const after = Array.from({ length: 60 }, (_, i) => `Đoạn ${i + 1}`).join("\n\n");
+  const a = await open(browser, await newDoc(page, "x", `${tall}\n\n${after}`), "An");
+  const gaps = body(a).locator(".page-gap");
+  await expect(gaps).toHaveCount(2);
+  const handle = a.getByRole("slider", { name: "Lề trên", exact: true });
+  // Scrolled to the second sheet, its top margin ends where its text starts.
+  await gaps.first().evaluate((el) => {
+    const scroller = el.closest(".doc-scroll")!;
+    scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  });
+  const textTop = await gaps.first().evaluate((el) => el.getBoundingClientRect().bottom);
+  await expect
+    .poll(async () => {
+      const b = (await handle.boundingBox())!;
+      return Math.abs(b.y + b.height / 2 - textTop);
+    })
+    .toBeLessThan(2);
+});

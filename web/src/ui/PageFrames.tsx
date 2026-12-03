@@ -10,6 +10,7 @@ import { flushSync } from "react-dom";
 import { extensions } from "../text/extensions";
 import { addPageNumber, withPageNumber, type Part } from "../text/headers";
 import { px, type PageSetup } from "../text/page";
+import { measureSheets, type Sheet } from "../text/pages";
 import type { TextSession } from "../textSync";
 
 /** What the menus can do with the parts. */
@@ -19,31 +20,9 @@ export interface FramesControl {
   pageNumber: (part: Part) => void;
 }
 
-/** Where a sheet's paper starts and ends, in the sheet's own pixels. */
-interface Sheet {
-  top: number;
-  bottom: number;
-}
-
 /** How far a part sits from the paper's edge: Word's and Google Docs' half inch,
  * or half the margin when that is smaller. */
 const distance = (margin: number) => Math.min(px(12.7), margin / 2);
-
-function measureSheets(el: HTMLElement, zoom: number): Sheet[] {
-  const base = el.getBoundingClientRect();
-  const border = parseFloat(getComputedStyle(el).borderTopWidth) || 0;
-  const y = (v: number) => (v - base.top) / zoom - border;
-  const out: Sheet[] = [];
-  let top = 0;
-  for (const gap of el.querySelectorAll<HTMLElement>(":scope .page-gap")) {
-    const [rest, , next] = [...gap.children] as HTMLElement[];
-    if (!rest || !next) continue;
-    out.push({ top, bottom: y(rest.getBoundingClientRect().bottom) });
-    top = y(next.getBoundingClientRect().top);
-  }
-  out.push({ top, bottom: base.height / zoom - 2 * border });
-  return out;
-}
 
 const sameSheets = (a: Sheet[], b: Sheet[]) => a.length === b.length && a.every((s, i) => Math.abs(s.top - b[i].top) < 0.5 && Math.abs(s.bottom - b[i].bottom) < 0.5);
 

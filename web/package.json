@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && bun scripts/schema.ts && vite build",
     "typecheck": "tsc --noEmit",
+    "test": "bun test unit",
     "schema": "bun scripts/schema.ts",
     "test:e2e": "playwright test"
   },

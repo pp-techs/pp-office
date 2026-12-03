@@ -6,7 +6,7 @@
 import { Node } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
-import { pagesKey } from "./pages";
+import { pageNumberAt } from "./pages";
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
@@ -24,13 +24,13 @@ interface Entry {
 }
 
 /** The top-level headings with text, as crates/text/src/model.rs `headings` lists them. */
-function entries(doc: PMNode, gaps: number[] | null): Entry[] {
+function entries(doc: PMNode, pageAt: (pos: number) => number | null): Entry[] {
   const out: Entry[] = [];
   doc.forEach((node, pos) => {
     if (node.type.name !== "heading") return;
     const title = node.textContent.replace(/\n/g, " ");
     if (!title.trim()) return;
-    out.push({ pos, level: node.attrs.level as number, title, page: gaps ? 1 + gaps.filter((g) => g <= pos).length : null });
+    out.push({ pos, level: node.attrs.level as number, title, page: pageAt(pos) });
   });
   return out;
 }
@@ -74,8 +74,7 @@ export const TableOfContents = Node.create({
       dom.setAttribute("aria-label", "Mục lục");
       let shown = "";
       const render = () => {
-        const pages = pagesKey.getState(editor.state);
-        const list = entries(editor.state.doc, pages?.metrics ? pages.gaps.map((g) => g.pos) : null);
+        const list = entries(editor.state.doc, (pos) => pageNumberAt(editor.state, pos));
         const key = JSON.stringify(list);
         if (key === shown) return;
         shown = key;
@@ -95,7 +94,7 @@ export const TableOfContents = Node.create({
           a.addEventListener("click", (ev) => {
             ev.preventDefault();
             // The heading may have moved since this was drawn.
-            const now = entries(editor.state.doc, null).find((x) => x.title === e.title && x.level === e.level) ?? e;
+            const now = entries(editor.state.doc, () => null).find((x) => x.title === e.title && x.level === e.level) ?? e;
             editor.chain().focus().setTextSelection(now.pos + 1).scrollIntoView().run();
           });
           const title = document.createElement("span");

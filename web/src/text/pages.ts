@@ -6,10 +6,13 @@
 // margin, a grey band and the next page's top margin. A manual page break
 // ends its page the same way. A block taller than a page is not split; its
 // page grows instead.
+//
+// This module alone knows how that is drawn: others ask it where the sheets
+// are (`measureSheets`) and which page a position is on (`pageNumberAt`).
 
 import { Extension } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
 /** Page geometry in CSS pixels; `null` turns the layout off. */
@@ -39,10 +42,10 @@ interface PagesState {
   decorations: DecorationSet;
 }
 
-export const pagesKey = new PluginKey<PagesState>("pages");
+const pagesKey = new PluginKey<PagesState>("pages");
 
 /** The band between two sheets, in pixels. */
-export const SHEET_GAP = 12;
+const SHEET_GAP = 12;
 
 const LISTS = ["bulletList", "orderedList", "taskList"];
 
@@ -93,7 +96,6 @@ interface Unit {
   breaks: boolean;
 }
 
-
 function units(view: EditorView): Unit[] {
   const out: Unit[] = [];
   view.state.doc.forEach((node, offset) => {
@@ -113,8 +115,44 @@ function units(view: EditorView): Unit[] {
 
 const px = (v: string) => parseFloat(v) || 0;
 
-/** Where the gaps go. Positions count as if no gap were there; a page starts at
- * the margin above its first block and ends at the margin below its last. */
+/** A block (or list item) as laid out with no gap anywhere. */
+export interface Measured {
+  pos: number;
+  /** Top of its margin box, and bottom of its box. */
+  top: number;
+  bottom: number;
+  /** Its margin below. */
+  after: number;
+  inset: number;
+  breaks: boolean;
+}
+
+/** Where the gaps go, for pages with `height` for text. A page starts at the
+ * margin above its first block and ends at the margin below its last. */
+export function paginate(blocks: Measured[], height: number, docEnd: number): { gaps: Gap[]; end: number } {
+  const gaps: Gap[] = [];
+  let pageTop = 0;
+  /** Where the page's text ends so far: the last block and the space after it. */
+  let used = 0;
+  let broken = false; // a page break ended the page
+  for (const b of blocks) {
+    if (broken || (b.bottom - pageTop > height + 0.5 && b.top > pageTop + 0.5)) {
+      gaps.push({ pos: b.pos, rest: pageTop + height - used, inset: b.inset });
+      pageTop = b.top;
+      broken = false;
+    }
+    used = b.bottom + b.after;
+    if (b.breaks) broken = true;
+  }
+  // A page break at the very end still starts a page.
+  if (broken) {
+    gaps.push({ pos: docEnd, rest: pageTop + height - used, inset: 0 });
+    pageTop = used;
+  }
+  return { gaps, end: pageTop + height - used };
+}
+
+/** The blocks' places in the view, as if no gap were there. */
 function measure(view: EditorView, m: PageMetrics): { gaps: Gap[]; end: number } {
   const root = view.dom.getBoundingClientRect();
   const zoom = m.zoom || 1;
@@ -127,32 +165,44 @@ function measure(view: EditorView, m: PageMetrics): { gaps: Gap[]; end: number }
     for (const g of gapEls) if (g.top < clientY - 0.5) shift += g.height;
     return (clientY - root.top) / zoom - shift;
   };
-  const gaps: Gap[] = [];
-  let pageTop = 0;
-  /** Where the page's text ends so far: the last block and the space after it. */
-  let used = 0;
-  let broken = false; // a page break ended the page
+  const blocks: Measured[] = [];
   for (const u of units(view)) {
     const r = u.el.getBoundingClientRect();
     if (!r.height && !u.breaks) continue;
     const css = getComputedStyle(u.el);
-    const top = y(r.top) - px(css.marginTop);
-    const bottom = y(r.bottom);
-    const inset = (r.left - root.left) / zoom - px(css.marginLeft);
-    if (broken || (bottom - pageTop > m.height + 0.5 && top > pageTop + 0.5)) {
-      gaps.push({ pos: u.pos, rest: pageTop + m.height - used, inset });
-      pageTop = top;
-      broken = false;
-    }
-    used = bottom + px(css.marginBottom);
-    if (u.breaks) broken = true;
+    blocks.push({ pos: u.pos, top: y(r.top) - px(css.marginTop), bottom: y(r.bottom), after: px(css.marginBottom), inset: (r.left - root.left) / zoom - px(css.marginLeft), breaks: u.breaks });
   }
-  // A page break at the very end still starts a page.
-  if (broken) {
-    gaps.push({ pos: view.state.doc.content.size, rest: pageTop + m.height - used, inset: 0 });
-    pageTop = used;
+  return paginate(blocks, m.height, view.state.doc.content.size);
+}
+
+/** Where a sheet's paper starts and ends: pixels at 100% zoom, from the inside
+ * of the page element's top border. */
+export interface Sheet {
+  top: number;
+  bottom: number;
+}
+
+/** The sheets drawn in the page element (the editor's surroundings). */
+export function measureSheets(el: HTMLElement, zoom: number): Sheet[] {
+  const base = el.getBoundingClientRect();
+  const border = parseFloat(getComputedStyle(el).borderTopWidth) || 0;
+  const y = (v: number) => (v - base.top) / zoom - border;
+  const out: Sheet[] = [];
+  let top = 0;
+  for (const gap of el.querySelectorAll<HTMLElement>(":scope .page-gap")) {
+    const [rest, , next] = [...gap.children] as HTMLElement[];
+    if (!rest || !next) continue;
+    out.push({ top, bottom: y(rest.getBoundingClientRect().bottom) });
+    top = y(next.getBoundingClientRect().top);
   }
-  return { gaps, end: pageTop + m.height - used };
+  out.push({ top, bottom: base.height / zoom - 2 * border });
+  return out;
+}
+
+/** The page (from 1) a position is printed on, or null outside print layout. */
+export function pageNumberAt(state: EditorState, pos: number): number | null {
+  const s = pagesKey.getState(state);
+  return s?.metrics ? 1 + s.gaps.filter((g) => g.pos <= pos).length : null;
 }
 
 const same = (a: Gap[], b: Gap[]) => a.length === b.length && a.every((g, i) => g.pos === b[i].pos && Math.abs(g.rest - b[i].rest) < 1 && Math.abs(g.inset - b[i].inset) < 1);
