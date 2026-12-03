@@ -125,6 +125,71 @@ impl Content {
     }
 }
 
+/// Who an edit is from and what they may do with this document. Whether they
+/// may see the document at all is settled before they reach its room.
+#[derive(Clone, Copy)]
+pub struct Author<'a> {
+    pub name: &'a str,
+    pub access: Access,
+}
+
+/// Why an edit did not happen.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Refusal {
+    ReadOnly,
+    /// More than a comment, from somebody who may only comment.
+    CommentOnly,
+    /// A workbook edit written against a revision too far back.
+    Stale,
+    Invalid(String),
+    /// It could not be written down.
+    Storage(String),
+}
+
+impl Refusal {
+    /// The `reason` of a `reject` frame: what a client may branch on.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Refusal::ReadOnly => "read-only",
+            Refusal::CommentOnly => "comment-only",
+            Refusal::Stale => "stale",
+            Refusal::Invalid(_) => "invalid",
+            Refusal::Storage(_) => "storage",
+        }
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Refusal::ReadOnly => f.write_str("read-only"),
+            Refusal::CommentOnly => f.write_str("you may only comment"),
+            Refusal::Stale => f.write_str("stale"),
+            Refusal::Invalid(m) => f.write_str(m),
+            Refusal::Storage(m) => write!(f, "storage: {m}"),
+        }
+    }
+}
+
+impl From<SubmitError> for Refusal {
+    fn from(e: SubmitError) -> Refusal {
+        match e {
+            SubmitError::Stale => Refusal::Stale,
+            SubmitError::Invalid(m) => Refusal::Invalid(m),
+            SubmitError::Storage(m) => Refusal::Storage(m),
+        }
+    }
+}
+
+impl From<TextError> for Refusal {
+    fn from(e: TextError) -> Refusal {
+        match e {
+            TextError::Invalid(m) => Refusal::Invalid(m),
+            TextError::Storage(m) => Refusal::Storage(m),
+        }
+    }
+}
+
 fn not_sheet() -> String {
     "this document is not a spreadsheet".into()
 }
@@ -218,14 +283,39 @@ impl RoomState {
         }
     }
 
-    /// Orders a transaction, writes it down, applies it and tells everybody.
-    /// `from` is the connection it came from, if it came from one.
-    pub fn submit(&mut self, author: &str, from: Option<(&str, u64)>, cid: Option<&str>, base: u64, tx: Vec<Op>) -> Result<Sequenced, SubmitError> {
+    /// The only way into a workbook: checks that `who` may do this, orders it,
+    /// writes it down, applies it and tells everybody. `from` is the connection
+    /// it came from, if it came from one; `base` is the revision it was written
+    /// against, the latest when absent.
+    pub fn edit_ops(&mut self, who: Author, from: Option<(&str, u64)>, cid: Option<&str>, base: Option<u64>, tx: Vec<Op>) -> Result<Sequenced, Refusal> {
         self.last_used = Instant::now();
         if let Some(rev) = cid.and_then(|c| self.seen.get(c)) {
-            // Sent twice (a reconnect): it already has its place.
+            // Sent twice (a reconnect): it already has its place, and is not
+            // judged again. No ack: an old revision would make the replica
+            // reload and send it once more; its catch-up carries the cid.
             return Ok(Sequenced { rev: *rev, tx: vec![], changed: true });
         }
+        let base = base.unwrap_or(self.rev());
+        self.permit_ops(who, base, &tx)?;
+        Ok(self.order_ops(who.name, from, cid, base, tx)?)
+    }
+
+    /// The same for a text document's Yjs update. Returns the revision it has
+    /// (or, for one that carries nothing, the current revision).
+    pub fn edit_update(&mut self, who: Author, from: Option<(&str, u64)>, cid: Option<&str>, update: &[u8]) -> Result<u64, Refusal> {
+        self.last_used = Instant::now();
+        if let Some(rev) = cid.and_then(|c| self.seen.get(c)) {
+            let rev = *rev;
+            if let Some((peer, id)) = from {
+                self.send_to(peer, json!({"t": "ack", "id": id, "rev": rev}).to_string());
+            }
+            return Ok(rev);
+        }
+        self.permit_update(who, update)?;
+        Ok(self.order_update(who.name, from, cid, update)?)
+    }
+
+    fn order_ops(&mut self, author: &str, from: Option<(&str, u64)>, cid: Option<&str>, base: u64, tx: Vec<Op>) -> Result<Sequenced, SubmitError> {
         let (store, id) = (self.store.clone(), self.id.clone());
         let Content::Sheet(room) = &mut self.content else { return Err(SubmitError::Invalid(not_sheet())) };
         let seq = room.submit_with(base, tx, |rev, tx| {
@@ -249,18 +339,7 @@ impl RoomState {
         Ok(seq)
     }
 
-    /// Orders a text document's update, writes it down, applies it and tells
-    /// everybody. Returns the revision the update has (or, for one that
-    /// carries nothing, the current revision).
-    pub fn submit_text(&mut self, author: &str, from: Option<(&str, u64)>, cid: Option<&str>, update: &[u8]) -> Result<u64, TextError> {
-        self.last_used = Instant::now();
-        if let Some(rev) = cid.and_then(|c| self.seen.get(c)) {
-            let rev = *rev;
-            if let Some((peer, id)) = from {
-                self.send_to(peer, json!({"t": "ack", "id": id, "rev": rev}).to_string());
-            }
-            return Ok(rev);
-        }
+    fn order_update(&mut self, author: &str, from: Option<(&str, u64)>, cid: Option<&str>, update: &[u8]) -> Result<u64, TextError> {
         let (store, id) = (self.store.clone(), self.id.clone());
         let Content::Text(room) = &mut self.content else { return Err(TextError::Invalid("this document is not a text document".into())) };
         let applied = room.submit_with(update, |rev| store.append_bin(&id, rev, author, cid, update).map(|_| ()));
@@ -282,26 +361,39 @@ impl RoomState {
         Ok(rev)
     }
 
-    /// Refuses a transaction that does more than somebody with `access` may.
-    pub fn permit_tx(&self, access: Access, author: &str, base: u64, tx: &[Op]) -> Result<(), SubmitError> {
-        match (access, &self.content) {
+    /// Refuses a transaction that does more than `who` may.
+    fn permit_ops(&self, who: Author, base: u64, tx: &[Op]) -> Result<(), Refusal> {
+        match (who.access, &self.content) {
             (Access::Write, _) => Ok(()),
             (Access::Comment, Content::Sheet(room)) => {
                 // Checked as it will be applied, after what its author has not seen.
                 let rebased = room.rebase(base, tx)?;
-                crate::comments::check(&room.doc, author, &rebased).map_err(SubmitError::Invalid)
+                crate::comments::check(&room.doc, who.name, &rebased).map_err(|_| Refusal::CommentOnly)
             }
-            _ => Err(SubmitError::Invalid("read-only".into())),
+            (Access::Comment, _) => Err(Refusal::Invalid(not_sheet())),
+            (Access::Read, _) => Err(Refusal::ReadOnly),
         }
     }
 
     /// The same for a text document's update.
-    pub fn permit_update(&self, access: Access, author: &str, update: &[u8]) -> Result<(), TextError> {
-        match (access, &self.content) {
+    fn permit_update(&self, who: Author, update: &[u8]) -> Result<(), Refusal> {
+        match (who.access, &self.content) {
             (Access::Write, _) => Ok(()),
-            (Access::Comment, Content::Text(room)) => pp_office_text::access::comment_only(&room.doc, update, author).map_err(TextError::Invalid),
-            _ => Err(TextError::Invalid("read-only".into())),
+            (Access::Comment, Content::Text(room)) => pp_office_text::access::comment_only(&room.doc, update, who.name).map_err(|e| {
+                tracing::debug!("more than a comment: {e}");
+                Refusal::CommentOnly
+            }),
+            (Access::Comment, _) => Err(Refusal::Invalid("this document is not a text document".into())),
+            (Access::Read, _) => Err(Refusal::ReadOnly),
         }
+    }
+
+    fn reject(&self, out: &tmpsc::Sender<String>, id: u64, e: Refusal) {
+        match e {
+            Refusal::Storage(_) => tracing::error!(doc = %self.id, "{e}"),
+            _ => tracing::warn!(doc = %self.id, "edit refused: {e}"),
+        }
+        let _ = out.try_send(json!({"t": "reject", "id": id, "reason": e.reason(), "detail": e.to_string()}).to_string());
     }
 
     fn send_to(&mut self, peer: &str, text: String) {
@@ -400,33 +492,17 @@ impl RoomState {
             Msg::Submit { peer, id, cid, base, tx } => {
                 let Some(conn) = self.conns.get(&peer) else { return true };
                 let (name, access, out) = (conn.peer.name.clone(), conn.peer.access, conn.out.clone());
-                // One already applied is acknowledged again, not judged again.
-                let permitted = if self.seen.contains_key(&cid) { Ok(()) } else { self.permit_tx(access, &name, base, &tx) };
-                let result = permitted.and_then(|()| self.submit(&name, Some((&peer, id)), Some(&cid), base, tx));
+                let result = self.edit_ops(Author { name: &name, access }, Some((&peer, id)), Some(&cid), Some(base), tx);
                 if let Err(e) = result {
-                    let reason = match &e {
-                        SubmitError::Stale => "stale",
-                        SubmitError::Invalid(_) => "invalid",
-                        SubmitError::Storage(_) => "storage",
-                    };
-                    if matches!(e, SubmitError::Storage(_)) {
-                        tracing::error!(doc = %self.id, "{e}");
-                    }
-                    let _ = out.try_send(json!({"t": "reject", "id": id, "reason": reason, "detail": e.to_string()}).to_string());
+                    self.reject(&out, id, e);
                 }
             }
             Msg::Update { peer, id, cid, update } => {
                 let Some(conn) = self.conns.get(&peer) else { return true };
                 let (name, access, out) = (conn.peer.name.clone(), conn.peer.access, conn.out.clone());
-                let permitted = if self.seen.contains_key(&cid) { Ok(()) } else { self.permit_update(access, &name, &update) };
-                let result = permitted.and_then(|()| self.submit_text(&name, Some((&peer, id)), Some(&cid), &update));
+                let result = self.edit_update(Author { name: &name, access }, Some((&peer, id)), Some(&cid), &update);
                 if let Err(e) = result {
-                    let reason = match &e {
-                        TextError::Invalid(_) => "invalid",
-                        TextError::Storage(_) => "storage",
-                    };
-                    tracing::warn!(doc = %self.id, "update refused: {e}");
-                    let _ = out.try_send(json!({"t": "reject", "id": id, "reason": reason, "detail": e.to_string()}).to_string());
+                    self.reject(&out, id, e);
                 }
             }
             Msg::Presence { peer, sel } => {
@@ -604,5 +680,83 @@ impl Rooms {
         if let Some(tx) = self.open.lock().ok().and_then(|o| o.get(id).cloned()) {
             let _ = tx.send(Msg::Close);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pp_office_text::Edit;
+
+    fn open(kind: Kind) -> RoomState {
+        let dir = std::env::temp_dir().join(format!("pp-office-room-{}", uuid::Uuid::new_v4().simple()));
+        let store = Store::open(&dir.join("t.db"), false).unwrap();
+        let snapshot = match kind {
+            Kind::Sheet => Doc::new("t").unwrap().snapshot(),
+            Kind::Text => TextDoc::from_markdown("hello world").snapshot(),
+        };
+        store.create("d", kind, "t", &snapshot).unwrap();
+        RoomState::load("d", &store).unwrap()
+    }
+
+    fn by(access: Access) -> Author<'static> {
+        Author { name: "Binh", access }
+    }
+
+    fn op(v: Value) -> Vec<Op> {
+        vec![serde_json::from_value(v).unwrap()]
+    }
+
+    fn rename_sheet() -> Vec<Op> {
+        op(json!({"t": "addSheet", "name": "Q3"}))
+    }
+
+    fn update(room: &RoomState, edit: Value) -> Vec<u8> {
+        let edit: Edit = serde_json::from_value(edit).unwrap();
+        pp_office_text::edit::update_for(room.text().unwrap(), &[edit], "Binh", 1, &mut || "c1".into()).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_reader_changes_nothing() {
+        let mut sheet = open(Kind::Sheet);
+        assert_eq!(sheet.edit_ops(by(Access::Read), None, None, None, rename_sheet()), Err(Refusal::ReadOnly));
+        let mut text = open(Kind::Text);
+        let u = update(&text, json!({"op": "append", "markdown": "more"}));
+        assert_eq!(text.edit_update(by(Access::Read), None, None, &u), Err(Refusal::ReadOnly));
+        assert_eq!((sheet.rev(), text.rev()), (0, 0));
+    }
+
+    #[test]
+    fn a_commenter_comments_and_nothing_else() {
+        let mut sheet = open(Kind::Sheet);
+        assert_eq!(sheet.edit_ops(by(Access::Comment), None, None, None, rename_sheet()), Err(Refusal::CommentOnly));
+        let thread = op(json!({"t": "extra", "sheet": 1, "kind": "comment", "id": "k", "value": {"anchor": {"r": 1, "c": 1}, "items": [{"author": "Binh", "text": "?", "ts": 1}]}}));
+        assert_eq!(sheet.edit_ops(by(Access::Comment), None, None, None, thread).unwrap().rev, 1);
+
+        let mut text = open(Kind::Text);
+        let u = update(&text, json!({"op": "append", "markdown": "more"}));
+        assert_eq!(text.edit_update(by(Access::Comment), None, None, &u), Err(Refusal::CommentOnly));
+        let u = update(&text, json!({"op": "comment", "find": "world", "text": "?"}));
+        let other = Author { name: "Mallory", access: Access::Comment };
+        assert_eq!(text.edit_update(other, None, None, &u), Err(Refusal::CommentOnly), "in another's name");
+        assert_eq!(text.edit_update(by(Access::Comment), None, None, &u), Ok(1));
+    }
+
+    #[test]
+    fn an_edit_sent_twice_is_applied_once_and_not_judged_again() {
+        let mut sheet = open(Kind::Sheet);
+        sheet.edit_ops(by(Access::Write), None, Some("a"), None, rename_sheet()).unwrap();
+        assert_eq!(sheet.edit_ops(by(Access::Read), None, Some("a"), Some(0), rename_sheet()).unwrap().rev, 1);
+        let mut text = open(Kind::Text);
+        let u = update(&text, json!({"op": "append", "markdown": "more"}));
+        text.edit_update(by(Access::Write), None, Some("a"), &u).unwrap();
+        assert_eq!(text.edit_update(by(Access::Read), None, Some("a"), &u), Ok(1));
+        assert_eq!((sheet.rev(), text.rev()), (1, 1));
+    }
+
+    #[test]
+    fn the_wrong_kind_of_edit_is_invalid() {
+        let mut text = open(Kind::Text);
+        assert!(matches!(text.edit_ops(by(Access::Write), None, None, None, rename_sheet()), Err(Refusal::Invalid(_))));
     }
 }

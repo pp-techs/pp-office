@@ -101,7 +101,6 @@ async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Val
     let need_read = |doc: &str| if who.may_read(doc) { Ok(()) } else { Err("no access to this workbook".to_string()) };
     let need_write = |doc: &str| if who.may_write(doc) { Ok(()) } else { Err("no write access to this workbook".to_string()) };
     let need_comment = |doc: &str| if who.may_comment(doc) { Ok(()) } else { Err("no access to comment on this document".to_string()) };
-    let access = who.access;
     match name {
         "list_workbooks" => {
             if !who.admin {
@@ -148,14 +147,14 @@ async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Val
             let range = arg(args, "range")?.to_string();
             let values: Vec<Vec<Value>> = serde_json::from_value(args.get("values").cloned().unwrap_or(Value::Null)).map_err(|e| format!("'values' must be rows of cells: {e}"))?;
             let parse = args.get("parse").and_then(|v| v.as_bool()).unwrap_or(false);
-            let author = who.name.clone();
+            let who = who.clone();
             app.rooms
                 .with(doc, move |s| {
                     let ops = api::values_to_ops(s.sheet()?, &range, None, &values, parse)?;
                     if ops.is_empty() {
                         return Err("no values".to_string());
                     }
-                    api::apply_ops(s, &author, None, ops).map_err(|e| e.to_string())
+                    api::apply_ops(s, who.author(), None, ops).map_err(|e| e.to_string())
                 })
                 .await?
         }
@@ -166,8 +165,8 @@ async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Val
             if ops.is_empty() {
                 return Err("no ops".into());
             }
-            let author = who.name.clone();
-            app.rooms.with(doc, move |s| api::apply_ops_as(s, &author, access, None, ops).map_err(|e| e.to_string())).await?
+            let who = who.clone();
+            app.rooms.with(doc, move |s| api::apply_ops(s, who.author(), None, ops).map_err(|e| e.to_string())).await?
         }
         "list_documents" => {
             if !who.admin {
@@ -195,8 +194,8 @@ async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Val
             need_comment(doc)?;
             let edits: Vec<pp_office_text::Edit> = serde_json::from_value(args.get("edits").cloned().unwrap_or(Value::Null)).map_err(|e| format!("invalid edits: {e}"))?;
             let key = args.get("key").and_then(|v| v.as_str()).map(str::to_string);
-            let author = who.name.clone();
-            app.rooms.with(doc, move |s| api::apply_text_edits(s, &author, access, &edits, key.as_deref())).await?
+            let who = who.clone();
+            app.rooms.with(doc, move |s| api::apply_text_edits(s, who.author(), &edits, key.as_deref())).await?
         }
         "export_csv" => {
             let doc = arg(args, "workbook")?;

@@ -52,6 +52,10 @@ pub struct Identity {
 }
 
 impl Identity {
+    /// As the author of an edit.
+    pub fn author(&self) -> crate::rooms::Author<'_> {
+        crate::rooms::Author { name: &self.name, access: self.access }
+    }
     pub fn may_read(&self, doc: &str) -> bool {
         self.doc.as_deref().map_or(true, |d| d == doc)
     }

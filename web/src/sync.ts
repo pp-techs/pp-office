@@ -458,6 +458,8 @@ export class Session {
 
 function rejectText(msg: any): string {
   if (msg.reason === "invalid") return `Thay đổi không áp dụng được: ${msg.detail ?? ""}`;
+  if (msg.reason === "comment-only") return "Bạn chỉ có quyền nhận xét bảng tính này.";
+  if (msg.reason === "read-only") return "Bạn chỉ có quyền xem bảng tính này.";
   if (msg.reason === "storage") return "Máy chủ không lưu được thay đổi vừa rồi.";
   return String(msg.detail ?? msg.reason);
 }

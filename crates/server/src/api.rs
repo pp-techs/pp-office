@@ -10,13 +10,13 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use pp_office_core::a1;
 use pp_office_core::ops::{CellWrite, Op};
-use pp_office_core::{Doc, Rect, SubmitError};
+use pp_office_core::{Doc, Rect};
 use pp_office_text::TextDoc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::auth::{Access, AuthConfig, Identity};
-use crate::rooms::{Content, RoomState, Rooms};
+use crate::auth::{AuthConfig, Identity};
+use crate::rooms::{Author, Content, Refusal, RoomState, Rooms};
 use crate::store::{Kind, Store};
 
 #[derive(Clone)]
@@ -265,7 +265,7 @@ pub async fn rename(State(app): State<App>, headers: HeaderMap, Path(id): Path<S
     app.rooms
         .with(&id, move |s| match s.content.kind() {
             // A workbook keeps its name inside the workbook, as an edit.
-            Kind::Sheet => apply_ops(s, &who.name, None, vec![Op::WorkbookName { name }]).map(|_| ()).map_err(|e| e.to_string()),
+            Kind::Sheet => apply_ops(s, who.author(), None, vec![Op::WorkbookName { name }]).map(|_| ()).map_err(|e| e.to_string()),
             Kind::Text => {
                 store.rename(&s.id, &name)?;
                 s.notify(json!({"t": "renamed", "name": name}).to_string());
@@ -321,7 +321,7 @@ pub struct EditBody {
 }
 
 /// Applies agent edits to a text document as one update through the room.
-pub fn apply_text_edits(s: &mut RoomState, author: &str, access: Access, edits: &[pp_office_text::Edit], key: Option<&str>) -> Result<Value, String> {
+pub fn apply_text_edits(s: &mut RoomState, who: Author, edits: &[pp_office_text::Edit], key: Option<&str>) -> Result<Value, String> {
     if edits.is_empty() {
         return Err("no edits".into());
     }
@@ -336,10 +336,9 @@ pub fn apply_text_edits(s: &mut RoomState, author: &str, access: Access, edits: 
     }
     let now = crate::store::now_ms();
     let mut new_id = || format!("c{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
-    let update = pp_office_text::edit::update_for(s.text()?, edits, author, now, &mut new_id)?;
+    let update = pp_office_text::edit::update_for(s.text()?, edits, who.name, now, &mut new_id)?;
     let Some(update) = update else { return Ok(json!({"rev": s.rev(), "changed": false})) };
-    s.permit_update(access, author, &update).map_err(|e| e.to_string())?;
-    let rev = s.submit_text(author, None, cid.as_deref(), &update).map_err(|e| e.to_string())?;
+    let rev = s.edit_update(who, None, cid.as_deref(), &update).map_err(|e| e.to_string())?;
     Ok(json!({"rev": rev, "changed": true}))
 }
 
@@ -348,7 +347,7 @@ pub async fn edit_text(State(app): State<App>, headers: HeaderMap, Path(id): Pat
     text_only(&app, &id)?;
     let out = app
         .rooms
-        .with(&id, move |s| apply_text_edits(s, &who.name, who.access, &body.edits, body.key.as_deref()))
+        .with(&id, move |s| apply_text_edits(s, who.author(), &body.edits, body.key.as_deref()))
         .await
         .map_err(room_err)?
         .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e))?;
@@ -577,24 +576,17 @@ pub struct OpsBody {
     base: Option<u64>,
 }
 
-fn submit_error(e: SubmitError) -> ApiError {
+fn refused(e: Refusal) -> ApiError {
     match e {
-        SubmitError::Invalid(m) => ApiError(StatusCode::UNPROCESSABLE_ENTITY, m),
-        SubmitError::Stale => ApiError(StatusCode::CONFLICT, "base revision is too old; read the workbook again".into()),
-        SubmitError::Storage(m) => internal(format!("could not save: {m}")),
+        Refusal::Stale => ApiError(StatusCode::CONFLICT, "base revision is too old; read the workbook again".into()),
+        Refusal::Storage(m) => internal(format!("could not save: {m}")),
+        e => ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
     }
 }
 
-pub fn apply_ops(state: &mut RoomState, author: &str, base: Option<u64>, ops: Vec<Op>) -> Result<Value, SubmitError> {
-    let base = base.unwrap_or(state.rev());
-    let seq = state.submit(author, None, None, base, ops)?;
+pub fn apply_ops(state: &mut RoomState, who: Author, base: Option<u64>, ops: Vec<Op>) -> Result<Value, Refusal> {
+    let seq = state.edit_ops(who, None, None, base, ops)?;
     Ok(json!({"rev": seq.rev, "ops": seq.tx}))
-}
-
-/// [`apply_ops`] for a caller who may only be allowed to comment.
-pub fn apply_ops_as(state: &mut RoomState, who: &str, access: Access, base: Option<u64>, ops: Vec<Op>) -> Result<Value, SubmitError> {
-    state.permit_tx(access, who, base.unwrap_or(state.rev()), &ops)?;
-    apply_ops(state, who, base, ops)
 }
 
 pub async fn ops(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, Json(body): Json<OpsBody>) -> ApiResult<Json<Value>> {
@@ -602,7 +594,7 @@ pub async fn ops(State(app): State<App>, headers: HeaderMap, Path(id): Path<Stri
     if body.ops.is_empty() {
         return Err(bad("no ops"));
     }
-    let out = app.rooms.with(&id, move |s| apply_ops_as(s, &who.name, who.access, body.base, body.ops)).await.map_err(room_err)?.map_err(submit_error)?;
+    let out = app.rooms.with(&id, move |s| apply_ops(s, who.author(), body.base, body.ops)).await.map_err(room_err)?.map_err(refused)?;
     Ok(Json(out))
 }
 
@@ -649,16 +641,16 @@ pub async fn values(State(app): State<App>, headers: HeaderMap, Path(id): Path<S
     let out = app
         .rooms
         .with(&id, move |s| {
-            let doc = s.sheet().map_err(SubmitError::Invalid)?;
-            let ops = values_to_ops(doc, &body.range, body.sheet.as_deref(), &body.values, body.parse).map_err(SubmitError::Invalid)?;
+            let doc = s.sheet().map_err(Refusal::Invalid)?;
+            let ops = values_to_ops(doc, &body.range, body.sheet.as_deref(), &body.values, body.parse).map_err(Refusal::Invalid)?;
             if ops.is_empty() {
-                return Err(SubmitError::Invalid("no values".into()));
+                return Err(Refusal::Invalid("no values".into()));
             }
-            apply_ops(s, &who.name, None, ops)
+            apply_ops(s, who.author(), None, ops)
         })
         .await
         .map_err(room_err)?
-        .map_err(submit_error)?;
+        .map_err(refused)?;
     Ok(Json(out))
 }
 

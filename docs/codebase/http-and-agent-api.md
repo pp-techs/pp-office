@@ -32,7 +32,7 @@ Access ([levels](../architecture/host-integration.md#access-levels)): `ops`, `ed
 ## WebSocket frames
 
 Client → server: `op` (`id`, `cid`, `base`, `tx`) for workbooks, `update` (`id`, `cid`, `u`: base64 Yjs v1 update) for text documents, `presence`, `ping`.
-Server → client: `welcome` (with `kind`; catch-up entries carry `tx` or `u`), `ack`, `op` / `update`, `reject`, `presence`, `peer`, `reload`, `pong`.
+Server → client: `welcome` (with `kind`; catch-up entries carry `tx` or `u`), `ack`, `op` / `update`, `reject`, `presence`, `peer`, `reload`, `pong`. A `reject` has a `reason` (`read-only`, `comment-only`, `stale`, `invalid`, `storage`) to branch on and a `detail` for people.
 
 ## MCP
 

@@ -187,12 +187,12 @@ export class TextSession {
         break;
       case "reject":
         this.unacked.delete(msg.id);
-        if (msg.detail === "you may only comment") {
+        if (msg.reason === "comment-only") {
           // This replica holds a change the server does not: start again from the server's.
           this.unacked.clear();
           window.alert("Thay đổi vừa rồi vượt quá quyền nhận xét. Trang sẽ được tải lại.");
           location.reload();
-        } else if (msg.detail === "read-only") {
+        } else if (msg.reason === "read-only") {
           this.canWrite = false;
           this.emit("error", "Bạn chỉ có quyền xem tài liệu này.");
         } else if (msg.reason === "storage") this.emit("error", "Máy chủ không lưu được thay đổi vừa rồi. Tải lại trang để tiếp tục.");
