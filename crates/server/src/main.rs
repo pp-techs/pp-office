@@ -3,6 +3,7 @@
 mod api;
 mod auth;
 mod comments;
+mod documents;
 mod mcp;
 mod origin;
 mod rooms;

@@ -8,11 +8,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use pp_office_core::ops::Op;
-use pp_office_core::Doc;
 use serde_json::{json, Value};
 
-use crate::api::{self, App};
+use crate::api::App;
 use crate::auth::Identity;
+use crate::documents;
+use crate::store::Kind;
 
 fn tools() -> Value {
     json!([
@@ -97,123 +98,39 @@ fn arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args.get(key).and_then(|v| v.as_str()).ok_or_else(|| format!("missing '{key}'"))
 }
 
+/// The tool's arguments, handed to the same operations HTTP uses.
 async fn call(app: &App, who: &Identity, name: &str, args: &Value) -> Result<Value, String> {
-    let need_read = |doc: &str| if who.may_read(doc) { Ok(()) } else { Err("no access to this workbook".to_string()) };
-    let need_write = |doc: &str| if who.may_write(doc) { Ok(()) } else { Err("no write access to this workbook".to_string()) };
-    let need_comment = |doc: &str| if who.may_comment(doc) { Ok(()) } else { Err("no access to comment on this document".to_string()) };
-    match name {
-        "list_workbooks" => {
-            if !who.admin {
-                return Err("not allowed".into());
-            }
-            // Text documents get their own tools; these are the workbooks.
-            let docs: Vec<_> = app.rooms.store().list()?.into_iter().filter(|d| d.kind == crate::store::Kind::Sheet).collect();
-            Ok(json!(docs))
-        }
-        "create_workbook" => {
-            if !who.admin {
-                return Err("not allowed".into());
-            }
-            let name = arg(args, "name")?;
-            api::create_sheet(app, name, Doc::new(name)?)
-        }
-        "get_workbook" => {
-            let doc = arg(args, "workbook")?;
-            need_read(doc)?;
-            app.rooms.with(doc, |s| s.sheet().map(|d| json!({"rev": s.rev(), "name": d.name(), "sheets": d.sheets_json()["sheets"]}))).await?
-        }
-        "read_range" => {
-            let doc = arg(args, "workbook")?;
-            need_read(doc)?;
-            let range = arg(args, "range")?.to_string();
-            let formatted = args.get("formatted").and_then(|v| v.as_bool()).unwrap_or(false);
-            app.rooms
-                .with(doc, move |s| {
-                    let (named, rect) = pp_office_core::a1::parse_ref(&range).ok_or_else(|| format!("cannot read '{range}' as a range"))?;
-                    let d = s.sheet()?;
-                    let sid = match named {
-                        Some(n) => d.sheet_id_by_name(&n).ok_or_else(|| format!("no sheet named '{n}'"))?,
-                        None => d.sheet_id_at(0).ok_or("the workbook has no sheet")?,
-                    };
-                    let mut v = d.range_json(sid, &rect, formatted);
-                    v["rev"] = json!(s.rev());
-                    Ok::<Value, String>(v)
-                })
-                .await?
-        }
+    let text = |key: &str| args.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    let flag = |key: &str| args.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
+    let list = |key: &str| args.get(key).cloned().unwrap_or(Value::Null);
+    let out = match name {
+        // Text documents get their own tools; these are the workbooks.
+        "list_workbooks" => documents::list(app, who, Some(Kind::Sheet)),
+        "create_workbook" => documents::create(app, who, Kind::Sheet, Some(arg(args, "name")?), ""),
+        "get_workbook" => documents::workbook(app, who, arg(args, "workbook")?).await,
+        "read_range" => documents::read_range(app, who, arg(args, "workbook")?, arg(args, "range")?.to_string(), None, flag("formatted")).await,
         "write_range" => {
-            let doc = arg(args, "workbook")?;
-            need_write(doc)?;
-            let range = arg(args, "range")?.to_string();
-            let values: Vec<Vec<Value>> = serde_json::from_value(args.get("values").cloned().unwrap_or(Value::Null)).map_err(|e| format!("'values' must be rows of cells: {e}"))?;
-            let parse = args.get("parse").and_then(|v| v.as_bool()).unwrap_or(false);
-            let who = who.clone();
-            app.rooms
-                .with(doc, move |s| {
-                    let ops = api::values_to_ops(s.sheet()?, &range, None, &values, parse)?;
-                    if ops.is_empty() {
-                        return Err("no values".to_string());
-                    }
-                    api::apply_ops(s, who.author(), None, ops).map_err(|e| e.to_string())
-                })
-                .await?
+            let (id, range) = (arg(args, "workbook")?, arg(args, "range")?.to_string());
+            let values: Vec<Vec<Value>> = serde_json::from_value(list("values")).map_err(|e| format!("'values' must be rows of cells: {e}"))?;
+            documents::write_values(app, who, id, range, None, values, flag("parse")).await
         }
         "apply_ops" => {
-            let doc = arg(args, "workbook")?;
-            need_comment(doc)?;
-            let ops: Vec<Op> = serde_json::from_value(args.get("ops").cloned().unwrap_or(Value::Null)).map_err(|e| format!("invalid ops: {e}"))?;
-            if ops.is_empty() {
-                return Err("no ops".into());
-            }
-            let who = who.clone();
-            app.rooms.with(doc, move |s| api::apply_ops(s, who.author(), None, ops).map_err(|e| e.to_string())).await?
+            let id = arg(args, "workbook")?;
+            let ops: Vec<Op> = serde_json::from_value(list("ops")).map_err(|e| format!("invalid ops: {e}"))?;
+            documents::apply_ops(app, who, id, None, ops).await
         }
-        "list_documents" => {
-            if !who.admin {
-                return Err("not allowed".into());
-            }
-            let docs: Vec<_> = app.rooms.store().list()?.into_iter().filter(|d| d.kind == crate::store::Kind::Text).collect();
-            Ok(json!(docs))
-        }
-        "create_document" => {
-            if !who.admin {
-                return Err("not allowed".into());
-            }
-            let name = arg(args, "name")?;
-            let md = args.get("markdown").and_then(|v| v.as_str()).unwrap_or("");
-            api::create_doc(app, name, crate::store::Kind::Text, &pp_office_text::TextDoc::from_markdown(md).snapshot())
-        }
-        "read_document" => {
-            let doc = arg(args, "document")?;
-            need_read(doc)?;
-            let format = args.get("format").and_then(|v| v.as_str()).unwrap_or("markdown").to_string();
-            app.rooms.with(doc, move |s| api::text_content(s, &format)).await?
-        }
+        "list_documents" => documents::list(app, who, Some(Kind::Text)),
+        "create_document" => documents::create(app, who, Kind::Text, Some(arg(args, "name")?), &text("markdown").unwrap_or_default()),
+        "read_document" => documents::read_text(app, who, arg(args, "document")?, text("format").unwrap_or_else(|| "markdown".into())).await,
         "edit_document" => {
-            let doc = arg(args, "document")?;
-            need_comment(doc)?;
-            let edits: Vec<pp_office_text::Edit> = serde_json::from_value(args.get("edits").cloned().unwrap_or(Value::Null)).map_err(|e| format!("invalid edits: {e}"))?;
-            let key = args.get("key").and_then(|v| v.as_str()).map(str::to_string);
-            let who = who.clone();
-            app.rooms.with(doc, move |s| api::apply_text_edits(s, who.author(), &edits, key.as_deref())).await?
+            let id = arg(args, "document")?;
+            let edits: Vec<pp_office_text::Edit> = serde_json::from_value(list("edits")).map_err(|e| format!("invalid edits: {e}"))?;
+            documents::edit_text(app, who, id, edits, text("key")).await
         }
-        "export_csv" => {
-            let doc = arg(args, "workbook")?;
-            need_read(doc)?;
-            let sheet = args.get("sheet").and_then(|v| v.as_str()).map(str::to_string);
-            app.rooms
-                .with(doc, move |s| {
-                    let d = s.sheet()?;
-                    let sid = match sheet.as_deref() {
-                        Some(n) => d.sheet_id_by_name(n).ok_or_else(|| format!("no sheet named '{n}'"))?,
-                        None => d.sheet_id_at(0).ok_or("the workbook has no sheet")?,
-                    };
-                    Ok::<Value, String>(json!(d.csv(sid)))
-                })
-                .await?
-        }
-        other => Err(format!("unknown tool '{other}'")),
-    }
+        "export_csv" => documents::export_csv(app, who, arg(args, "workbook")?, text("sheet")).await.map(Value::String),
+        other => return Err(format!("unknown tool '{other}'")),
+    };
+    out.map_err(|e| e.to_string())
 }
 
 pub async fn handle(State(app): State<App>, headers: HeaderMap, Query(q): Query<std::collections::HashMap<String, String>>, Json(req): Json<Value>) -> Response {

@@ -30,12 +30,15 @@ Tests (`crates/core/tests`): `converge.rs` random concurrent replicas, `trace.rs
 | File | Responsibility |
 | ---- | -------------- |
 | `main.rs` | configuration, routes, data-directory lock, shutdown |
-| `api.rs` | HTTP handlers |
+| `documents.rs` | what can be done with documents: who may, which kind, then the work; typed `Failure` |
+| `api.rs` | HTTP: translates requests into `documents` operations; exports and history |
 | `ws.rs` | live editing socket |
-| `rooms.rs` | one thread per open document; `Content` is a workbook `Room` or a `TextRoom` |
+| `rooms.rs` | one thread per open document; `Content` is a workbook `Room` or a `TextRoom`; `edit_ops`/`edit_update` are the only ways to change one and check access |
 | `store.rs` | SQLite: `docs` (with `kind`), `ops` (`tx` JSON or `bin` bytes), `snapshots`, `assets` |
 | `auth.rs` | JWT, API key, open mode |
-| `mcp.rs` | MCP tools |
+| `mcp.rs` | MCP tool schemas, translated into the same `documents` operations |
+| `comments.rs` | what a comment-only author may change in a workbook |
+| `origin.rs` | same-origin check |
 
 ## `web/src`
 
@@ -43,7 +46,7 @@ Tests (`crates/core/tests`): `converge.rs` random concurrent replicas, `trace.rs
 | ---- | -------------- |
 | `main.tsx`, `App.tsx` | entry; routes `/` and `/d/{id}` |
 | `sync.ts` | wasm replica + WebSocket, presence, reconnect |
-| `commands.ts` | toolbar/menu/keyboard actions as ops |
+| `commands.ts` | spreadsheet toolbar/menu/keyboard actions as ops |
 | `types.ts`, `extras.ts` | shared shapes; sheet-object types and validation rules |
 | `grid/GridView.ts` | canvas grid: selection, editing, clipboard, IME, resize, fill |
 | `grid/render.ts`, `grid/axis.ts` | drawing; row/column positions |
@@ -61,11 +64,13 @@ Largest files, first candidates to split: `grid/GridView.ts` (~1800 lines), `cor
 | `model.rs` | `Block`/`Inline`/`Marks`, the plain view of a document; `normalize` to the editor schema |
 | `yjs.rs` | reading and writing that view in the y-tiptap layout; block ids |
 | `markdown.rs` | Markdown in (pulldown-cmark) and out |
+| `access.rs` | what a comment-only update may change in a text document |
+| `docx_comments.rs` | comment threads in `.docx` |
 | `edit.rs` | agent edits and comment threads, made on a copy and returned as one update |
 | `html.rs` | standalone HTML export |
 | `docx.rs` | `.docx` import/export with a report (feature `docx`, native only) |
 
-Tests: `sync.rs`, `convert.rs`, `docx.rs`; `tests/fixtures/yjs.json` comes from `web/scripts/text-fixture.ts`.
+Tests: `sync.rs`, `convert.rs`, `docx.rs`, `schema.rs` (against `fixtures/schema.json` and `report.json`); `tests/fixtures/yjs.json` comes from `web/scripts/text-fixture.ts`.
 
 ## Text editor in `web/src`
 
@@ -73,12 +78,13 @@ Tests: `sync.rs`, `convert.rs`, `docx.rs`; `tests/fixtures/yjs.json` comes from 
 | ---- | -------------- |
 | `textSync.ts` | `TextSession`: Yjs document, awareness, socket, unacknowledged updates, image upload |
 | `text/extensions.ts`, `text/comments.ts`, `text/report.ts` | Tiptap extensions and the comment mark; comment threads; `.docx` report wording |
+| `text/commands.ts` | every command with a shortcut or button: keys, access, action |
 | `text/format.ts`, `text/keys.ts`, `text/paint.ts`, `text/page.ts`, `text/pages.ts`, `text/find.ts`, `text/toc.ts`, `text/headers.ts` | formatting extensions (tables, indents, text case included) and shortcuts; Google Docs keys and clear formatting; paint format; page setup in the document; print layout on screen; find and replace; table of contents; the page number node |
 | `ui/TextEditor.tsx`, `TextMenus.tsx`, `TextToolbar.tsx`, `TextRuler.tsx`, `PageFrames.tsx`, `TextDialogs.tsx`, `TextTools.tsx`, `TextComments.tsx`, `TextHistory.tsx` | editor shell, menu bar, toolbar, horizontal and vertical rulers, headers and footers on the sheets, page setup, indentation, spacing and table dialogs, find bar, outline, word count, special characters, link bubble, shortcuts, comments panel, history panel |
 | `ui/importFile.ts` | picking an `.xlsx` or `.docx` to import |
 
-Browser tests: `web/tests/*.spec.ts` (Playwright, `web/playwright.config.ts`).
+Unit tests: `web/unit` (`bun run test`). Browser tests: `web/tests/*.spec.ts` (Playwright, `web/playwright.config.ts`).
 
 ## Two document kinds in the server
 
-`RoomState::sheet()` returns the workbook or an error for a text document; workbook-only handlers call it, so they answer `400` for text documents. Joining, presence, durability, snapshots and closing are shared.
+`RoomState::sheet()` returns the workbook or an error for a text document; workbook-only operations call it, so they refuse text documents. Joining, presence, durability, snapshots and closing are shared.

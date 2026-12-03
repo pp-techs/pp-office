@@ -8,15 +8,14 @@ use axum::extract::{Path, Query, State, WebSocketUpgrade};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use pp_office_core::a1;
-use pp_office_core::ops::{CellWrite, Op};
-use pp_office_core::{Doc, Rect};
+use pp_office_core::ops::Op;
 use pp_office_text::TextDoc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::auth::{AuthConfig, Identity};
-use crate::rooms::{Author, Content, Refusal, RoomState, Rooms};
+use crate::auth::{Access, AuthConfig, Identity};
+use crate::documents::{self, Failure};
+use crate::rooms::{Content, Refusal, Rooms};
 use crate::store::{Kind, Store};
 
 #[derive(Clone)]
@@ -41,11 +40,18 @@ fn bad(msg: impl Into<String>) -> ApiError {
 fn internal(msg: impl Into<String>) -> ApiError {
     ApiError(StatusCode::INTERNAL_SERVER_ERROR, msg.into())
 }
-fn room_err(msg: String) -> ApiError {
-    if msg == "not found" {
-        ApiError(StatusCode::NOT_FOUND, "document not found".into())
-    } else {
-        internal(msg)
+impl From<Failure> for ApiError {
+    fn from(f: Failure) -> ApiError {
+        let status = match &f {
+            Failure::Forbidden(_) => StatusCode::FORBIDDEN,
+            Failure::NotFound => StatusCode::NOT_FOUND,
+            Failure::Bad(_) => StatusCode::BAD_REQUEST,
+            Failure::Refused(Refusal::Stale) => return ApiError(StatusCode::CONFLICT, "base revision is too old; read the workbook again".into()),
+            Failure::Refused(Refusal::Storage(m)) => return internal(format!("could not save: {m}")),
+            Failure::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Failure::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        ApiError(status, f.to_string())
     }
 }
 
@@ -57,32 +63,15 @@ impl App {
             .identify(headers, q.get("token").map(String::as_str), q.get("user").map(String::as_str))
             .map_err(|e| ApiError(StatusCode::UNAUTHORIZED, e))
     }
-    fn reader(&self, headers: &HeaderMap, q: &HashMap<String, String>, doc: &str) -> ApiResult<Identity> {
+    /// Who is asking, refused when they have less than `needs` on `doc`.
+    fn on(&self, headers: &HeaderMap, q: &HashMap<String, String>, doc: &str, needs: Access) -> ApiResult<Identity> {
         let who = self.who(headers, q)?;
-        if !who.may_read(doc) {
-            return Err(ApiError(StatusCode::FORBIDDEN, "no access to this workbook".into()));
-        }
-        Ok(who)
-    }
-    fn writer(&self, headers: &HeaderMap, q: &HashMap<String, String>, doc: &str) -> ApiResult<Identity> {
-        let who = self.who(headers, q)?;
-        if !who.may_write(doc) {
-            return Err(ApiError(StatusCode::FORBIDDEN, "no write access to this workbook".into()));
-        }
-        Ok(who)
-    }
-    fn commenter(&self, headers: &HeaderMap, q: &HashMap<String, String>, doc: &str) -> ApiResult<Identity> {
-        let who = self.who(headers, q)?;
-        if !who.may_comment(doc) {
-            return Err(ApiError(StatusCode::FORBIDDEN, "no access to comment on this document".into()));
-        }
+        documents::permit(&who, doc, needs)?;
         Ok(who)
     }
     fn admin(&self, headers: &HeaderMap, q: &HashMap<String, String>) -> ApiResult<Identity> {
         let who = self.who(headers, q)?;
-        if !who.admin {
-            return Err(ApiError(StatusCode::FORBIDDEN, "not allowed".into()));
-        }
+        documents::permit_admin(&who)?;
         Ok(who)
     }
     fn store(&self) -> &Store {
@@ -90,30 +79,13 @@ impl App {
     }
 }
 
-// ---- workbooks ----
-
-pub fn new_id() -> String {
-    uuid::Uuid::new_v4().simple().to_string()[..20].to_string()
-}
-
-/// Stores a new document from its first snapshot.
-pub fn create_doc(app: &App, name: &str, kind: Kind, snapshot: &[u8]) -> Result<Value, String> {
-    let id = new_id();
-    app.store().create(&id, kind, name, snapshot)?;
-    Ok(json!(app.store().meta(&id)?))
-}
-
-pub fn create_sheet(app: &App, name: &str, doc: Doc) -> Result<Value, String> {
-    create_doc(app, name, Kind::Sheet, &doc.snapshot())
-}
-
 pub async fn health() -> Json<Value> {
     Json(json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}))
 }
 
 pub async fn list_docs(State(app): State<App>, headers: HeaderMap, Query(q): Q) -> ApiResult<Json<Value>> {
-    app.admin(&headers, &q)?;
-    Ok(Json(json!({"docs": app.store().list().map_err(internal)?})))
+    let who = app.who(&headers, &q)?;
+    Ok(Json(json!({"docs": documents::list(&app, &who, None)?})))
 }
 
 #[derive(Deserialize, Default)]
@@ -126,22 +98,13 @@ pub struct CreateBody {
 }
 
 pub async fn create(State(app): State<App>, headers: HeaderMap, Query(q): Q, body: Option<Json<CreateBody>>) -> ApiResult<Json<Value>> {
-    app.admin(&headers, &q)?;
+    let who = app.admin(&headers, &q)?;
     let body = body.map(|b| b.0).unwrap_or_default();
     let kind = match body.kind.as_deref() {
         None => Kind::Sheet,
         Some(k) => Kind::parse(k).ok_or_else(|| bad(format!("unknown kind '{k}'; use 'sheet' or 'text'")))?,
     };
-    let fallback = match kind {
-        Kind::Sheet => "Untitled spreadsheet",
-        Kind::Text => "Untitled document",
-    };
-    let name = body.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| fallback.into());
-    let created = match kind {
-        Kind::Sheet => create_sheet(&app, &name, Doc::new(&name).map_err(internal)?),
-        Kind::Text => create_doc(&app, &name, Kind::Text, &TextDoc::from_markdown(body.markdown.as_deref().unwrap_or("")).snapshot()),
-    };
-    Ok(Json(created.map_err(internal)?))
+    Ok(Json(documents::create(&app, &who, kind, body.name.as_deref(), body.markdown.as_deref().unwrap_or(""))?))
 }
 
 /// A Word package names its main part in the zip directory, in plain text.
@@ -164,7 +127,7 @@ pub async fn import(State(app): State<App>, headers: HeaderMap, Query(q): Q, bod
         .await
         .map_err(|e| internal(e.to_string()))?
         .map_err(|e| bad(format!("cannot read this file as .xlsx: {e}")))?;
-    Ok(Json(create_sheet(&app, &name, doc).map_err(internal)?))
+    Ok(Json(documents::store_new(app.store(), &documents::new_id(), Kind::Sheet, &name, &doc.snapshot())?))
 }
 
 /// A text document from a `.docx`. The answer carries what was left out.
@@ -174,11 +137,7 @@ async fn import_docx(app: App, given: &str, body: Bytes) -> ApiResult<Json<Value
     let read = tokio::task::spawn_blocking(move || {
         let mut images: Vec<(String, &'static str, Vec<u8>)> = Vec::new();
         let mut keep = |bytes: Vec<u8>| -> Result<String, String> {
-            if bytes.len() > MAX_ASSET {
-                return Err("too large".into());
-            }
-            let mime = sniff_image(&bytes).ok_or("not an image")?;
-            let hash = asset_hash(&bytes);
+            let (hash, mime) = documents::check_image(&bytes)?;
             if !images.iter().any(|(h, _, _)| *h == hash) {
                 images.push((hash.clone(), mime, bytes));
             }
@@ -197,20 +156,19 @@ async fn import_docx(app: App, given: &str, body: Bytes) -> ApiResult<Json<Value
     .map_err(|e| bad(format!("cannot read this file as .docx: {e}")))?;
     let (snapshot, images, report) = read;
     // Images first, so the document never points at one that is missing.
-    let id = new_id();
+    let id = documents::new_id();
     for (hash, mime, bytes) in &images {
         app.store().put_asset(&id, hash, mime, bytes).map_err(internal)?;
     }
-    app.store().create(&id, Kind::Text, &name, &snapshot).map_err(internal)?;
-    let mut out = json!(app.store().meta(&id).map_err(internal)?);
+    let mut out = documents::store_new(app.store(), &id, Kind::Text, &name, &snapshot)?;
     out["report"] = json!(report);
     Ok(Json(out))
 }
 
 pub async fn get_doc(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Json<Value>> {
-    app.reader(&headers, &q, &id)?;
+    app.on(&headers, &q, &id, Access::Read)?;
     let meta = app.store().meta(&id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "document not found".into()))?;
-    let info = app.rooms.with(&id, |s| json!({"rev": s.rev(), "workbook": s.sheet().map(|d| d.sheets_json()).ok()})).await.map_err(room_err)?;
+    let info = app.rooms.with(&id, |s| json!({"rev": s.rev(), "workbook": s.sheet().map(|d| d.sheets_json()).ok()})).await.map_err(internal)?;
     let mut out = json!({"id": meta.id, "kind": meta.kind, "name": meta.name, "createdAt": meta.created_at, "updatedAt": meta.updated_at, "rev": info["rev"]});
     if meta.kind == Kind::Sheet {
         out["sheets"] = info["workbook"]["sheets"].clone();
@@ -226,8 +184,8 @@ pub async fn delete_doc(State(app): State<App>, headers: HeaderMap, Path(id): Pa
 }
 
 pub async fn snapshot(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
-    let who = app.reader(&headers, &q, &id)?;
-    let (rev, kind, bytes) = app.rooms.with(&id, |s| (s.rev(), s.content.kind(), s.snapshot())).await.map_err(room_err)?;
+    let who = app.on(&headers, &q, &id, Access::Read)?;
+    let (rev, kind, bytes) = app.rooms.with(&id, |s| (s.rev(), s.content.kind(), s.snapshot())).await.map_err(internal)?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream".to_string()),
@@ -244,7 +202,7 @@ pub async fn snapshot(State(app): State<App>, headers: HeaderMap, Path(id): Path
 }
 
 pub async fn socket(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, ws: WebSocketUpgrade) -> ApiResult<Response> {
-    let who = app.reader(&headers, &q, &id)?;
+    let who = app.on(&headers, &q, &id, Access::Read)?;
     let since = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
     let rooms = app.rooms.clone();
     Ok(ws.max_message_size(16 << 20).on_upgrade(move |socket| crate::ws::serve(socket, rooms, id, who, since)))
@@ -256,61 +214,42 @@ pub struct RenameBody {
 }
 
 pub async fn rename(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, Json(body): Json<RenameBody>) -> ApiResult<Json<Value>> {
-    let who = app.writer(&headers, &q, &id)?;
+    let who = app.on(&headers, &q, &id, Access::Write)?;
     let name = body.name.trim().to_string();
     if name.is_empty() || name.chars().count() > 200 {
         return Err(bad("a name has 1 to 200 characters"));
     }
     let store = app.store().clone();
-    app.rooms
-        .with(&id, move |s| match s.content.kind() {
-            // A workbook keeps its name inside the workbook, as an edit.
-            Kind::Sheet => apply_ops(s, who.author(), None, vec![Op::WorkbookName { name }]).map(|_| ()).map_err(|e| e.to_string()),
-            Kind::Text => {
-                store.rename(&s.id, &name)?;
-                s.notify(json!({"t": "renamed", "name": name}).to_string());
-                Ok(())
-            }
-        })
-        .await
-        .map_err(room_err)?
-        .map_err(bad)?;
+    documents::in_room(&app, &id, move |s| match s.content.kind() {
+        // A workbook keeps its name inside the workbook, as an edit.
+        Kind::Sheet => documents::apply_in(s, &who, None, vec![Op::WorkbookName { name }]).map(|_| ()),
+        Kind::Text => {
+            store.rename(&s.id, &name).map_err(Failure::Internal)?;
+            s.notify(json!({"t": "renamed", "name": name}).to_string());
+            Ok(())
+        }
+    })
+    .await?;
     Ok(Json(json!(app.store().meta(&id).map_err(internal)?)))
 }
 
 // ---- text documents: reading and editing as Markdown ----
 
-fn text_only(app: &App, id: &str) -> ApiResult<()> {
-    let meta = app.store().meta(id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "document not found".into()))?;
-    if meta.kind != Kind::Text {
-        return Err(bad("this document is not a text document"));
-    }
-    Ok(())
+/// A reader of a text document, for its exports.
+fn text_reader(app: &App, headers: &HeaderMap, q: &HashMap<String, String>, id: &str) -> ApiResult<()> {
+    app.on(headers, q, id, Access::Read)?;
+    Ok(documents::expect_kind(app, id, Kind::Text)?)
 }
 
-/// A text document for agents: Markdown, or top-level blocks with ids to edit by.
-pub fn text_content(s: &RoomState, format: &str) -> Result<Value, String> {
-    let doc = s.text()?;
-    let comments = doc.threads();
-    Ok(match format {
-        "markdown" | "md" => json!({"rev": s.rev(), "markdown": doc.markdown(), "comments": comments}),
-        "blocks" => {
-            let blocks: Vec<Value> = doc
-                .blocks_with_ids()
-                .into_iter()
-                .map(|(id, b)| json!({"id": id, "type": b.kind(), "markdown": pp_office_text::markdown::block_md(&b)}))
-                .collect();
-            json!({"rev": s.rev(), "blocks": blocks, "comments": comments})
-        }
-        other => return Err(format!("unknown format '{other}'; use 'markdown' or 'blocks'")),
-    })
+/// What an export reads out of the open text document.
+async fn read_text_room<T: Send + 'static>(app: &App, id: &str, f: impl FnOnce(&TextDoc) -> T + Send + 'static) -> ApiResult<T> {
+    Ok(documents::in_room(app, id, |s| s.text().map(f).map_err(Failure::Bad)).await?)
 }
 
 pub async fn content(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Json<Value>> {
-    app.reader(&headers, &q, &id)?;
-    text_only(&app, &id)?;
+    let who = app.who(&headers, &q)?;
     let format = q.get("format").cloned().unwrap_or_else(|| "markdown".into());
-    Ok(Json(app.rooms.with(&id, move |s| text_content(s, &format)).await.map_err(room_err)?.map_err(bad)?))
+    Ok(Json(documents::read_text(&app, &who, &id, format).await?))
 }
 
 #[derive(Deserialize)]
@@ -320,38 +259,9 @@ pub struct EditBody {
     key: Option<String>,
 }
 
-/// Applies agent edits to a text document as one update through the room.
-pub fn apply_text_edits(s: &mut RoomState, who: Author, edits: &[pp_office_text::Edit], key: Option<&str>) -> Result<Value, String> {
-    if edits.is_empty() {
-        return Err("no edits".into());
-    }
-    let cid = key.map(|k| format!("api:{k}"));
-    if let Some(cid) = &cid {
-        if cid.len() > 200 {
-            return Err("key is longer than 190 characters".into());
-        }
-        if let Some(rev) = s.rev_of(cid)? {
-            return Ok(json!({"rev": rev, "repeated": true}));
-        }
-    }
-    let now = crate::store::now_ms();
-    let mut new_id = || format!("c{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
-    let update = pp_office_text::edit::update_for(s.text()?, edits, who.name, now, &mut new_id)?;
-    let Some(update) = update else { return Ok(json!({"rev": s.rev(), "changed": false})) };
-    let rev = s.edit_update(who, None, cid.as_deref(), &update).map_err(|e| e.to_string())?;
-    Ok(json!({"rev": rev, "changed": true}))
-}
-
 pub async fn edit_text(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, Json(body): Json<EditBody>) -> ApiResult<Json<Value>> {
-    let who = app.commenter(&headers, &q, &id)?;
-    text_only(&app, &id)?;
-    let out = app
-        .rooms
-        .with(&id, move |s| apply_text_edits(s, who.author(), &body.edits, body.key.as_deref()))
-        .await
-        .map_err(room_err)?
-        .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e))?;
-    Ok(Json(out))
+    let who = app.who(&headers, &q)?;
+    Ok(Json(documents::edit_text(&app, &who, &id, body.edits, body.key).await?))
 }
 
 fn file_name(name: &str) -> String {
@@ -379,10 +289,9 @@ fn attachment(mime: &str, name: &str, ext: &str, bytes: Vec<u8>) -> Response {
 }
 
 pub async fn export_md(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
-    app.reader(&headers, &q, &id)?;
-    text_only(&app, &id)?;
+    text_reader(&app, &headers, &q, &id)?;
     let name = app.store().meta(&id).map_err(internal)?.map(|m| m.name).unwrap_or_default();
-    let md = app.rooms.with(&id, |s| s.text().map(|d| d.markdown())).await.map_err(room_err)?.map_err(bad)?;
+    let md = read_text_room(&app, &id, |d| d.markdown()).await?;
     Ok(attachment("text/markdown; charset=utf-8", &name, "md", (md + "\n").into_bytes()))
 }
 
@@ -396,20 +305,18 @@ fn inline_image(store: &Store, id: &str, src: &str) -> String {
 }
 
 pub async fn export_html(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
-    app.reader(&headers, &q, &id)?;
-    text_only(&app, &id)?;
+    text_reader(&app, &headers, &q, &id)?;
     let name = app.store().meta(&id).map_err(internal)?.map(|m| m.name).unwrap_or_default();
-    let (blocks, setup) = app.rooms.with(&id, |s| s.text().map(|d| (d.blocks(), d.page()))).await.map_err(room_err)?.map_err(bad)?;
+    let (blocks, setup) = read_text_room(&app, &id, |d| (d.blocks(), d.page())).await?;
     let store = app.store().clone();
     let page = pp_office_text::html::page(&name, &blocks, &setup, &|src| inline_image(&store, &id, src));
     Ok(attachment("text/html; charset=utf-8", &name, "html", page.into_bytes()))
 }
 
 pub async fn export_docx(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
-    app.reader(&headers, &q, &id)?;
-    text_only(&app, &id)?;
+    text_reader(&app, &headers, &q, &id)?;
     let name = app.store().meta(&id).map_err(internal)?.map(|m| m.name).unwrap_or_default();
-    let (blocks, setup, threads) = app.rooms.with(&id, |s| s.text().map(|d| (d.blocks(), d.page(), d.threads()))).await.map_err(room_err)?.map_err(bad)?;
+    let (blocks, setup, threads) = read_text_room(&app, &id, |d| (d.blocks(), d.page(), d.threads())).await?;
     let store = app.store().clone();
     let title = name.clone();
     let (bytes, report) = tokio::task::spawn_blocking(move || {
@@ -433,56 +340,13 @@ pub async fn export_docx(State(app): State<App>, headers: HeaderMap, Path(id): P
 
 // ---- images of text documents ----
 
-/// Largest image accepted, as for workbook images.
-const MAX_ASSET: usize = 8 << 20;
-/// Types served back as they are. SVG is left out: served from this origin it
-/// could run script.
-const ASSET_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-
-/// The image type the bytes really are, whatever the request said.
-fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        Some("image/jpeg")
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        Some("image/gif")
-    } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some("image/webp")
-    } else {
-        None
-    }
-}
-
-pub fn asset_hash(bytes: &[u8]) -> String {
-    use sha2::Digest;
-    let digest = sha2::Sha256::digest(bytes);
-    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
-}
-
-/// Stores an image for a text document and returns the `src` its node uses.
-pub fn store_asset(store: &Store, id: &str, bytes: &[u8]) -> Result<Value, String> {
-    if bytes.len() > MAX_ASSET {
-        return Err(format!("an image may be at most {} MB", MAX_ASSET >> 20));
-    }
-    let mime = sniff_image(bytes).ok_or("only PNG, JPEG, GIF and WebP images are accepted")?;
-    debug_assert!(ASSET_TYPES.contains(&mime));
-    let hash = asset_hash(bytes);
-    store.put_asset(id, &hash, mime, bytes)?;
-    Ok(json!({"hash": hash, "src": format!("asset:{hash}"), "mime": mime}))
-}
-
 pub async fn upload_asset(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, body: Bytes) -> ApiResult<Json<Value>> {
-    app.writer(&headers, &q, &id)?;
-    let meta = app.store().meta(&id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "document not found".into()))?;
-    if meta.kind != Kind::Text {
-        return Err(bad("images are uploaded to text documents only"));
-    }
-    Ok(Json(store_asset(app.store(), &id, &body).map_err(bad)?))
+    let who = app.who(&headers, &q)?;
+    Ok(Json(documents::store_image(&app, &who, &id, &body)?))
 }
 
 pub async fn get_asset(State(app): State<App>, headers: HeaderMap, Path((id, hash)): Path<(String, String)>, Query(q): Q) -> ApiResult<Response> {
-    app.reader(&headers, &q, &id)?;
+    app.on(&headers, &q, &id, Access::Read)?;
     let (mime, bytes) = app.store().asset(&id, &hash).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "image not found".into()))?;
     Ok((
         [
@@ -497,45 +361,16 @@ pub async fn get_asset(State(app): State<App>, headers: HeaderMap, Path((id, has
 
 // ---- reading ----
 
-/// Resolves `Sheet!A1:B2` (or `A1:B2` with a default sheet) to a sheet id and
-/// a rectangle.
-fn resolve(doc: &Doc, reference: &str, sheet: Option<&str>) -> Result<(u32, Rect), String> {
-    let (named, rect) = a1::parse_ref(reference).ok_or_else(|| format!("cannot read '{reference}' as a range"))?;
-    let id = match named.as_deref().or(sheet) {
-        Some(name) => doc.sheet_id_by_name(name).ok_or_else(|| format!("no sheet named '{name}'"))?,
-        None => doc.sheet_id_at(0).ok_or("the workbook has no sheet")?,
-    };
-    Ok((id, rect))
-}
-
 pub async fn range(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Json<Value>> {
-    app.reader(&headers, &q, &id)?;
+    let who = app.on(&headers, &q, &id, Access::Read)?;
     let reference = q.get("ref").or_else(|| q.get("range")).cloned().ok_or_else(|| bad("missing ?ref=Sheet1!A1:C10"))?;
-    let sheet = q.get("sheet").cloned();
-    let with_format = q.get("format").map_or(false, |v| v != "0");
-    let out = app
-        .rooms
-        .with(&id, move |s| {
-            let doc = s.sheet()?;
-            let (sid, rect) = resolve(doc, &reference, sheet.as_deref())?;
-            let mut v = doc.range_json(sid, &rect, with_format);
-            v["rev"] = json!(s.rev());
-            Ok::<Value, String>(v)
-        })
-        .await
-        .map_err(room_err)?
-        .map_err(bad)?;
-    Ok(Json(out))
+    let formatted = q.get("format").map_or(false, |v| v != "0");
+    Ok(Json(documents::read_range(&app, &who, &id, reference, q.get("sheet").cloned(), formatted).await?))
 }
 
 pub async fn export_xlsx(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
-    app.reader(&headers, &q, &id)?;
-    let (name, bytes) = app
-        .rooms
-        .with(&id, |s| s.sheet().map(|doc| (doc.name(), pp_office_core::xlsx::export(doc))))
-        .await
-        .map_err(room_err)?
-        .map_err(bad)?;
+    app.on(&headers, &q, &id, Access::Read)?;
+    let (name, bytes) = documents::in_room(&app, &id, |s| s.sheet().map(|doc| (doc.name(), pp_office_core::xlsx::export(doc))).map_err(Failure::Bad)).await?;
     let bytes = bytes.map_err(internal)?;
     let file: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || " -_.".contains(c) { c } else { '_' }).collect();
     Ok((
@@ -549,21 +384,8 @@ pub async fn export_xlsx(State(app): State<App>, headers: HeaderMap, Path(id): P
 }
 
 pub async fn export_csv(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
-    app.reader(&headers, &q, &id)?;
-    let sheet = q.get("sheet").cloned();
-    let csv = app
-        .rooms
-        .with(&id, move |s| {
-            let doc = s.sheet()?;
-            let sid = match sheet.as_deref() {
-                Some(name) => doc.sheet_id_by_name(name).ok_or_else(|| format!("no sheet named '{name}'"))?,
-                None => doc.sheet_id_at(0).ok_or("the workbook has no sheet")?,
-            };
-            Ok::<String, String>(doc.csv(sid))
-        })
-        .await
-        .map_err(room_err)?
-        .map_err(bad)?;
+    let who = app.who(&headers, &q)?;
+    let csv = documents::export_csv(&app, &who, &id, q.get("sheet").cloned()).await?;
     Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8")], csv).into_response())
 }
 
@@ -576,26 +398,9 @@ pub struct OpsBody {
     base: Option<u64>,
 }
 
-fn refused(e: Refusal) -> ApiError {
-    match e {
-        Refusal::Stale => ApiError(StatusCode::CONFLICT, "base revision is too old; read the workbook again".into()),
-        Refusal::Storage(m) => internal(format!("could not save: {m}")),
-        e => ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
-    }
-}
-
-pub fn apply_ops(state: &mut RoomState, who: Author, base: Option<u64>, ops: Vec<Op>) -> Result<Value, Refusal> {
-    let seq = state.edit_ops(who, None, None, base, ops)?;
-    Ok(json!({"rev": seq.rev, "ops": seq.tx}))
-}
-
 pub async fn ops(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, Json(body): Json<OpsBody>) -> ApiResult<Json<Value>> {
-    let who = app.commenter(&headers, &q, &id)?;
-    if body.ops.is_empty() {
-        return Err(bad("no ops"));
-    }
-    let out = app.rooms.with(&id, move |s| apply_ops(s, who.author(), body.base, body.ops)).await.map_err(room_err)?.map_err(refused)?;
-    Ok(Json(out))
+    let who = app.who(&headers, &q)?;
+    Ok(Json(documents::apply_ops(&app, &who, &id, body.base, body.ops).await?))
 }
 
 #[derive(Deserialize)]
@@ -610,54 +415,15 @@ pub struct ValuesBody {
     parse: bool,
 }
 
-/// Turns a block of values into ops that write it at `range`.
-pub fn values_to_ops(doc: &Doc, range: &str, sheet: Option<&str>, values: &[Vec<Value>], parse: bool) -> Result<Vec<Op>, String> {
-    let (sid, rect) = resolve(doc, range, sheet)?;
-    let mut typed: Vec<CellWrite> = Vec::new();
-    let mut typed_in: Vec<(i32, i32, String)> = Vec::new();
-    for (i, row) in values.iter().enumerate() {
-        for (j, v) in row.iter().enumerate() {
-            let (r, c) = (rect.r1 + i as i32, rect.c1 + j as i32);
-            match v {
-                Value::String(s) if s.starts_with('=') && s.len() > 1 => typed.push(CellWrite { r, c, f: Some(s.clone()), ..Default::default() }),
-                Value::String(s) if parse => typed_in.push((r, c, s.clone())),
-                Value::Null | Value::String(_) | Value::Number(_) | Value::Bool(_) => typed.push(CellWrite { r, c, v: Some(v.clone()), ..Default::default() }),
-                _ => return Err(format!("the value at row {}, column {} is not a string, a number, a boolean or null", i + 1, j + 1)),
-            }
-        }
-    }
-    let mut ops = Vec::new();
-    if !typed.is_empty() {
-        ops.push(Op::Cells { sheet: sid, cells: typed });
-    }
-    if !typed_in.is_empty() {
-        ops.push(Op::Input { sheet: sid, cells: typed_in });
-    }
-    Ok(ops)
-}
-
 pub async fn values(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, Json(body): Json<ValuesBody>) -> ApiResult<Json<Value>> {
-    let who = app.writer(&headers, &q, &id)?;
-    let out = app
-        .rooms
-        .with(&id, move |s| {
-            let doc = s.sheet().map_err(Refusal::Invalid)?;
-            let ops = values_to_ops(doc, &body.range, body.sheet.as_deref(), &body.values, body.parse).map_err(Refusal::Invalid)?;
-            if ops.is_empty() {
-                return Err(Refusal::Invalid("no values".into()));
-            }
-            apply_ops(s, who.author(), None, ops)
-        })
-        .await
-        .map_err(room_err)?
-        .map_err(refused)?;
-    Ok(Json(out))
+    let who = app.who(&headers, &q)?;
+    Ok(Json(documents::write_values(&app, &who, &id, body.range, body.sheet, body.values, body.parse).await?))
 }
 
 // ---- history ----
 
 pub async fn history(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Json<Value>> {
-    app.reader(&headers, &q, &id)?;
+    app.on(&headers, &q, &id, Access::Read)?;
     let before = q.get("before").and_then(|s| s.parse().ok()).unwrap_or(u64::MAX);
     let limit = q.get("limit").and_then(|s| s.parse().ok()).unwrap_or(100u32).min(1000);
     let entries = app.store().history(&id, before, limit).map_err(internal)?;
@@ -677,22 +443,18 @@ pub struct VersionBody {
 }
 
 pub async fn name_version(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, Json(body): Json<VersionBody>) -> ApiResult<Json<Value>> {
-    app.writer(&headers, &q, &id)?;
+    app.on(&headers, &q, &id, Access::Write)?;
     let label = body.label.trim().to_string();
     if label.is_empty() {
         return Err(bad("a version needs a name"));
     }
     let store = app.store().clone();
     let doc_id = id.clone();
-    let rev = app
-        .rooms
-        .with(&id, move |s| {
-            let rev = s.rev();
-            store.save_snapshot(&doc_id, rev, &s.snapshot(), Some(&label)).map(|_| rev)
-        })
-        .await
-        .map_err(room_err)?
-        .map_err(internal)?;
+    let rev = documents::in_room(&app, &id, move |s| {
+        let rev = s.rev();
+        store.save_snapshot(&doc_id, rev, &s.snapshot(), Some(&label)).map(|_| rev).map_err(Failure::Internal)
+    })
+    .await?;
     Ok(Json(json!({"rev": rev})))
 }
 
@@ -704,7 +466,7 @@ pub fn doc_at(store: &Store, id: &str, rev: u64) -> Result<Content, String> {
 }
 
 pub async fn version_snapshot(State(app): State<App>, headers: HeaderMap, Path((id, rev)): Path<(String, u64)>, Query(q): Q) -> ApiResult<Response> {
-    app.reader(&headers, &q, &id)?;
+    app.on(&headers, &q, &id, Access::Read)?;
     let store = app.store().clone();
     let bytes = tokio::task::spawn_blocking(move || doc_at(&store, &id, rev).map(|d| d.snapshot()))
         .await
@@ -720,7 +482,7 @@ pub async fn version_copy(State(app): State<App>, headers: HeaderMap, Path((id, 
     let store = app.store().clone();
     let from = id.clone();
     let content = tokio::task::spawn_blocking(move || doc_at(&store, &id, rev)).await.map_err(|e| internal(e.to_string()))?.map_err(internal)?;
-    let made = create_doc(&app, &format!("{} (revision {rev})", meta.name), meta.kind, &content.snapshot()).map_err(internal)?;
+    let made = documents::store_new(app.store(), &documents::new_id(), meta.kind, &format!("{} (revision {rev})", meta.name), &content.snapshot())?;
     if let Some(to) = made["id"].as_str() {
         app.store().copy_assets(&from, to).map_err(internal)?;
     }
