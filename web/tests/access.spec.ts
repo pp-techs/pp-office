@@ -86,6 +86,13 @@ test("text editor: a commenter adds a comment others receive, a reader cannot", 
   await expect(reader.getByText("Chỉ xem")).toBeVisible();
   await expect(reader.locator(".comment-mark")).not.toHaveCount(0);
   await expect(reader.getByLabel("Trả lời")).toHaveCount(0);
+  // The menus are there, with what a reader may do; the rest is greyed out.
+  await reader.getByRole("button", { name: "Tệp", exact: true }).click();
+  await expect(reader.getByRole("menuitem", { name: /Tải xuống/ })).toBeEnabled();
+  await expect(reader.getByRole("menuitem", { name: /Thiết lập trang/ })).toHaveAttribute("aria-disabled", "true");
+  await reader.keyboard.press("Escape");
+  await reader.getByRole("button", { name: "Chèn", exact: true }).click();
+  await expect(reader.getByRole("menuitem", { name: /^Nhận xét/ })).toHaveAttribute("aria-disabled", "true");
 });
 
 test("spreadsheet editor: a commenter comments on a cell and cannot type into it", async ({ page, request }) => {

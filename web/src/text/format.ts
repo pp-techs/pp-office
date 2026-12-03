@@ -521,32 +521,3 @@ export const TextCaseCommand = Extension.create({
     };
   },
 });
-
-export const FormatKeys = Extension.create({
-  name: "formatKeys",
-  addKeyboardShortcuts() {
-    const e = () => this.editor;
-    const heading = (level: number) => () => (level === 0 ? e().commands.setParagraph() : e().commands.setHeading({ level: level as 1 | 2 | 3 | 4 | 5 | 6 }));
-    return {
-      "Mod-.": () => e().commands.toggleSuperscript(),
-      "Mod-,": () => e().commands.toggleSubscript(),
-      "Mod-Shift-.": () => stepSize(e(), 1),
-      "Mod-Shift-,": () => stepSize(e(), -1),
-      // Shifted keys arrive as the character on some layouts.
-      "Mod->": () => stepSize(e(), 1),
-      "Mod-<": () => stepSize(e(), -1),
-      "Mod-]": () => e().commands.indent(1),
-      "Mod-[": () => e().commands.indent(-1),
-      "Mod-Alt-0": heading(0),
-      "Mod-Alt-1": heading(1),
-      "Mod-Alt-2": heading(2),
-      "Mod-Alt-3": heading(3),
-      "Mod-Alt-4": heading(4),
-      "Mod-Alt-5": heading(5),
-      "Mod-Alt-6": heading(6),
-      "Mod-Shift-7": () => e().commands.toggleOrderedList(),
-      "Mod-Shift-8": () => e().commands.toggleBulletList(),
-      "Mod-Shift-9": () => e().commands.toggleTaskList(),
-    };
-  },
-});

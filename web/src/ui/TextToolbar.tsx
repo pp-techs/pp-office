@@ -30,8 +30,8 @@ import {
   UnfoldVertical,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { currentSize, DEFAULT_FONT, FONTS, setSize, stepSize } from "../text/format";
-import { clearFormatting } from "../text/keys";
+import { COMMANDS, tooltip, type CommandId } from "../text/commands";
+import { currentSize, DEFAULT_FONT, FONTS, setSize } from "../text/format";
 import { copyFormat, pasteFormat, type CopiedFormat } from "../text/paint";
 import { Btn, ColorGrid, Drop } from "./kit";
 import { headingLevel, spacingItems, STYLES, styleItems, tableItems, ZOOMS } from "./TextMenus";
@@ -77,6 +77,8 @@ export function TextToolbar({
     }),
   });
   const c = () => editor.chain().focus();
+  /** A command's button props; none of these needs the page around the editor. */
+  const cmd = (id: CommandId) => ({ title: tooltip(id), onClick: () => COMMANDS[id].run(editor, undefined as never) });
   const styleLabel = STYLES.find((x) => x.level === s.level)?.label ?? "";
 
   // Paint format: the next selection takes the look of the text it was picked from.
@@ -103,9 +105,9 @@ export function TextToolbar({
 
   return (
     <div className="toolbar" role="toolbar" aria-label="Định dạng">
-      <Btn icon={<Undo2 size={17} />} title="Hoàn tác (Ctrl+Z)" disabled={!s.canUndo} onClick={() => c().undo().run()} />
-      <Btn icon={<Redo2 size={17} />} title="Làm lại (Ctrl+Y)" disabled={!s.canRedo} onClick={() => c().redo().run()} />
-      <Btn icon={<Printer size={17} />} title="In (Ctrl+P)" onClick={() => window.print()} />
+      <Btn icon={<Undo2 size={17} />} {...cmd("undo")} disabled={!s.canUndo} />
+      <Btn icon={<Redo2 size={17} />} {...cmd("redo")} disabled={!s.canRedo} />
+      <Btn icon={<Printer size={17} />} {...cmd("print")} />
       <Btn icon={<PaintRoller size={17} />} title="Sao chép định dạng" active={!!paint} onClick={() => setPaint(paint ? null : copyFormat(editor))} />
       <Drop label={<>{zoom}%<ChevronDown size={14} /></>} title="Thu phóng" className="wide" items={() => ZOOMS.map((z) => ({ label: `${z}%`, checked: z === zoom, onClick: () => setZoom(z) }))} />
       <span className="tb-sep" />
@@ -125,13 +127,13 @@ export function TextToolbar({
         ]}
       />
       <span className="tb-sep" />
-      <Btn icon={<Minus size={15} />} title="Giảm cỡ chữ (Ctrl+Shift+,)" onClick={() => stepSize(editor, -1)} />
+      <Btn icon={<Minus size={15} />} {...cmd("sizeDown")} />
       <SizeInput size={s.size} onSet={(pt) => setSize(editor, pt)} />
-      <Btn icon={<Plus size={15} />} title="Tăng cỡ chữ (Ctrl+Shift+.)" onClick={() => stepSize(editor, 1)} />
+      <Btn icon={<Plus size={15} />} {...cmd("sizeUp")} />
       <span className="tb-sep" />
-      <Btn icon={<Bold size={17} />} title="In đậm (Ctrl+B)" active={s.bold} onClick={() => c().toggleBold().run()} />
-      <Btn icon={<Italic size={17} />} title="In nghiêng (Ctrl+I)" active={s.italic} onClick={() => c().toggleItalic().run()} />
-      <Btn icon={<Underline size={17} />} title="Gạch chân (Ctrl+U)" active={s.underline} onClick={() => c().toggleUnderline().run()} />
+      <Btn icon={<Bold size={17} />} {...cmd("bold")} active={s.bold} />
+      <Btn icon={<Italic size={17} />} {...cmd("italic")} active={s.italic} />
+      <Btn icon={<Underline size={17} />} {...cmd("underline")} active={s.underline} />
       <Drop
         label={
           <span className="tb-color">
@@ -172,8 +174,8 @@ export function TextToolbar({
         )}
       </Drop>
       <span className="tb-sep" />
-      <Btn icon={<Link size={17} />} title="Liên kết (Ctrl+K)" active={s.link} onClick={onLink} />
-      <Btn icon={<MessageSquarePlus size={17} />} title="Nhận xét (Ctrl+Alt+M)" onClick={onComment} />
+      <Btn icon={<Link size={17} />} title={tooltip("link")} active={s.link} onClick={onLink} />
+      <Btn icon={<MessageSquarePlus size={17} />} title={tooltip("comment")} onClick={onComment} />
       <Btn icon={<ImageIcon size={17} />} title="Chèn ảnh" onClick={onImage} />
       {s.table ? (
         <>
@@ -184,19 +186,19 @@ export function TextToolbar({
         <Btn icon={<Table size={17} />} title="Chèn bảng" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run()} />
       )}
       <span className="tb-sep" />
-      <Btn icon={<AlignLeft size={17} />} title="Căn trái (Ctrl+Shift+L)" active={s.align === "left"} onClick={() => c().setTextAlign("left").run()} />
-      <Btn icon={<AlignCenter size={17} />} title="Căn giữa (Ctrl+Shift+E)" active={s.align === "center"} onClick={() => c().setTextAlign("center").run()} />
-      <Btn icon={<AlignRight size={17} />} title="Căn phải (Ctrl+Shift+R)" active={s.align === "right"} onClick={() => c().setTextAlign("right").run()} />
-      <Btn icon={<AlignJustify size={17} />} title="Căn đều (Ctrl+Shift+J)" active={s.align === "justify"} onClick={() => c().setTextAlign("justify").run()} />
+      <Btn icon={<AlignLeft size={17} />} {...cmd("alignLeft")} active={s.align === "left"} />
+      <Btn icon={<AlignCenter size={17} />} {...cmd("alignCenter")} active={s.align === "center"} />
+      <Btn icon={<AlignRight size={17} />} {...cmd("alignRight")} active={s.align === "right"} />
+      <Btn icon={<AlignJustify size={17} />} {...cmd("alignJustify")} active={s.align === "justify"} />
       <Drop label={<UnfoldVertical size={17} />} title="Giãn dòng và đoạn" items={() => spacingItems(editor, onSpacing)} />
       <span className="tb-sep" />
-      <Btn icon={<ListChecks size={17} />} title="Danh sách việc cần làm (Ctrl+Shift+9)" active={s.task} onClick={() => c().toggleTaskList().run()} />
-      <Btn icon={<List size={17} />} title="Danh sách dấu đầu dòng (Ctrl+Shift+8)" active={s.bullet} onClick={() => c().toggleBulletList().run()} />
-      <Btn icon={<ListOrdered size={17} />} title="Danh sách đánh số (Ctrl+Shift+7)" active={s.ordered} onClick={() => c().toggleOrderedList().run()} />
-      <Btn icon={<IndentDecrease size={17} />} title="Giảm thụt lề (Ctrl+[)" onClick={() => c().indent(-1).run()} />
-      <Btn icon={<IndentIncrease size={17} />} title="Tăng thụt lề (Ctrl+])" onClick={() => c().indent(1).run()} />
+      <Btn icon={<ListChecks size={17} />} {...cmd("taskList")} active={s.task} />
+      <Btn icon={<List size={17} />} {...cmd("bulletList")} active={s.bullet} />
+      <Btn icon={<ListOrdered size={17} />} {...cmd("orderedList")} active={s.ordered} />
+      <Btn icon={<IndentDecrease size={17} />} {...cmd("outdent")} />
+      <Btn icon={<IndentIncrease size={17} />} {...cmd("indent")} />
       <span className="tb-sep" />
-      <Btn icon={<RemoveFormatting size={17} />} title="Xoá định dạng (Ctrl+\)" onClick={() => clearFormatting(editor)} />
+      <Btn icon={<RemoveFormatting size={17} />} {...cmd("clearFormatting")} />
     </div>
   );
 }

@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { findState } from "../text/find";
 import { Dialog, keepFocus } from "./kit";
-import { ALT, K, SHIFT } from "./TextMenus";
+import { hint, keyLabel } from "../text/commands";
 
 export function FindBar({ editor, replace: withReplace, focusKey, onClose }: { editor: Editor; replace: boolean; focusKey: number; onClose: () => void }) {
   const [query, setQuery] = useState(() => {
@@ -321,24 +321,24 @@ export function LinkBubble({ editor, onEdit }: { editor: Editor; onEdit: () => v
 }
 
 const SHORTCUTS: [string, string][] = [
-  ["Hoàn tác / Làm lại", `${K}Z / ${K}Y`],
-  ["Tìm / Tìm và thay thế", `${K}F / ${K}${SHIFT}H`],
-  ["In đậm, nghiêng, gạch chân", `${K}B, ${K}I, ${K}U`],
-  ["Gạch ngang", `${ALT}${SHIFT}5`],
-  ["Chỉ số trên / dưới", `${K}. / ${K},`],
-  ["Tăng / giảm cỡ chữ", `${K}${SHIFT}. / ${K}${SHIFT},`],
-  ["Xoá định dạng", `${K}\\`],
-  ["Văn bản thường / Tiêu đề 1–6", `${K}${ALT}0 / ${K}${ALT}1–6`],
-  ["Căn trái, giữa, phải, đều", `${K}${SHIFT}L, E, R, J`],
-  ["Tăng / giảm thụt lề", `${K}] / ${K}[`],
-  ["Danh sách đánh số, dấu đầu dòng, việc cần làm", `${K}${SHIFT}7, 8, 9`],
-  ["Liên kết", `${K}K`],
-  ["Nhận xét", `${K}${ALT}M`],
-  ["Ngắt trang", `${K}Enter`],
-  ["Ngắt dòng", `${SHIFT}Enter`],
-  ["Số từ", `${K}${SHIFT}C`],
-  ["In", `${K}P`],
-  ["Danh sách phím tắt", `${K}/`],
+  ["Hoàn tác / Làm lại", `${hint("undo")} / ${hint("redo")}`],
+  ["Tìm / Tìm và thay thế", `${hint("find")} / ${hint("replace")}`],
+  ["In đậm, nghiêng, gạch chân", `${hint("bold")}, ${hint("italic")}, ${hint("underline")}`],
+  ["Gạch ngang", `${hint("strike")}`],
+  ["Chỉ số trên / dưới", `${hint("superscript")} / ${hint("subscript")}`],
+  ["Tăng / giảm cỡ chữ", `${hint("sizeUp")} / ${hint("sizeDown")}`],
+  ["Xoá định dạng", `${hint("clearFormatting")}`],
+  ["Văn bản thường / Tiêu đề 1–6", `${hint("normalText")} / ${hint("heading1")}–6`],
+  ["Căn trái, giữa, phải, đều", `${hint("alignLeft")}, E, R, J`],
+  ["Tăng / giảm thụt lề", `${hint("indent")} / ${hint("outdent")}`],
+  ["Danh sách đánh số, dấu đầu dòng, việc cần làm", `${hint("orderedList")}, 8, 9`],
+  ["Liên kết", `${hint("link")}`],
+  ["Nhận xét", `${hint("comment")}`],
+  ["Ngắt trang", `${hint("pageBreak")}`],
+  ["Ngắt dòng", keyLabel("Shift-Enter")],
+  ["Số từ", `${hint("wordCount")}`],
+  ["In", `${hint("print")}`],
+  ["Danh sách phím tắt", `${hint("shortcuts")}`],
 ];
 
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {

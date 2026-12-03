@@ -17,6 +17,10 @@
 4. `tests/gen.rs`: generate it, then run the convergence test with many seeds.
 5. Web: send it from `commands.ts`; extend the MCP `apply_ops` description if agents should use it.
 
+## Adding a text editor command
+
+A command with a shortcut or a button is one entry of `web/src/text/commands.ts`: label, keys, who binds them, the access it needs and what it does. Menus, toolbar, keys and the shortcut list read it; `bun run test` fails on two commands with one shortcut.
+
 ## Changing the text document schema
 
 A node, mark or attribute of the editor has to be read, written and converted by the server.

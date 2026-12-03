@@ -36,11 +36,11 @@ test("toolbar formatting and undo", async ({ browser, page }) => {
   // Undo groups what happens within half a second into one step.
   await a.waitForTimeout(700);
   await a.keyboard.press("ControlOrMeta+a");
-  await a.getByRole("button", { name: "In đậm (Ctrl+B)" }).click();
+  await a.getByRole("button", { name: /^In đậm \(/ }).click();
   await a.getByRole("button", { name: "Căn giữa" }).click();
   await expect(body(a).locator("p strong")).toHaveText("Dòng đầu tiên");
   await expect(body(a).locator("p")).toHaveCSS("text-align", "center");
-  await a.getByRole("button", { name: "Hoàn tác (Ctrl+Z)" }).click();
+  await a.getByRole("button", { name: /^Hoàn tác \(/ }).click();
   await expect(body(a).locator("strong")).toHaveCount(0);
   await expect(body(a).locator("p")).toHaveText("Dòng đầu tiên");
   await expect(body(a).locator("p")).not.toHaveCSS("text-align", "center");
@@ -59,7 +59,7 @@ test("comments are shared, answered and resolved", async ({ browser, page }) => 
   await body(a).click();
   await a.keyboard.type("Doanh thu tăng mạnh");
   await body(a).getByText("Doanh thu tăng mạnh").dblclick();
-  await a.getByRole("button", { name: "Nhận xét (Ctrl+Alt+M)" }).click();
+  await a.getByRole("button", { name: /^Nhận xét \(/ }).click();
   await a.getByRole("dialog").locator("textarea").fill("Cần số liệu cụ thể");
   await a.getByRole("dialog").getByRole("button", { name: "Nhận xét" }).click();
   await expect(body(a).locator(".comment-mark")).toHaveCount(1);

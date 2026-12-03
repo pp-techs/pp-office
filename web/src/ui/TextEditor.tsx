@@ -2,6 +2,7 @@ import { EditorContent, useEditor, useEditorState, type Editor as Tiptap } from 
 import { Cloud, CloudOff, FileText, History, LoaderCircle, Lock, MessageSquare } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, apiUrl, credentials } from "../sync";
+import { allowed, COMMANDS, pressed, type Access } from "../text/commands";
 import { addThread, newCommentId, watchOpenThreads } from "../text/comments";
 import { extensions } from "../text/extensions";
 import { DEFAULT_PAGE, px, watchPage, writePage, type PageSetup } from "../text/page";
@@ -259,18 +260,11 @@ function Writer({
           return true;
         },
         handleKeyDown: (_view, event) => {
-          const mod = event.ctrlKey || event.metaKey;
-          if (mod && event.key.toLowerCase() === "k") {
-            event.preventDefault();
-            openLink();
-            return true;
-          }
-          if (mod && event.altKey && event.key.toLowerCase() === "m") {
-            event.preventDefault();
-            openComment();
-            return true;
-          }
-          return false;
+          const open = pressed(event, "link") ? openLink : pressed(event, "comment") ? openComment : null;
+          if (!open) return false;
+          event.preventDefault();
+          open();
+          return true;
         },
       },
     },
@@ -356,7 +350,7 @@ function Writer({
   useEffect(() => {
     if (editable || !session.canComment || session.frozen) return;
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.altKey && event.code === "KeyM") {
+      if (pressed(event, "comment")) {
         event.preventDefault();
         openComment();
       }
@@ -383,9 +377,11 @@ function Writer({
     }
   };
 
+  const access: Access = session.frozen ? "read" : session.canWrite ? "write" : session.canComment ? "comment" : "read";
   const actions: DocActions | null = editor
     ? {
         editor,
+        access,
         newDoc: () => void newDoc(),
         home: onHome,
         importFile: () => importFile(onOpen, notice),
@@ -418,21 +414,16 @@ function Writer({
   // Google Docs' keys for the tools, wherever the keyboard is on the page.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || dialog) return;
-      const k = e.key.toLowerCase();
-      const run = (f: () => void) => {
-        e.preventDefault();
-        e.stopPropagation();
-        f();
-      };
-      if (k === "f" && !e.shiftKey && !e.altKey) run(() => setFind((f) => ({ replace: f?.replace ?? false, n: Date.now() })));
-      else if (k === "h" && e.shiftKey && editable) run(() => setFind({ replace: true, n: Date.now() }));
-      else if (k === "c" && e.shiftKey) run(() => setDialog({ kind: "wordCount" }));
-      else if (k === "/" || e.code === "Slash") run(() => setDialog({ kind: "shortcuts" }));
+      if (dialog || !actions || !editor) return;
+      const id = (["find", "replace", "wordCount", "shortcuts"] as const).find((id) => pressed(e, id));
+      if (!id || !allowed(id, access)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      COMMANDS[id].run(editor, actions);
     };
     document.addEventListener("keydown", key, true);
     return () => document.removeEventListener("keydown", key, true);
-  }, [dialog, editable]);
+  });
 
   const peers = [...session.peers.values()];
   const status = session.frozen ? null : session.status === "online" ? (session.pending > 0 ? "saving" : "saved") : session.status;
@@ -476,7 +467,7 @@ function Writer({
               </span>
             )}
           </div>
-          {actions && editable && <DocMenuBar actions={actions} onSpacing={() => setDialog({ kind: "spacing" })} />}
+          {actions && !session.frozen && <DocMenuBar actions={actions} onSpacing={() => setDialog({ kind: "spacing" })} />}
         </div>
         <div className="title-side">
           <div className="peers" aria-label="Người đang xem">

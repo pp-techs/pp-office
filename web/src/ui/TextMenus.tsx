@@ -2,21 +2,18 @@
 
 import type { Editor } from "@tiptap/react";
 import { useRef, useState } from "react";
-import { DEFAULT_LINE_HEIGHT, LINE_HEIGHTS, stepSize } from "../text/format";
-import { clearFormatting } from "../text/keys";
+import { allowed, COMMANDS, hint, type Access, type Command, type CommandHost, type CommandId } from "../text/commands";
+import { DEFAULT_LINE_HEIGHT, LINE_HEIGHTS } from "../text/format";
 import type { Part } from "../text/headers";
 import { ColorGrid, keepFocus, MenuList, Popover, type Anchor, type MenuItem } from "./kit";
-
-const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-export const K = isMac ? "⌘" : "Ctrl+";
-export const ALT = isMac ? "⌥" : "Alt+";
-export const SHIFT = isMac ? "⇧" : "Shift+";
 
 export const ZOOMS = [50, 75, 90, 100, 125, 150, 200];
 
 /** What the menus can do beyond the editor itself. */
-export interface DocActions {
+export interface DocActions extends CommandHost {
   editor: Editor;
+  /** What this person may do: commands above it are greyed out. */
+  access: Access;
   newDoc: () => void;
   home: () => void;
   importFile: () => void;
@@ -24,17 +21,12 @@ export interface DocActions {
   pageSetup: () => void;
   history: () => void;
   comments: () => void;
-  link: () => void;
   image: () => void;
-  comment: () => void;
   zoom: number;
   setZoom: (zoom: number) => void;
-  find: (replace: boolean) => void;
   outline: boolean;
   toggleOutline: () => void;
-  wordCount: () => void;
   specialChars: () => void;
-  shortcuts: () => void;
   tableProps: () => void;
   paged: boolean;
   togglePaged: () => void;
@@ -60,14 +52,22 @@ export function headingLevel(editor: Editor) {
   return [1, 2, 3, 4, 5, 6].find((l) => editor.isActive("heading", { level: l })) ?? 0;
 }
 
-export function setStyle(editor: Editor, level: number) {
-  const c = editor.chain().focus();
-  return (level === 0 ? c.setParagraph() : c.setHeading({ level: level as 1 | 2 | 3 | 4 | 5 | 6 })).run();
+/** A command as a menu row. `host` is only needed by the page's own commands. */
+function item(editor: Editor, id: CommandId, host?: CommandHost, access: Access = "write", label?: string): Exclude<MenuItem, "sep"> {
+  const command: Command = COMMANDS[id];
+  return {
+    label: label ?? command.label,
+    hint: hint(id),
+    ...(command.checked ? { checked: command.checked(editor) } : {}),
+    disabled: !allowed(id, access) || !!command.disabled?.(editor),
+    onClick: () => command.run(editor, host!),
+  };
 }
 
+const STYLE_COMMANDS: CommandId[] = ["normalText", "heading1", "heading2", "heading3", "heading4", "heading5", "heading6"];
+
 export function styleItems(editor: Editor): MenuItem[] {
-  const now = headingLevel(editor);
-  return STYLES.map((x) => ({ label: x.label, checked: now === x.level, hint: `${K}${ALT}${x.level}`, onClick: () => setStyle(editor, x.level) }));
+  return STYLE_COMMANDS.map((id) => item(editor, id));
 }
 
 /** The paragraph the caret is in: its line spacing and space around it. */
@@ -152,16 +152,11 @@ export function tableItems(editor: Editor, onProps?: () => void): MenuItem[] {
 }
 
 export function alignItems(editor: Editor, onIndentOptions?: () => void): MenuItem[] {
-  const c = () => editor.chain().focus();
-  const now = ["center", "right", "justify"].find((a) => editor.isActive({ textAlign: a })) ?? "left";
   return [
-    { label: "Căn trái", checked: now === "left", hint: `${K}${SHIFT}L`, onClick: () => c().setTextAlign("left").run() },
-    { label: "Căn giữa", checked: now === "center", hint: `${K}${SHIFT}E`, onClick: () => c().setTextAlign("center").run() },
-    { label: "Căn phải", checked: now === "right", hint: `${K}${SHIFT}R`, onClick: () => c().setTextAlign("right").run() },
-    { label: "Căn đều", checked: now === "justify", hint: `${K}${SHIFT}J`, onClick: () => c().setTextAlign("justify").run() },
+    ...(["alignLeft", "alignCenter", "alignRight", "alignJustify"] as const).map((id) => item(editor, id)),
     "sep",
-    { label: "Tăng thụt lề", hint: `${K}]`, onClick: () => c().indent(1).run() },
-    { label: "Giảm thụt lề", hint: `${K}[`, onClick: () => c().indent(-1).run() },
+    item(editor, "indent"),
+    item(editor, "outdent"),
     ...(onIndentOptions ? [{ label: "Tuỳ chọn thụt lề…", onClick: onIndentOptions }] : []),
   ];
 }
@@ -169,6 +164,9 @@ export function alignItems(editor: Editor, onIndentOptions?: () => void): MenuIt
 function menus(a: DocActions, spacingDialog: () => void): { label: string; items: () => MenuItem[] }[] {
   const e = a.editor;
   const c = () => e.chain().focus();
+  const run = (id: CommandId, label?: string) => item(e, id, a, a.access, label);
+  /** For rows that change the document and are not commands. */
+  const ro = a.access !== "write";
   return [
     {
       label: "Tệp",
@@ -188,19 +186,19 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
         },
         { label: "Lịch sử phiên bản", onClick: a.history },
         "sep",
-        { label: "Thiết lập trang…", onClick: a.pageSetup },
-        { label: "In", hint: `${K}P`, onClick: () => window.print() },
+        { label: "Thiết lập trang…", disabled: ro, onClick: a.pageSetup },
+        run("print"),
       ],
     },
     {
       label: "Chỉnh sửa",
       items: () => [
-        { label: "Hoàn tác", hint: `${K}Z`, disabled: !e.can().undo(), onClick: () => c().undo().run() },
-        { label: "Làm lại", hint: `${K}Y`, disabled: !e.can().redo(), onClick: () => c().redo().run() },
+        run("undo"),
+        run("redo"),
         "sep",
-        { label: "Chọn tất cả", hint: `${K}A`, onClick: () => c().selectAll().run() },
+        run("selectAll"),
         "sep",
-        { label: "Tìm và thay thế", hint: `${K}${SHIFT}H`, onClick: () => a.find(true) },
+        ro ? run("find") : run("replace"),
       ],
     },
     {
@@ -221,19 +219,20 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
     {
       label: "Chèn",
       items: () => [
-        { label: "Hình ảnh", onClick: a.image },
-        { label: "Bảng", disabled: e.isActive("table"), onClick: () => c().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run() },
-        { label: "Đường kẻ ngang", onClick: () => c().setHorizontalRule().run() },
+        { label: "Hình ảnh", disabled: ro, onClick: a.image },
+        { label: "Bảng", disabled: ro || e.isActive("table"), onClick: () => c().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run() },
+        { label: "Đường kẻ ngang", disabled: ro, onClick: () => c().setHorizontalRule().run() },
         "sep",
-        { label: "Liên kết", hint: `${K}K`, onClick: a.link },
-        { label: "Nhận xét", hint: `${K}${ALT}M`, onClick: a.comment },
+        // No tick here: in this menu these insert.
+        { ...run("link"), checked: undefined },
+        run("comment"),
         "sep",
-        { label: "Ký tự đặc biệt…", onClick: a.specialChars },
-        { label: "Ngắt trang", hint: `${K}Enter`, onClick: () => c().setPageBreak().run() },
-        { label: "Mục lục", onClick: () => c().insertTableOfContents().run() },
+        { label: "Ký tự đặc biệt…", disabled: ro, onClick: a.specialChars },
+        run("pageBreak"),
+        { label: "Mục lục", disabled: ro, onClick: () => c().insertTableOfContents().run() },
         {
           label: "Đầu trang và chân trang",
-          disabled: !a.paged,
+          disabled: ro || !a.paged,
           children: [
             { label: "Đầu trang", onClick: () => a.headerFooter("header") },
             { label: "Chân trang", onClick: () => a.headerFooter("footer") },
@@ -241,13 +240,13 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
         },
         {
           label: "Số trang",
-          disabled: !a.paged,
+          disabled: ro || !a.paged,
           children: [
             { label: "Ở đầu trang", onClick: () => a.pageNumber("header") },
             { label: "Ở chân trang", onClick: () => a.pageNumber("footer") },
           ],
         },
-        { label: "Khối mã", onClick: () => c().toggleCodeBlock().run() },
+        { label: "Khối mã", disabled: ro, onClick: () => c().toggleCodeBlock().run() },
       ],
     },
     {
@@ -255,14 +254,9 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
       items: () => [
         {
           label: "Văn bản",
+          disabled: ro,
           children: [
-            { label: "In đậm", hint: `${K}B`, checked: e.isActive("bold"), onClick: () => c().toggleBold().run() },
-            { label: "In nghiêng", hint: `${K}I`, checked: e.isActive("italic"), onClick: () => c().toggleItalic().run() },
-            { label: "Gạch chân", hint: `${K}U`, checked: e.isActive("underline"), onClick: () => c().toggleUnderline().run() },
-            { label: "Gạch ngang", hint: `${ALT}${SHIFT}5`, checked: e.isActive("strike"), onClick: () => c().toggleStrike().run() },
-            { label: "Chỉ số trên", hint: `${K}.`, checked: e.isActive("superscript"), onClick: () => c().toggleSuperscript().run() },
-            { label: "Chỉ số dưới", hint: `${K},`, checked: e.isActive("subscript"), onClick: () => c().toggleSubscript().run() },
-            { label: "Mã trong dòng", hint: `${K}E`, checked: e.isActive("code"), onClick: () => c().toggleCode().run() },
+            ...(["bold", "italic", "underline", "strike", "superscript", "subscript", "code"] as const).map((id) => run(id)),
             {
               label: "Viết hoa",
               children: [
@@ -272,34 +266,31 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
               ],
             },
             "sep",
-            { label: "Tăng cỡ chữ", hint: `${K}${SHIFT}.`, onClick: () => stepSize(e, 1) },
-            { label: "Giảm cỡ chữ", hint: `${K}${SHIFT},`, onClick: () => stepSize(e, -1) },
+            run("sizeUp"),
+            run("sizeDown"),
           ],
         },
-        { label: "Kiểu đoạn", children: styleItems(e) },
-        { label: "Căn chỉnh và thụt lề", children: alignItems(e, a.indentOptions) },
-        { label: "Giãn dòng và đoạn", children: spacingItems(e, spacingDialog) },
+        { label: "Kiểu đoạn", disabled: ro, children: styleItems(e) },
+        { label: "Căn chỉnh và thụt lề", disabled: ro, children: alignItems(e, a.indentOptions) },
+        { label: "Giãn dòng và đoạn", disabled: ro, children: spacingItems(e, spacingDialog) },
         {
           label: "Danh sách",
-          children: [
-            { label: "Danh sách dấu đầu dòng", hint: `${K}${SHIFT}8`, checked: e.isActive("bulletList"), onClick: () => c().toggleBulletList().run() },
-            { label: "Danh sách đánh số", hint: `${K}${SHIFT}7`, checked: e.isActive("orderedList"), onClick: () => c().toggleOrderedList().run() },
-            { label: "Danh sách việc cần làm", hint: `${K}${SHIFT}9`, checked: e.isActive("taskList"), onClick: () => c().toggleTaskList().run() },
-          ],
+          disabled: ro,
+          children: (["bulletList", "orderedList", "taskList"] as const).map((id) => run(id)),
         },
-        { label: "Bảng", children: tableItems(e, a.tableProps) },
-        { label: "Trích dẫn", checked: e.isActive("blockquote"), onClick: () => c().toggleBlockquote().run() },
+        { label: "Bảng", disabled: ro, children: tableItems(e, a.tableProps) },
+        { label: "Trích dẫn", disabled: ro, checked: e.isActive("blockquote"), onClick: () => c().toggleBlockquote().run() },
         "sep",
-        { label: "Xoá định dạng", hint: `${K}\\`, onClick: () => clearFormatting(e) },
+        run("clearFormatting"),
       ],
     },
     {
       label: "Công cụ",
-      items: () => [{ label: "Số từ", hint: `${K}${SHIFT}C`, onClick: a.wordCount }],
+      items: () => [run("wordCount")],
     },
     {
       label: "Trợ giúp",
-      items: () => [{ label: "Phím tắt", hint: `${K}/`, onClick: a.shortcuts }],
+      items: () => [run("shortcuts")],
     },
   ];
 }

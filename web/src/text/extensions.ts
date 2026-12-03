@@ -15,7 +15,8 @@ import { Color, FontSize, TextStyle } from "@tiptap/extension-text-style";
 import { CharacterCount, Placeholder } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
 import { FIELD, imageUrl, type TextSession } from "../textSync";
-import { DocFontFamily, DocTable, DocTableCell, DocTableHeader, FormatKeys, TextCaseCommand, PageBreak, ParagraphLayout, Subscript, Superscript } from "./format";
+import { DocFontFamily, DocTable, DocTableCell, DocTableHeader, TextCaseCommand, PageBreak, ParagraphLayout, Subscript, Superscript } from "./format";
+import { CommandKeys } from "./commands";
 import { Find } from "./find";
 import { Pages } from "./pages";
 import { TableOfContents } from "./toc";
@@ -112,7 +113,7 @@ export function extensions(session: TextSession, user: { name: string; color: st
     ParagraphLayout,
     // Before hard breaks, which also want Mod-Enter.
     PageBreak.extend({ priority: 110 }),
-    FormatKeys,
+    CommandKeys,
     TextCaseCommand,
     ...(body ? [Find, Pages] : []),
     TableOfContents,

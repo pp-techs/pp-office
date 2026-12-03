@@ -49,16 +49,12 @@ export const DocKeys = Extension.create({
       // Tab never leaves the page: in a list it nests (handled above), elsewhere it is a tab.
       Tab: () => (inList() ? true : this.editor.commands.insertContent("\t")),
       "Shift-Tab": () => true,
-      "Mod-y": () => this.editor.commands.redo(),
       // Start and end of the line, as everywhere in Google Docs; a Mac's
       // browser would scroll the page instead.
       Home: () => toLineEdge(this.editor.view, "backward", "move"),
       End: () => toLineEdge(this.editor.view, "forward", "move"),
       "Shift-Home": () => toLineEdge(this.editor.view, "backward", "extend"),
       "Shift-End": () => toLineEdge(this.editor.view, "forward", "extend"),
-      "Mod-\\": () => clearFormatting(this.editor),
-      "Mod-Shift-x": () => this.editor.commands.toggleStrike(),
-      "Alt-Shift-5": () => this.editor.commands.toggleStrike(),
       // Backspace in an empty paragraph right after a table goes into the table.
       Backspace: () => {
         const { state, view } = this.editor;
