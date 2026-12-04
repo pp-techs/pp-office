@@ -7,6 +7,7 @@ const server = process.env.PP_OFFICE_SERVER ?? "http://127.0.0.1:8787";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  resolve: { alias: { "@": new URL("./src", import.meta.url).pathname } },
   build: { target: "es2022", outDir: "dist", sourcemap: false },
   server: {
     port: 5183,

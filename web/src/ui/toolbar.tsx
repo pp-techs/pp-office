@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import {
   AlignCenter,
   AlignLeft,
@@ -41,25 +42,25 @@ export const ZOOMS = [50, 75, 90, 100, 125, 150, 200];
 export const FUNCTIONS = ["SUM", "AVERAGE", "COUNT", "MAX", "MIN"];
 
 const BORDER_KINDS: [string, string, string][] = [
-  ["All", "Tất cả đường viền", "M2 2h12v12H2zM8 2v12M2 8h12"],
-  ["Inner", "Viền trong", "M8 2v12M2 8h12"],
-  ["Outer", "Viền ngoài", "M2 2h12v12H2z"],
-  ["CenterH", "Viền ngang giữa", "M2 8h12"],
-  ["CenterV", "Viền dọc giữa", "M8 2v12"],
-  ["Top", "Viền trên", "M2 2h12"],
-  ["Bottom", "Viền dưới", "M2 14h12"],
-  ["Left", "Viền trái", "M2 2v12"],
-  ["Right", "Viền phải", "M14 2v12"],
-  ["None", "Xoá đường viền", ""],
+  ["All", t("Tất cả đường viền"), "M2 2h12v12H2zM8 2v12M2 8h12"],
+  ["Inner", t("Viền trong"), "M8 2v12M2 8h12"],
+  ["Outer", t("Viền ngoài"), "M2 2h12v12H2z"],
+  ["CenterH", t("Viền ngang giữa"), "M2 8h12"],
+  ["CenterV", t("Viền dọc giữa"), "M8 2v12"],
+  ["Top", t("Viền trên"), "M2 2h12"],
+  ["Bottom", t("Viền dưới"), "M2 14h12"],
+  ["Left", t("Viền trái"), "M2 2v12"],
+  ["Right", t("Viền phải"), "M14 2v12"],
+  ["None", t("Xoá đường viền"), ""],
 ];
 
 const BORDER_STYLES: [string, string][] = [
-  ["thin", "Mảnh"],
-  ["medium", "Vừa"],
-  ["thick", "Dày"],
-  ["dotted", "Chấm"],
-  ["mediumdashed", "Gạch"],
-  ["double", "Đôi"],
+  ["thin", t("Mảnh")],
+  ["medium", t("Vừa")],
+  ["thick", t("Dày")],
+  ["dotted", t("Chấm")],
+  ["mediumdashed", t("Gạch")],
+  ["double", t("Đôi")],
 ];
 
 function BorderMenu({ ctx, close }: { ctx: EditorCtx; close: () => void }) {
@@ -90,7 +91,7 @@ function BorderMenu({ ctx, close }: { ctx: EditorCtx; close: () => void }) {
       </div>
       <div className="border-opts">
         <label>
-          Kiểu
+          {t("Kiểu")}
           <select value={style} onChange={(e) => setStyle(e.target.value)}>
             {BORDER_STYLES.map(([v, l]) => (
               <option key={v} value={v}>
@@ -100,7 +101,7 @@ function BorderMenu({ ctx, close }: { ctx: EditorCtx; close: () => void }) {
           </select>
         </label>
         <label>
-          Màu
+          {t("Màu")}
           <input type="color" value={color} onChange={(e) => setColor(e.target.value)} />
         </label>
       </div>
@@ -125,18 +126,18 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
     checked: (cell.numFmt ?? "general").toLowerCase() === f.fmt.toLowerCase(),
     onClick: () => cmd.setStyle(ctx, "num_fmt", f.fmt),
   }));
-  formatItems.push("sep", { label: "Định dạng số tuỳ chỉnh…", onClick: () => ui.dialog({ kind: "numfmt" }) });
+  formatItems.push("sep", { label: t("Định dạng số tuỳ chỉnh…"), onClick: () => ui.dialog({ kind: "numfmt" }) });
 
   return (
-    <Bar label="Thanh công cụ">
+    <Bar label={t("Thanh công cụ")}>
       <ToolGroup rank={0}>
-        <Btn icon={<Undo2 size={16} />} title="Hoàn tác (Ctrl+Z)" onClick={() => session.undo()} disabled={ro || !session.wb.canUndo()} />
-        <Btn icon={<Redo2 size={16} />} title="Làm lại (Ctrl+Y)" onClick={() => session.redo()} disabled={ro || !session.wb.canRedo()} />
-        <Btn icon={<Paintbrush size={16} />} title="Sao chép định dạng" onClick={() => ui.paintFormat()} active={ui.painting} disabled={ro} />
-        <Btn icon={<RemoveFormatting size={16} />} title="Xoá định dạng (Ctrl+\)" onClick={() => grid.clear("formats")} disabled={ro} />
+        <Btn icon={<Undo2 size={16} />} title={t("Hoàn tác (Ctrl+Z)")} onClick={() => session.undo()} disabled={ro || !session.wb.canUndo()} />
+        <Btn icon={<Redo2 size={16} />} title={t("Làm lại (Ctrl+Y)")} onClick={() => session.redo()} disabled={ro || !session.wb.canRedo()} />
+        <Btn icon={<Paintbrush size={16} />} title={t("Sao chép định dạng")} onClick={() => ui.paintFormat()} active={ui.painting} disabled={ro} />
+        <Btn icon={<RemoveFormatting size={16} />} title={t("Xoá định dạng (Ctrl+\\)")} onClick={() => grid.clear("formats")} disabled={ro} />
         <Drop
           className="wide"
-          title="Thu phóng"
+          title={t("Thu phóng")}
           label={
             <>
               {Math.round(grid.zoom * 100)}% <ChevronDown size={12} />
@@ -146,13 +147,13 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
         />
       </ToolGroup>
       <ToolGroup rank={5}>
-        <Btn icon={<span className="tb-text">₫</span>} title="Định dạng tiền tệ" onClick={() => cmd.setStyle(ctx, "num_fmt", '#,##0 "₫"')} disabled={ro} />
-        <Btn icon={<Percent size={15} />} title="Định dạng phần trăm" onClick={() => cmd.setStyle(ctx, "num_fmt", "0.00%")} disabled={ro} />
-        <Btn icon={<DecimalsArrowLeft size={16} />} title="Giảm số chữ số thập phân" onClick={() => cmd.changeDecimals(ctx, -1)} disabled={ro} />
-        <Btn icon={<DecimalsArrowRight size={16} />} title="Tăng số chữ số thập phân" onClick={() => cmd.changeDecimals(ctx, 1)} disabled={ro} />
+        <Btn icon={<span className="tb-text">₫</span>} title={t("Định dạng tiền tệ")} onClick={() => cmd.setStyle(ctx, "num_fmt", '#,##0 "₫"')} disabled={ro} />
+        <Btn icon={<Percent size={15} />} title={t("Định dạng phần trăm")} onClick={() => cmd.setStyle(ctx, "num_fmt", "0.00%")} disabled={ro} />
+        <Btn icon={<DecimalsArrowLeft size={16} />} title={t("Giảm số chữ số thập phân")} onClick={() => cmd.changeDecimals(ctx, -1)} disabled={ro} />
+        <Btn icon={<DecimalsArrowRight size={16} />} title={t("Tăng số chữ số thập phân")} onClick={() => cmd.changeDecimals(ctx, 1)} disabled={ro} />
         <Drop
           className="wide"
-          title="Định dạng số"
+          title={t("Định dạng số")}
           disabled={ro}
           label={
             <>
@@ -165,7 +166,7 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
       <ToolGroup rank={2}>
         <Drop
           className="wide font"
-          title="Phông chữ"
+          title={t("Phông chữ")}
           disabled={ro}
           label={
             <>
@@ -176,17 +177,17 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
         />
       </ToolGroup>
       <ToolGroup rank={2}>
-        <Btn icon={<Minus size={14} />} title="Giảm cỡ chữ" onClick={() => cmd.setStyle(ctx, "font.size", String(Math.max(6, size - 1)))} disabled={ro} />
-        <Drop className="size" title="Cỡ chữ" disabled={ro} label={<>{size}</>} items={SIZES.map((s) => ({ label: String(s), checked: s === size, onClick: () => cmd.setStyle(ctx, "font.size", String(s)) }))} />
-        <Btn icon={<Plus size={14} />} title="Tăng cỡ chữ" onClick={() => cmd.setStyle(ctx, "font.size", String(Math.min(96, size + 1)))} disabled={ro} />
+        <Btn icon={<Minus size={14} />} title={t("Giảm cỡ chữ")} onClick={() => cmd.setStyle(ctx, "font.size", String(Math.max(6, size - 1)))} disabled={ro} />
+        <Drop className="size" title={t("Cỡ chữ")} disabled={ro} label={<>{size}</>} items={SIZES.map((s) => ({ label: String(s), checked: s === size, onClick: () => cmd.setStyle(ctx, "font.size", String(s)) }))} />
+        <Btn icon={<Plus size={14} />} title={t("Tăng cỡ chữ")} onClick={() => cmd.setStyle(ctx, "font.size", String(Math.min(96, size + 1)))} disabled={ro} />
       </ToolGroup>
       <ToolGroup rank={1}>
-        <Btn icon={<Bold size={16} />} title="Đậm (Ctrl+B)" onClick={() => cmd.toggle(ctx, "b")} active={!!st.b} disabled={ro} />
-        <Btn icon={<Italic size={16} />} title="Nghiêng (Ctrl+I)" onClick={() => cmd.toggle(ctx, "i")} active={!!st.i} disabled={ro} />
-        <Btn icon={<Underline size={16} />} title="Gạch chân (Ctrl+U)" onClick={() => cmd.toggle(ctx, "u")} active={!!st.u} disabled={ro} />
-        <Btn icon={<Strikethrough size={16} />} title="Gạch ngang (Ctrl+Shift+X)" onClick={() => cmd.toggle(ctx, "st")} active={!!st.st} disabled={ro} />
+        <Btn icon={<Bold size={16} />} title={t("Đậm (Ctrl+B)")} onClick={() => cmd.toggle(ctx, "b")} active={!!st.b} disabled={ro} />
+        <Btn icon={<Italic size={16} />} title={t("Nghiêng (Ctrl+I)")} onClick={() => cmd.toggle(ctx, "i")} active={!!st.i} disabled={ro} />
+        <Btn icon={<Underline size={16} />} title={t("Gạch chân (Ctrl+U)")} onClick={() => cmd.toggle(ctx, "u")} active={!!st.u} disabled={ro} />
+        <Btn icon={<Strikethrough size={16} />} title={t("Gạch ngang (Ctrl+Shift+X)")} onClick={() => cmd.toggle(ctx, "st")} active={!!st.st} disabled={ro} />
         <Drop
-          title="Màu chữ"
+          title={t("Màu chữ")}
           disabled={ro}
           label={
             <span className="tb-color">
@@ -198,7 +199,7 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
           {(close) => (
             <ColorGrid
               value={st.fc}
-              noneLabel="Mặc định"
+              noneLabel={t("Mặc định")}
               onPick={(c) => {
                 cmd.setStyle(ctx, "font.color", c ?? "#000000");
                 close();
@@ -209,7 +210,7 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
       </ToolGroup>
       <ToolGroup rank={3}>
         <Drop
-          title="Màu nền"
+          title={t("Màu nền")}
           disabled={ro}
           label={
             <span className="tb-color">
@@ -228,11 +229,11 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
             />
           )}
         </Drop>
-        <Drop title="Đường viền" disabled={ro} label={<Grid2x2 size={16} />}>
+        <Drop title={t("Đường viền")} disabled={ro} label={<Grid2x2 size={16} />}>
           {(close) => <BorderMenu ctx={ctx} close={close} />}
         </Drop>
         <Drop
-          title="Gộp ô"
+          title={t("Gộp ô")}
           disabled={ro}
           className={hasMerge ? "on" : ""}
           label={
@@ -241,17 +242,17 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
             </>
           }
           items={[
-            { label: "Gộp tất cả", onClick: () => cmd.merge(ctx, "all") },
-            { label: "Gộp theo hàng", onClick: () => cmd.merge(ctx, "across") },
-            { label: "Gộp theo cột", onClick: () => cmd.merge(ctx, "down") },
+            { label: t("Gộp tất cả"), onClick: () => cmd.merge(ctx, "all") },
+            { label: t("Gộp theo hàng"), onClick: () => cmd.merge(ctx, "across") },
+            { label: t("Gộp theo cột"), onClick: () => cmd.merge(ctx, "down") },
             "sep",
-            { label: "Huỷ gộp", disabled: !hasMerge, onClick: () => cmd.merge(ctx, "unmerge") },
+            { label: t("Huỷ gộp"), disabled: !hasMerge, onClick: () => cmd.merge(ctx, "unmerge") },
           ]}
         />
       </ToolGroup>
       <ToolGroup rank={4}>
         <Drop
-          title="Căn ngang"
+          title={t("Căn ngang")}
           disabled={ro}
           label={
             <>
@@ -263,9 +264,9 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
             <div className="tb-row">
               {(
                 [
-                  ["left", "Trái", <AlignLeft size={16} />, "l"],
-                  ["center", "Giữa", <AlignCenter size={16} />, "c"],
-                  ["right", "Phải", <AlignRight size={16} />, "r"],
+                  ["left", t("Trái"), <AlignLeft size={16} />, "l"],
+                  ["center", t("Giữa"), <AlignCenter size={16} />, "c"],
+                  ["right", t("Phải"), <AlignRight size={16} />, "r"],
                 ] as const
               ).map(([v, title, icon, k]) => (
                 <Btn
@@ -283,7 +284,7 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
           )}
         </Drop>
         <Drop
-          title="Căn dọc"
+          title={t("Căn dọc")}
           disabled={ro}
           label={
             <>
@@ -295,9 +296,9 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
             <div className="tb-row">
               {(
                 [
-                  ["top", "Trên", <AlignVerticalJustifyStart size={16} />, "t"],
-                  ["center", "Giữa", <AlignVerticalJustifyCenter size={16} />, "m"],
-                  ["bottom", "Dưới", <AlignVerticalJustifyEnd size={16} />, undefined],
+                  ["top", t("Trên"), <AlignVerticalJustifyStart size={16} />, "t"],
+                  ["center", t("Giữa"), <AlignVerticalJustifyCenter size={16} />, "m"],
+                  ["bottom", t("Dưới"), <AlignVerticalJustifyEnd size={16} />, undefined],
                 ] as const
               ).map(([v, title, icon, k]) => (
                 <Btn
@@ -314,15 +315,15 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
             </div>
           )}
         </Drop>
-        <Btn icon={<WrapText size={16} />} title="Xuống dòng tự động" onClick={() => ui.wrap(!st.wr)} active={!!st.wr} disabled={ro} />
+        <Btn icon={<WrapText size={16} />} title={t("Xuống dòng tự động")} onClick={() => ui.wrap(!st.wr)} active={!!st.wr} disabled={ro} />
       </ToolGroup>
       <ToolGroup rank={6}>
-        <Btn icon={<Link size={16} />} title="Chèn liên kết (Ctrl+K)" onClick={() => ui.dialog({ kind: "link" })} disabled={ro} />
-        <Btn icon={<MessageSquarePlus size={16} />} title="Thêm nhận xét (Ctrl+Alt+M)" onClick={() => ui.comment()} disabled={!session.canComment} />
-        <Btn icon={<ChartColumn size={16} />} title="Chèn biểu đồ" onClick={() => ui.dialog({ kind: "chart" })} disabled={ro} />
-        <Btn icon={<ListFilter size={16} />} title={filter ? "Xoá bộ lọc" : "Tạo bộ lọc"} onClick={() => cmd.toggleFilter(ctx)} active={!!filter} disabled={ro} />
+        <Btn icon={<Link size={16} />} title={t("Chèn liên kết (Ctrl+K)")} onClick={() => ui.dialog({ kind: "link" })} disabled={ro} />
+        <Btn icon={<MessageSquarePlus size={16} />} title={t("Thêm nhận xét (Ctrl+Alt+M)")} onClick={() => ui.comment()} disabled={!session.canComment} />
+        <Btn icon={<ChartColumn size={16} />} title={t("Chèn biểu đồ")} onClick={() => ui.dialog({ kind: "chart" })} disabled={ro} />
+        <Btn icon={<ListFilter size={16} />} title={filter ? t("Xoá bộ lọc") : t("Tạo bộ lọc")} onClick={() => cmd.toggleFilter(ctx)} active={!!filter} disabled={ro} />
         <Drop
-          title="Hàm"
+          title={t("Hàm")}
           disabled={ro}
           label={
             <>

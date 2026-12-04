@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button";
+import { t } from "../i18n";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import * as cmd from "../commands";
@@ -8,15 +10,15 @@ import { goTo } from "./formula-bar";
 import { Dialog } from "./kit";
 import type { EditorCtx } from "./editor";
 
-function Foot({ onClose, onOk, ok = "Lưu", disabled }: { onClose: () => void; onOk: () => void; ok?: string; disabled?: boolean }) {
+function Foot({ onClose, onOk, ok = t("Lưu"), disabled }: { onClose: () => void; onOk: () => void; ok?: string; disabled?: boolean }) {
   return (
     <>
-      <button type="button" className="btn" onClick={onClose}>
-        Huỷ
-      </button>
-      <button type="button" className="btn primary" onClick={onOk} disabled={disabled}>
+      <Button variant="outline" className="btn" onClick={onClose}>
+        {t("Huỷ")}
+      </Button>
+      <Button className="btn primary" onClick={onOk} disabled={disabled}>
         {ok}
-      </button>
+      </Button>
     </>
   );
 }
@@ -44,28 +46,28 @@ export function LinkDialog({ ctx, onClose }: { ctx: EditorCtx; onClose: () => vo
     if (session.apply([op])) onClose();
   };
   return (
-    <Dialog title="Liên kết" onClose={onClose} footer={<Foot onClose={onClose} onOk={save} ok="Áp dụng" />}>
+    <Dialog title={t("Liên kết")} onClose={onClose} footer={<Foot onClose={onClose} onOk={save} ok={t("Áp dụng")} />}>
       <label className="field">
-        <span>Văn bản hiển thị</span>
+        <span>{t("Văn bản hiển thị")}</span>
         <input value={label} onChange={(e) => setLabel(e.target.value)} />
       </label>
       <label className="field">
-        <span>Địa chỉ web, email hoặc ô (ví dụ Sheet2!A1)</span>
+        <span>{t("Địa chỉ web, email hoặc ô (ví dụ Sheet2!A1)")}</span>
         <input autoFocus value={target} placeholder="https://…" onChange={(e) => setTarget(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} />
       </label>
-      {cell.link && <p className="muted">Để trống địa chỉ để gỡ liên kết.</p>}
+      {cell.link && <p className="muted">{t("Để trống địa chỉ để gỡ liên kết.")}</p>}
     </Dialog>
   );
 }
 
 const CHART_TYPES: [ChartType, string][] = [
-  ["column", "Cột"],
+  ["column", t("Cột")],
   ["bar", "Thanh ngang"],
-  ["line", "Đường"],
-  ["area", "Vùng"],
-  ["pie", "Tròn"],
-  ["doughnut", "Vành khuyên"],
-  ["scatter", "Phân tán"],
+  ["line", t("Đường")],
+  ["area", t("Vùng")],
+  ["pie", t("Tròn")],
+  ["doughnut", t("Vành khuyên")],
+  ["scatter", t("Phân tán")],
 ];
 
 export function ChartDialog({ ctx, id, onClose }: { ctx: EditorCtx; id?: string; onClose: () => void }) {
@@ -107,13 +109,13 @@ export function ChartDialog({ ctx, id, onClose }: { ctx: EditorCtx; id?: string;
     if (session.apply([{ t: "extra", sheet: grid.sheet, kind: "chart", id: id ?? newId(), value }])) onClose();
   };
   return (
-    <Dialog title={id ? "Sửa biểu đồ" : "Chèn biểu đồ"} onClose={onClose} footer={<Foot onClose={onClose} onOk={save} ok={id ? "Lưu" : "Chèn"} disabled={!rect} />}>
+    <Dialog title={id ? t("Sửa biểu đồ") : t("Chèn biểu đồ")} onClose={onClose} footer={<Foot onClose={onClose} onOk={save} ok={id ? t("Lưu") : t("Chèn")} disabled={!rect} />}>
       <label className="field">
-        <span>Dải dữ liệu</span>
+        <span>{t("Dải dữ liệu")}</span>
         <input autoFocus value={range} onChange={(e) => setRange(e.target.value)} className={rect ? "" : "bad"} />
       </label>
       <label className="field">
-        <span>Loại biểu đồ</span>
+        <span>{t("Loại biểu đồ")}</span>
         <select value={type} onChange={(e) => setType(e.target.value as ChartType)}>
           {CHART_TYPES.map(([v, l]) => (
             <option key={v} value={v}>
@@ -123,18 +125,18 @@ export function ChartDialog({ ctx, id, onClose }: { ctx: EditorCtx; id?: string;
         </select>
       </label>
       <label className="field">
-        <span>Tiêu đề</span>
+        <span>{t("Tiêu đề")}</span>
         <input value={title} onChange={(e) => setTitle(e.target.value)} />
       </label>
       <label className="check">
-        <input type="checkbox" checked={headerRow} onChange={(e) => setHeaderRow(e.target.checked)} /> Hàng đầu tiên là tên chuỗi
+        <input type="checkbox" checked={headerRow} onChange={(e) => setHeaderRow(e.target.checked)} />{" "}{t("Hàng đầu tiên là tên chuỗi")}
       </label>
       <label className="check">
-        <input type="checkbox" checked={labelCol} onChange={(e) => setLabelCol(e.target.checked)} /> Cột đầu tiên là nhãn
+        <input type="checkbox" checked={labelCol} onChange={(e) => setLabelCol(e.target.checked)} />{" "}{t("Cột đầu tiên là nhãn")}
       </label>
       {(type === "column" || type === "bar" || type === "area") && (
         <label className="check">
-          <input type="checkbox" checked={stacked} onChange={(e) => setStacked(e.target.checked)} /> Xếp chồng
+          <input type="checkbox" checked={stacked} onChange={(e) => setStacked(e.target.checked)} />{" "}{t("Xếp chồng")}
         </label>
       )}
     </Dialog>
@@ -142,23 +144,23 @@ export function ChartDialog({ ctx, id, onClose }: { ctx: EditorCtx; id?: string;
 }
 
 const VALIDATION_TYPES: [ValidationType, string][] = [
-  ["list", "Danh sách thả xuống"],
-  ["range", "Danh sách từ một dải ô"],
-  ["checkbox", "Hộp kiểm"],
-  ["number", "Số"],
-  ["textLength", "Độ dài văn bản"],
-  ["date", "Ngày"],
+  ["list", t("Danh sách thả xuống")],
+  ["range", t("Danh sách từ một dải ô")],
+  ["checkbox", t("Hộp kiểm")],
+  ["number", t("Số")],
+  ["textLength", t("Độ dài văn bản")],
+  ["date", t("Ngày")],
 ];
 
 const OPS: [NonNullable<ValidationValue["op"]>, string][] = [
-  ["between", "trong khoảng"],
-  ["notBetween", "ngoài khoảng"],
-  ["gt", "lớn hơn"],
-  ["gte", "lớn hơn hoặc bằng"],
-  ["lt", "nhỏ hơn"],
-  ["lte", "nhỏ hơn hoặc bằng"],
-  ["eq", "bằng"],
-  ["neq", "khác"],
+  ["between", t("trong khoảng")],
+  ["notBetween", t("ngoài khoảng")],
+  ["gt", t("lớn hơn")],
+  ["gte", t("lớn hơn hoặc bằng")],
+  ["lt", t("nhỏ hơn")],
+  ["lte", t("nhỏ hơn hoặc bằng")],
+  ["eq", t("bằng")],
+  ["neq", t("khác")],
 ];
 
 export function ValidationDialog({ ctx, onClose }: { ctx: EditorCtx; onClose: () => void }) {
@@ -199,25 +201,25 @@ export function ValidationDialog({ ctx, onClose }: { ctx: EditorCtx; onClose: ()
   };
   return (
     <Dialog
-      title="Xác thực dữ liệu"
+      title={t("Xác thực dữ liệu")}
       onClose={onClose}
       footer={
         <>
           {hit && (
-            <button type="button" className="btn danger left" onClick={() => (session.apply([{ t: "extra", sheet: grid.sheet, kind: "validation", id: hit.id, value: null }]), onClose())}>
-              Xoá quy tắc
-            </button>
+            <Button variant="destructive" className="btn danger left" onClick={() => (session.apply([{ t: "extra", sheet: grid.sheet, kind: "validation", id: hit.id, value: null }]), onClose())}>
+              {t("Xoá quy tắc")}
+            </Button>
           )}
           <Foot onClose={onClose} onOk={save} disabled={!rect} />
         </>
       }
     >
       <label className="field">
-        <span>Áp dụng cho dải ô</span>
+        <span>{t("Áp dụng cho dải ô")}</span>
         <input value={range} onChange={(e) => setRange(e.target.value)} className={rect ? "" : "bad"} />
       </label>
       <label className="field">
-        <span>Tiêu chí</span>
+        <span>{t("Tiêu chí")}</span>
         <select value={type} onChange={(e) => setType(e.target.value as ValidationType)}>
           {VALIDATION_TYPES.map(([v, l]) => (
             <option key={v} value={v}>
@@ -228,37 +230,37 @@ export function ValidationDialog({ ctx, onClose }: { ctx: EditorCtx; onClose: ()
       </label>
       {type === "list" && (
         <label className="field">
-          <span>Các giá trị (mỗi dòng một giá trị)</span>
+          <span>{t("Các giá trị (mỗi dòng một giá trị)")}</span>
           <textarea rows={5} value={values} onChange={(e) => setValues(e.target.value)} />
         </label>
       )}
       {type === "range" && (
         <label className="field">
-          <span>Dải ô chứa các giá trị (ví dụ Sheet2!A1:A20)</span>
+          <span>{t("Dải ô chứa các giá trị (ví dụ Sheet2!A1:A20)")}</span>
           <input value={source} onChange={(e) => setSource(e.target.value)} />
         </label>
       )}
       {(type === "number" || type === "textLength" || type === "date") && (
         <div className="field-row">
-          <select value={op} onChange={(e) => setOp(e.target.value as typeof op)} aria-label="Phép so sánh">
+          <select value={op} onChange={(e) => setOp(e.target.value as typeof op)} aria-label={t("Phép so sánh")}>
             {OPS.map(([v, l]) => (
               <option key={v} value={v}>
                 {l}
               </option>
             ))}
           </select>
-          <input aria-label="Giá trị" type={type === "date" ? "date" : "text"} value={a} onChange={(e) => setA(e.target.value)} />
-          {two && <input aria-label="Giá trị thứ hai" type={type === "date" ? "date" : "text"} value={b} onChange={(e) => setB(e.target.value)} />}
+          <input aria-label={t("Giá trị")} type={type === "date" ? "date" : "text"} value={a} onChange={(e) => setA(e.target.value)} />
+          {two && <input aria-label={t("Giá trị thứ hai")} type={type === "date" ? "date" : "text"} value={b} onChange={(e) => setB(e.target.value)} />}
         </div>
       )}
       {type !== "checkbox" && (
         <label className="check">
-          <input type="checkbox" checked={strict} onChange={(e) => setStrict(e.target.checked)} /> Từ chối dữ liệu không hợp lệ (bỏ chọn để chỉ cảnh báo)
+          <input type="checkbox" checked={strict} onChange={(e) => setStrict(e.target.checked)} />{" "}{t("Từ chối dữ liệu không hợp lệ (bỏ chọn để chỉ cảnh báo)")}
         </label>
       )}
       {rules.length > 0 && (
         <div className="rule-list">
-          <h3>Quy tắc trên trang tính này</h3>
+          <h3>{t("Quy tắc trên trang tính này")}</h3>
           {rules.map((e) => {
             const v = e.value as ValidationValue;
             return (
@@ -266,9 +268,9 @@ export function ValidationDialog({ ctx, onClose }: { ctx: EditorCtx; onClose: ()
                 <span>
                   <b>{v.rect ? rectName(v.rect) : "?"}</b> — {describe(v)}
                 </span>
-                <button type="button" className="icon-btn" aria-label="Xoá quy tắc" title="Xoá quy tắc" onClick={() => session.apply([{ t: "extra", sheet: grid.sheet, kind: "validation", id: e.id, value: null }])}>
+                <Button variant="ghost" size="icon" className="icon-btn" aria-label={t("Xoá quy tắc")} title={t("Xoá quy tắc")} onClick={() => session.apply([{ t: "extra", sheet: grid.sheet, kind: "validation", id: e.id, value: null }])}>
                   <Trash2 size={14} />
-                </button>
+                </Button>
               </div>
             );
           })}
@@ -289,8 +291,8 @@ export function NamesDialog({ ctx, onClose }: { ctx: EditorCtx; onClose: () => v
   const [formula, setFormula] = useState(`${q}!${abs(grid.usedRanges()[grid.sel.ranges.length - 1] ?? p)}`);
   const ok = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) && !parseRect(name) && formula.trim() !== "";
   return (
-    <Dialog title="Dải ô được đặt tên" onClose={onClose} width={480}>
-      {names.length === 0 && <p className="muted">Chưa có tên nào. Tên dùng được trong công thức, ví dụ =SUM(DoanhThu).</p>}
+    <Dialog title={t("Dải ô được đặt tên")} onClose={onClose} width={480}>
+      {names.length === 0 && <p className="muted">{t("Chưa có tên nào. Tên dùng được trong công thức, ví dụ =SUM(DoanhThu).")}</p>}
       <div className="rule-list">
         {names.map((n) => (
           <div key={`${n.name}:${n.scope}`} className="rule">
@@ -305,29 +307,29 @@ export function NamesDialog({ ctx, onClose }: { ctx: EditorCtx; onClose: () => v
               <b>{n.name}</b> — {n.formula}
             </button>
             {session.canWrite && (
-              <button type="button" className="icon-btn" aria-label={`Xoá tên ${n.name}`} title="Xoá" onClick={() => session.apply([{ t: "nameSet", name: n.name, scope: n.scope ?? undefined, formula: null }])}>
+              <Button variant="ghost" size="icon" className="icon-btn" aria-label={t("Xoá tên {}", n.name)} title={t("Xoá")} onClick={() => session.apply([{ t: "nameSet", name: n.name, scope: n.scope ?? undefined, formula: null }])}>
                 <Trash2 size={14} />
-              </button>
+              </Button>
             )}
           </div>
         ))}
       </div>
       {session.canWrite && (
         <>
-          <h3>Thêm tên</h3>
+          <h3>{t("Thêm tên")}</h3>
           <div className="field-row">
-            <input aria-label="Tên" placeholder="Tên (không dấu cách)" value={name} onChange={(e) => setName(e.target.value)} />
-            <input aria-label="Dải ô" value={formula} onChange={(e) => setFormula(e.target.value)} />
-            <button
-              type="button"
+            <input aria-label={t("Tên")} placeholder={t("Tên (không dấu cách)")} value={name} onChange={(e) => setName(e.target.value)} />
+            <input aria-label={t("Dải ô")} value={formula} onChange={(e) => setFormula(e.target.value)} />
+            <Button
+             
               className="btn primary"
               disabled={!ok}
               onClick={() => {
                 if (session.apply([{ t: "nameSet", name, formula: formula.trim().replace(/^=/, "") }])) setName("");
               }}
             >
-              Thêm
-            </button>
+              {t("Thêm")}
+            </Button>
           </div>
         </>
       )}
@@ -353,36 +355,36 @@ export function SortDialog({ ctx, onClose }: { ctx: EditorCtx; onClose: () => vo
     onClose();
   };
   return (
-    <Dialog title="Sắp xếp dải ô" onClose={onClose} footer={<Foot onClose={onClose} onOk={save} ok="Sắp xếp" disabled={!rect} />}>
+    <Dialog title={t("Sắp xếp dải ô")} onClose={onClose} footer={<Foot onClose={onClose} onOk={save} ok={t("Sắp xếp")} disabled={!rect} />}>
       <label className="field">
-        <span>Dải ô</span>
+        <span>{t("Dải ô")}</span>
         <input value={range} onChange={(e) => setRange(e.target.value)} className={rect ? "" : "bad"} />
       </label>
       <label className="check">
-        <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} /> Dữ liệu có hàng tiêu đề
+        <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} />{" "}{t("Dữ liệu có hàng tiêu đề")}
       </label>
       {keys.map((k, i) => (
         <div className="field-row" key={i}>
-          <select aria-label="Cột sắp xếp" value={k.col} onChange={(e) => setKeys(keys.map((x, j) => (j === i ? { ...x, col: Number(e.target.value) } : x)))}>
+          <select aria-label={t("Cột sắp xếp")} value={k.col} onChange={(e) => setKeys(keys.map((x, j) => (j === i ? { ...x, col: Number(e.target.value) } : x)))}>
             {cols.map((c) => (
               <option key={c} value={c}>
-                {heads[c - (rect?.c1 ?? 1)] ? `${heads[c - rect!.c1]} (cột ${colName(c)})` : `Cột ${colName(c)}`}
+                {heads[c - (rect?.c1 ?? 1)] ? t("{} (cột {})", heads[c - rect!.c1], colName(c)) : t("Cột {}", colName(c))}
               </option>
             ))}
           </select>
-          <select aria-label="Thứ tự" value={k.desc ? "d" : "a"} onChange={(e) => setKeys(keys.map((x, j) => (j === i ? { ...x, desc: e.target.value === "d" } : x)))}>
+          <select aria-label={t("Thứ tự")} value={k.desc ? "d" : "a"} onChange={(e) => setKeys(keys.map((x, j) => (j === i ? { ...x, desc: e.target.value === "d" } : x)))}>
             <option value="a">A → Z</option>
             <option value="d">Z → A</option>
           </select>
           {keys.length > 1 && (
-            <button type="button" className="icon-btn" aria-label="Bỏ cột sắp xếp" onClick={() => setKeys(keys.filter((_, j) => j !== i))}>
+            <Button variant="ghost" size="icon" className="icon-btn" aria-label={t("Bỏ cột sắp xếp")} onClick={() => setKeys(keys.filter((_, j) => j !== i))}>
               <Trash2 size={14} />
-            </button>
+            </Button>
           )}
         </div>
       ))}
       <button type="button" className="linklike" onClick={() => setKeys([...keys, { col: cols[0] ?? 1, desc: false }])}>
-        Thêm cột sắp xếp
+        {t("Thêm cột sắp xếp")}
       </button>
     </Dialog>
   );
@@ -391,33 +393,33 @@ export function SortDialog({ ctx, onClose }: { ctx: EditorCtx; onClose: () => vo
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const M = isMac ? "⌘" : "Ctrl";
 const SHORTCUTS: [string, string][] = [
-  [`${M}+Z / ${M}+Y`, "Hoàn tác / Làm lại"],
-  [`${M}+C / ${M}+X / ${M}+V`, "Sao chép / Cắt / Dán"],
-  [`${M}+Shift+V`, "Dán chỉ giá trị"],
-  [`${M}+B / I / U`, "Đậm / Nghiêng / Gạch chân"],
-  [`${M}+Shift+X`, "Gạch ngang"],
-  [`${M}+\\`, "Xoá định dạng"],
-  [`${M}+F / ${M}+H`, "Tìm / Tìm và thay thế"],
-  [`${M}+K`, "Chèn liên kết"],
-  [`${M}+Alt+M`, "Thêm nhận xét"],
-  [`${M}+A`, "Chọn tất cả"],
-  ["Shift+Space / " + M + "+Space", "Chọn hàng / Chọn cột"],
-  [`${M}+Mũi tên`, "Tới mép vùng dữ liệu"],
-  ["Shift+Mũi tên", "Mở rộng vùng chọn"],
-  ["Enter / F2", "Sửa ô"],
-  ["Alt+Enter", "Xuống dòng trong ô"],
-  [`${M}+Enter`, "Điền vùng chọn bằng nội dung đang nhập"],
-  [`${M}+D / ${M}+R`, "Điền xuống / Điền sang phải"],
-  [`${M}+;`, "Chèn ngày hôm nay"],
-  ["F4", "Đổi kiểu tham chiếu ($A$1) khi sửa công thức"],
-  ["Alt+↓", "Mở danh sách thả xuống"],
-  ["Delete", "Xoá nội dung"],
-  ["Esc", "Huỷ sửa ô"],
+  [`${M}+Z / ${M}+Y`, t("Hoàn tác / Làm lại")],
+  [`${M}+C / ${M}+X / ${M}+V`, t("Sao chép / Cắt / Dán")],
+  [`${M}+Shift+V`, t("Dán chỉ giá trị")],
+  [`${M}+B / I / U`, t("Đậm / Nghiêng / Gạch chân")],
+  [`${M}+Shift+X`, t("Gạch ngang")],
+  [`${M}+\\`, t("Xoá định dạng")],
+  [`${M}+F / ${M}+H`, t("Tìm / Tìm và thay thế")],
+  [`${M}+K`, t("Chèn liên kết")],
+  [`${M}+Alt+M`, t("Thêm nhận xét")],
+  [`${M}+A`, t("Chọn tất cả")],
+  ["Shift+Space / " + M + "+Space", t("Chọn hàng / Chọn cột")],
+  [t("{}+Mũi tên", M), t("Tới mép vùng dữ liệu")],
+  [t("Shift+Mũi tên"), t("Mở rộng vùng chọn")],
+  ["Enter / F2", t("Sửa ô")],
+  ["Alt+Enter", t("Xuống dòng trong ô")],
+  [`${M}+Enter`, t("Điền vùng chọn bằng nội dung đang nhập")],
+  [`${M}+D / ${M}+R`, t("Điền xuống / Điền sang phải")],
+  [`${M}+;`, t("Chèn ngày hôm nay")],
+  ["F4", t("Đổi kiểu tham chiếu ($A$1) khi sửa công thức")],
+  ["Alt+↓", t("Mở danh sách thả xuống")],
+  ["Delete", t("Xoá nội dung")],
+  ["Esc", t("Huỷ sửa ô")],
 ];
 
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   return (
-    <Dialog title="Phím tắt" onClose={onClose} width={520}>
+    <Dialog title={t("Phím tắt")} onClose={onClose} width={520}>
       <table className="shortcuts">
         <tbody>
           {SHORTCUTS.map(([k, d]) => (

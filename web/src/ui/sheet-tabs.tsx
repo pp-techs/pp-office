@@ -1,8 +1,10 @@
+import { Button } from "@/components/ui/button";
+import { t } from "../i18n";
 import { ChevronDown, Menu as MenuIcon, Plus } from "lucide-react";
 import { useState } from "react";
 import * as cmd from "../commands";
 import type { SheetInfo } from "../types";
-import { anchorOf, ColorGrid, keepFocus, MenuList, Popover, type Anchor, type MenuItem } from "./kit";
+import { anchorOf, ColorGrid, keepFocus, Menu, type Anchor, type MenuItem } from "./kit";
 import type { EditorCtx } from "./editor";
 
 export function SheetTabs({ ctx }: { ctx: EditorCtx }) {
@@ -26,11 +28,11 @@ export function SheetTabs({ ctx }: { ctx: EditorCtx }) {
   const items = (s: SheetInfo): MenuItem[] => {
     const pos = shown.findIndex((x) => x.id === s.id);
     return [
-      { label: "Xoá", danger: true, disabled: ro || shown.length <= 1, onClick: () => ui.confirm(`Xoá trang tính “${s.name}”? Thao tác này không hoàn tác được.`, () => session.apply([{ t: "deleteSheet", sheet: s.id }])) },
-      { label: "Nhân bản", disabled: ro, onClick: () => cmd.duplicateSheet(ctx, s.id) },
-      { label: "Đổi tên", disabled: ro, onClick: () => setRenaming(s.id) },
+      { label: t("Xoá"), danger: true, disabled: ro || shown.length <= 1, onClick: () => ui.confirm(t("Xoá trang tính “{}”? Thao tác này không hoàn tác được.", s.name), () => session.apply([{ t: "deleteSheet", sheet: s.id }])) },
+      { label: t("Nhân bản"), disabled: ro, onClick: () => cmd.duplicateSheet(ctx, s.id) },
+      { label: t("Đổi tên"), disabled: ro, onClick: () => setRenaming(s.id) },
       {
-        label: "Đổi màu",
+        label: t("Đổi màu"),
         disabled: ro,
         render: (close) => (
           <ColorGrid
@@ -43,20 +45,20 @@ export function SheetTabs({ ctx }: { ctx: EditorCtx }) {
         ),
       },
       "sep",
-      { label: "Ẩn trang tính", disabled: ro || shown.length <= 1, onClick: () => session.apply([{ t: "hideSheet", sheet: s.id, hidden: true }]) },
-      { label: "Di chuyển sang trái", disabled: ro || pos <= 0, onClick: () => session.apply([{ t: "moveSheet", sheet: s.id, to: shown[pos - 1].index }]) },
-      { label: "Di chuyển sang phải", disabled: ro || pos >= shown.length - 1, onClick: () => session.apply([{ t: "moveSheet", sheet: s.id, to: shown[pos + 1].index }]) },
+      { label: t("Ẩn trang tính"), disabled: ro || shown.length <= 1, onClick: () => session.apply([{ t: "hideSheet", sheet: s.id, hidden: true }]) },
+      { label: t("Di chuyển sang trái"), disabled: ro || pos <= 0, onClick: () => session.apply([{ t: "moveSheet", sheet: s.id, to: shown[pos - 1].index }]) },
+      { label: t("Di chuyển sang phải"), disabled: ro || pos >= shown.length - 1, onClick: () => session.apply([{ t: "moveSheet", sheet: s.id, to: shown[pos + 1].index }]) },
     ];
   };
 
   return (
     <div className="tabs">
-      <button type="button" className="icon-btn" title="Thêm trang tính" aria-label="Thêm trang tính" disabled={ro} onMouseDown={keepFocus} onClick={() => cmd.addSheet(ctx)}>
+      <Button variant="ghost" size="icon" className="icon-btn" title={t("Thêm trang tính")} aria-label={t("Thêm trang tính")} disabled={ro} onMouseDown={keepFocus} onClick={() => cmd.addSheet(ctx)}>
         <Plus size={18} />
-      </button>
-      <button type="button" className="icon-btn" title="Tất cả trang tính" aria-label="Tất cả trang tính" onMouseDown={keepFocus} onClick={(e) => setAll(anchorOf(e.currentTarget))}>
+      </Button>
+      <Button variant="ghost" size="icon" className="icon-btn" title={t("Tất cả trang tính")} aria-label={t("Tất cả trang tính")} onMouseDown={keepFocus} onClick={(e) => setAll(anchorOf(e.currentTarget))}>
         <MenuIcon size={16} />
-      </button>
+      </Button>
       <div className="tabs-list" role="tablist">
         {shown.map((s) => {
           const active = s.id === grid.sheet;
@@ -124,7 +126,7 @@ export function SheetTabs({ ctx }: { ctx: EditorCtx }) {
                 <button
                   type="button"
                   className="tab-more"
-                  aria-label={`Tuỳ chọn cho ${s.name}`}
+                  aria-label={t("Tuỳ chọn cho {}", s.name)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -139,16 +141,14 @@ export function SheetTabs({ ctx }: { ctx: EditorCtx }) {
         })}
       </div>
       {menu && (
-        <Popover anchor={menu.anchor} onClose={() => setMenu(null)}>
-          <MenuList items={items(menu.sheet)} onClose={() => setMenu(null)} />
-        </Popover>
+        <Menu anchor={menu.anchor} items={items(menu.sheet)} onClose={() => setMenu(null)} />
       )}
       {all && (
-        <Popover anchor={all} onClose={() => setAll(null)}>
-          <MenuList
+        <Menu
+          anchor={all}
             onClose={() => setAll(null)}
             items={sheets.map((s) => ({
-              label: s.hidden ? `${s.name} (đang ẩn)` : s.name,
+              label: s.hidden ? t("{} (đang ẩn)", s.name) : s.name,
               checked: s.id === grid.sheet,
               onClick: () => {
                 if (s.hidden) session.apply([{ t: "hideSheet", sheet: s.id, hidden: false }]);
@@ -156,8 +156,7 @@ export function SheetTabs({ ctx }: { ctx: EditorCtx }) {
                 grid.focus();
               },
             }))}
-          />
-        </Popover>
+        />
       )}
     </div>
   );

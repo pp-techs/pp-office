@@ -2,6 +2,7 @@
 // map so the server prints and exports with them (crates/text/src/lib.rs
 // `TextDoc::page`).
 
+import { t } from "../i18n";
 import type * as Y from "yjs";
 
 export interface PageSetup {
@@ -24,11 +25,11 @@ export const PAPER_MAX = 1000;
 export const MIN_TEXT = 20;
 
 export const PAPERS: { label: string; width: number; height: number }[] = [
-  { label: "A4 (21 × 29,7 cm)", width: 210, height: 297 },
-  { label: "A5 (14,8 × 21 cm)", width: 148, height: 210 },
-  { label: "A3 (29,7 × 42 cm)", width: 297, height: 420 },
-  { label: "Letter (21,6 × 27,9 cm)", width: 215.9, height: 279.4 },
-  { label: "Legal (21,6 × 35,6 cm)", width: 215.9, height: 355.6 },
+  { label: t("A4 (21 × 29,7 cm)"), width: 210, height: 297 },
+  { label: t("A5 (14,8 × 21 cm)"), width: 148, height: 210 },
+  { label: t("A3 (29,7 × 42 cm)"), width: 297, height: 420 },
+  { label: t("Letter (21,6 × 27,9 cm)"), width: 215.9, height: 279.4 },
+  { label: t("Legal (21,6 × 35,6 cm)"), width: 215.9, height: 355.6 },
 ];
 
 const KEYS = ["width", "height", "top", "right", "bottom", "left"] as const;

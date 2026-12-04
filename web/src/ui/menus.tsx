@@ -1,5 +1,6 @@
 // The menu bar and the right-click menus.
 
+import { t } from "../i18n";
 import { caps } from "../caps";
 import { importFile } from "./import-file";
 import {
@@ -61,9 +62,9 @@ function sortItems(ctx: EditorCtx): MenuItem[] {
     cmd.sortRange(ctx, rect, [{ col: grid.sel.ac, desc }]);
   };
   return [
-    { label: "Sắp xếp dải ô A → Z", icon: <ArrowDownAZ size={15} />, onClick: () => run(false) },
-    { label: "Sắp xếp dải ô Z → A", icon: <ArrowUpZA size={15} />, onClick: () => run(true) },
-    { label: "Sắp xếp nâng cao…", onClick: () => ctx.ui.dialog({ kind: "sort" }) },
+    { label: t("Sắp xếp dải ô A → Z"), icon: <ArrowDownAZ size={15} />, onClick: () => run(false) },
+    { label: t("Sắp xếp dải ô Z → A"), icon: <ArrowUpZA size={15} />, onClick: () => run(true) },
+    { label: t("Sắp xếp nâng cao…"), onClick: () => ctx.ui.dialog({ kind: "sort" }) },
   ];
 }
 
@@ -82,7 +83,7 @@ export function menuBar(ctx: EditorCtx): { label: string; items: MenuItem[] }[] 
     ...(caps.admin
       ? ([
         {
-          label: "Bảng tính mới",
+          label: t("Bảng tính mới"),
           icon: <FilePlus size={15} />,
           onClick: async () => {
             try {
@@ -93,9 +94,9 @@ export function menuBar(ctx: EditorCtx): { label: string; items: MenuItem[] }[] 
             }
           },
         },
-        { label: "Nhập tệp .xlsx hoặc .docx…", icon: <Upload size={15} />, onClick: () => importFile(ui.open, ui.notice) },
+        { label: t("Nhập tệp .xlsx hoặc .docx…"), icon: <Upload size={15} />, onClick: () => importFile(ui.open, ui.notice) },
         {
-          label: "Tạo bản sao",
+          label: t("Tạo bản sao"),
           icon: <Copy size={15} />,
           onClick: async () => {
             try {
@@ -112,155 +113,155 @@ export function menuBar(ctx: EditorCtx): { label: string; items: MenuItem[] }[] 
     ...(caps.download
       ? ([
         {
-          label: "Tải xuống",
+          label: t("Tải xuống"),
           icon: <Download size={15} />,
           children: [
-            { label: "Microsoft Excel (.xlsx)", onClick: () => download(exportUrl(session, "xlsx")) },
-            { label: "CSV (trang tính hiện tại)", onClick: () => download(exportUrl(session, "csv", grid.sheet)) },
+            { label: t("Microsoft Excel (.xlsx)"), onClick: () => download(exportUrl(session, "xlsx")) },
+            { label: t("CSV (trang tính hiện tại)"), onClick: () => download(exportUrl(session, "csv", grid.sheet)) },
           ],
         },
         "sep",
         ] as MenuItem[])
       : []),
-    { label: "Lịch sử phiên bản", icon: <History size={15} />, disabled: session.frozen, onClick: () => ui.panel("history") },
-    { label: "Đặt tên phiên bản hiện tại…", disabled: ro, onClick: () => ui.dialog({ kind: "nameVersion" }) },
-    ...(caps.admin ? (["sep", { label: "Về danh sách bảng tính", icon: <House size={15} />, onClick: ui.home }] as MenuItem[]) : []),
+    { label: t("Lịch sử phiên bản"), icon: <History size={15} />, disabled: session.frozen, onClick: () => ui.panel("history") },
+    { label: t("Đặt tên phiên bản hiện tại…"), disabled: ro, onClick: () => ui.dialog({ kind: "nameVersion" }) },
+    ...(caps.admin ? (["sep", { label: t("Về danh sách bảng tính"), icon: <House size={15} />, onClick: ui.home }] as MenuItem[]) : []),
   ];
 
   const edit: MenuItem[] = [
-    { label: "Hoàn tác", icon: <Undo2 size={15} />, hint: `${K}Z`, disabled: ro || !session.wb.canUndo(), onClick: () => session.undo() },
-    { label: "Làm lại", icon: <Redo2 size={15} />, hint: `${K}Y`, disabled: ro || !session.wb.canRedo(), onClick: () => session.redo() },
+    { label: t("Hoàn tác"), icon: <Undo2 size={15} />, hint: `${K}Z`, disabled: ro || !session.wb.canUndo(), onClick: () => session.undo() },
+    { label: t("Làm lại"), icon: <Redo2 size={15} />, hint: `${K}Y`, disabled: ro || !session.wb.canRedo(), onClick: () => session.redo() },
     "sep",
-    { label: "Cắt", icon: <Scissors size={15} />, hint: `${K}X`, disabled: ro, onClick: () => ui.copy(true) },
-    { label: "Sao chép", icon: <Copy size={15} />, hint: `${K}C`, onClick: () => ui.copy(false) },
-    { label: "Dán", icon: <ClipboardPaste size={15} />, hint: `${K}V`, disabled: ro, onClick: () => void ui.paste(false) },
-    { label: "Dán chỉ giá trị", hint: `${K}${isMac ? "⇧" : "Shift+"}V`, disabled: ro, onClick: () => void ui.paste(true) },
+    { label: t("Cắt"), icon: <Scissors size={15} />, hint: `${K}X`, disabled: ro, onClick: () => ui.copy(true) },
+    { label: t("Sao chép"), icon: <Copy size={15} />, hint: `${K}C`, onClick: () => ui.copy(false) },
+    { label: t("Dán"), icon: <ClipboardPaste size={15} />, hint: `${K}V`, disabled: ro, onClick: () => void ui.paste(false) },
+    { label: t("Dán chỉ giá trị"), hint: `${K}${isMac ? "⇧" : "Shift+"}V`, disabled: ro, onClick: () => void ui.paste(true) },
     "sep",
-    { label: "Tìm và thay thế", icon: <Search size={15} />, hint: `${K}H`, onClick: () => ui.find(true) },
+    { label: t("Tìm và thay thế"), icon: <Search size={15} />, hint: `${K}H`, onClick: () => ui.find(true) },
     "sep",
     {
-      label: "Xoá",
+      label: t("Xoá"),
       icon: <Trash2 size={15} />,
       disabled: ro,
       children: [
-        { label: "Giá trị", hint: "Delete", onClick: () => grid.clear("contents") },
-        { label: "Định dạng", hint: `${K}\\`, onClick: () => grid.clear("formats") },
-        { label: "Tất cả", onClick: () => grid.clear("all") },
+        { label: t("Giá trị"), hint: t("Delete"), onClick: () => grid.clear("contents") },
+        { label: t("Định dạng"), hint: `${K}\\`, onClick: () => grid.clear("formats") },
+        { label: t("Tất cả"), onClick: () => grid.clear("all") },
       ],
     },
-    { label: rows > 1 ? `Xoá hàng ${p.r1}–${p.r2}` : `Xoá hàng ${p.r1}`, disabled: ro || p.r2 === MAX_ROW, onClick: () => cmd.deleteRows(ctx) },
-    { label: cols > 1 ? `Xoá ${cols} cột` : "Xoá cột", disabled: ro || p.c2 === MAX_COL, onClick: () => cmd.deleteCols(ctx) },
+    { label: rows > 1 ? t("Xoá hàng {}–{}", p.r1, p.r2) : t("Xoá hàng {}", p.r1), disabled: ro || p.r2 === MAX_ROW, onClick: () => cmd.deleteRows(ctx) },
+    { label: cols > 1 ? t("Xoá {} cột", cols) : t("Xoá cột"), disabled: ro || p.c2 === MAX_COL, onClick: () => cmd.deleteCols(ctx) },
   ];
 
   const view: MenuItem[] = [
     {
-      label: "Cố định",
+      label: t("Cố định"),
       children: [
-        { label: "Không cố định hàng", checked: layout?.frozenRows === 0, onClick: () => cmd.freeze(ctx, 0, null) },
-        { label: "1 hàng", checked: layout?.frozenRows === 1, onClick: () => cmd.freeze(ctx, 1, null) },
-        { label: "2 hàng", checked: layout?.frozenRows === 2, onClick: () => cmd.freeze(ctx, 2, null) },
-        { label: `Đến hàng ${grid.sel.ar}`, onClick: () => cmd.freeze(ctx, grid.sel.ar, null) },
+        { label: t("Không cố định hàng"), checked: layout?.frozenRows === 0, onClick: () => cmd.freeze(ctx, 0, null) },
+        { label: t("1 hàng"), checked: layout?.frozenRows === 1, onClick: () => cmd.freeze(ctx, 1, null) },
+        { label: t("2 hàng"), checked: layout?.frozenRows === 2, onClick: () => cmd.freeze(ctx, 2, null) },
+        { label: t("Đến hàng {}", grid.sel.ar), onClick: () => cmd.freeze(ctx, grid.sel.ar, null) },
         "sep",
-        { label: "Không cố định cột", checked: layout?.frozenCols === 0, onClick: () => cmd.freeze(ctx, null, 0) },
-        { label: "1 cột", checked: layout?.frozenCols === 1, onClick: () => cmd.freeze(ctx, null, 1) },
-        { label: "2 cột", checked: layout?.frozenCols === 2, onClick: () => cmd.freeze(ctx, null, 2) },
-        { label: `Đến cột ${colName(grid.sel.ac)}`, onClick: () => cmd.freeze(ctx, null, grid.sel.ac) },
+        { label: t("Không cố định cột"), checked: layout?.frozenCols === 0, onClick: () => cmd.freeze(ctx, null, 0) },
+        { label: t("1 cột"), checked: layout?.frozenCols === 1, onClick: () => cmd.freeze(ctx, null, 1) },
+        { label: t("2 cột"), checked: layout?.frozenCols === 2, onClick: () => cmd.freeze(ctx, null, 2) },
+        { label: t("Đến cột {}", colName(grid.sel.ac)), onClick: () => cmd.freeze(ctx, null, grid.sel.ac) },
       ],
     },
-    { label: "Đường lưới", checked: layout?.gridlines ?? true, disabled: ro, onClick: () => session.apply([{ t: "gridlines", sheet: grid.sheet, show: !(layout?.gridlines ?? true) }]) },
+    { label: t("Đường lưới"), checked: layout?.gridlines ?? true, disabled: ro, onClick: () => session.apply([{ t: "gridlines", sheet: grid.sheet, show: !(layout?.gridlines ?? true) }]) },
     "sep",
-    { label: "Thu phóng", children: ZOOMS.map((z) => ({ label: `${z}%`, checked: Math.round(grid.zoom * 100) === z, onClick: () => ui.zoom(z / 100) })) },
+    { label: t("Thu phóng"), children: ZOOMS.map((z) => ({ label: `${z}%`, checked: Math.round(grid.zoom * 100) === z, onClick: () => ui.zoom(z / 100) })) },
   ];
 
   const insert: MenuItem[] = [
-    { label: rows > 1 ? `${rows} hàng phía trên` : "Hàng phía trên", disabled: ro || rows > 1000, onClick: () => cmd.insertRows(ctx, "above") },
-    { label: rows > 1 ? `${rows} hàng phía dưới` : "Hàng phía dưới", disabled: ro || rows > 1000, onClick: () => cmd.insertRows(ctx, "below") },
-    { label: cols > 1 ? `${cols} cột bên trái` : "Cột bên trái", disabled: ro || cols > 500, onClick: () => cmd.insertCols(ctx, "left") },
-    { label: cols > 1 ? `${cols} cột bên phải` : "Cột bên phải", disabled: ro || cols > 500, onClick: () => cmd.insertCols(ctx, "right") },
-    { label: "Trang tính mới", disabled: ro, onClick: () => cmd.addSheet(ctx) },
+    { label: rows > 1 ? t("{} hàng phía trên", rows) : t("Hàng phía trên"), disabled: ro || rows > 1000, onClick: () => cmd.insertRows(ctx, "above") },
+    { label: rows > 1 ? t("{} hàng phía dưới", rows) : t("Hàng phía dưới"), disabled: ro || rows > 1000, onClick: () => cmd.insertRows(ctx, "below") },
+    { label: cols > 1 ? t("{} cột bên trái", cols) : t("Cột bên trái"), disabled: ro || cols > 500, onClick: () => cmd.insertCols(ctx, "left") },
+    { label: cols > 1 ? t("{} cột bên phải", cols) : t("Cột bên phải"), disabled: ro || cols > 500, onClick: () => cmd.insertCols(ctx, "right") },
+    { label: t("Trang tính mới"), disabled: ro, onClick: () => cmd.addSheet(ctx) },
     "sep",
-    { label: "Biểu đồ", icon: <ChartColumn size={15} />, disabled: ro, onClick: () => ui.dialog({ kind: "chart" }) },
-    { label: "Hình ảnh…", icon: <ImageIcon size={15} />, disabled: ro, onClick: () => ui.insertImage() },
-    { label: "Liên kết", icon: <Link size={15} />, hint: `${K}K`, disabled: ro, onClick: () => ui.dialog({ kind: "link" }) },
-    { label: "Nhận xét", icon: <MessageSquarePlus size={15} />, disabled: !session.canComment, onClick: () => ui.comment() },
+    { label: t("Biểu đồ"), icon: <ChartColumn size={15} />, disabled: ro, onClick: () => ui.dialog({ kind: "chart" }) },
+    { label: t("Hình ảnh…"), icon: <ImageIcon size={15} />, disabled: ro, onClick: () => ui.insertImage() },
+    { label: t("Liên kết"), icon: <Link size={15} />, hint: `${K}K`, disabled: ro, onClick: () => ui.dialog({ kind: "link" }) },
+    { label: t("Nhận xét"), icon: <MessageSquarePlus size={15} />, disabled: !session.canComment, onClick: () => ui.comment() },
     "sep",
-    { label: "Hộp kiểm", icon: <ListChecks size={15} />, disabled: ro, onClick: () => insertCheckboxes(ctx) },
-    { label: "Danh sách thả xuống…", disabled: ro, onClick: () => ui.dialog({ kind: "validation" }) },
-    { label: "Hàm", children: FUNCTIONS.map((f) => ({ label: f, onClick: () => ui.formula(f) })) },
+    { label: t("Hộp kiểm"), icon: <ListChecks size={15} />, disabled: ro, onClick: () => insertCheckboxes(ctx) },
+    { label: t("Danh sách thả xuống…"), disabled: ro, onClick: () => ui.dialog({ kind: "validation" }) },
+    { label: t("Hàm"), children: FUNCTIONS.map((f) => ({ label: f, onClick: () => ui.formula(f) })) },
   ];
 
   const format: MenuItem[] = [
     {
-      label: "Số",
+      label: t("Số"),
       disabled: ro,
       children: [
         ...cmd.NUMBER_FORMATS.map((f): MenuItem => ({ label: f.label, hint: f.sample, checked: (cell.numFmt ?? "general").toLowerCase() === f.fmt.toLowerCase(), onClick: () => cmd.setStyle(ctx, "num_fmt", f.fmt) })),
         "sep",
-        { label: "Tuỳ chỉnh…", onClick: () => ui.dialog({ kind: "numfmt" }) },
+        { label: t("Tuỳ chỉnh…"), onClick: () => ui.dialog({ kind: "numfmt" }) },
       ],
     },
     {
-      label: "Văn bản",
+      label: t("Văn bản"),
       disabled: ro,
       children: [
-        { label: "Đậm", hint: `${K}B`, checked: !!st.b, onClick: () => cmd.toggle(ctx, "b") },
-        { label: "Nghiêng", hint: `${K}I`, checked: !!st.i, onClick: () => cmd.toggle(ctx, "i") },
-        { label: "Gạch chân", hint: `${K}U`, checked: !!st.u, onClick: () => cmd.toggle(ctx, "u") },
-        { label: "Gạch ngang", checked: !!st.st, onClick: () => cmd.toggle(ctx, "st") },
+        { label: t("Đậm"), hint: `${K}B`, checked: !!st.b, onClick: () => cmd.toggle(ctx, "b") },
+        { label: t("Nghiêng"), hint: `${K}I`, checked: !!st.i, onClick: () => cmd.toggle(ctx, "i") },
+        { label: t("Gạch chân"), hint: `${K}U`, checked: !!st.u, onClick: () => cmd.toggle(ctx, "u") },
+        { label: t("Gạch ngang"), checked: !!st.st, onClick: () => cmd.toggle(ctx, "st") },
       ],
     },
     {
-      label: "Căn chỉnh",
+      label: t("Căn chỉnh"),
       disabled: ro,
       children: [
-        { label: "Trái", checked: st.ha === "l", onClick: () => cmd.setStyle(ctx, "alignment.horizontal", "left") },
-        { label: "Giữa", checked: st.ha === "c", onClick: () => cmd.setStyle(ctx, "alignment.horizontal", "center") },
-        { label: "Phải", checked: st.ha === "r", onClick: () => cmd.setStyle(ctx, "alignment.horizontal", "right") },
+        { label: t("Trái"), checked: st.ha === "l", onClick: () => cmd.setStyle(ctx, "alignment.horizontal", "left") },
+        { label: t("Giữa"), checked: st.ha === "c", onClick: () => cmd.setStyle(ctx, "alignment.horizontal", "center") },
+        { label: t("Phải"), checked: st.ha === "r", onClick: () => cmd.setStyle(ctx, "alignment.horizontal", "right") },
         "sep",
-        { label: "Trên", checked: st.va === "t", onClick: () => cmd.setStyle(ctx, "alignment.vertical", "top") },
-        { label: "Giữa (dọc)", checked: st.va === "m", onClick: () => cmd.setStyle(ctx, "alignment.vertical", "center") },
-        { label: "Dưới", checked: !st.va, onClick: () => cmd.setStyle(ctx, "alignment.vertical", "bottom") },
+        { label: t("Trên"), checked: st.va === "t", onClick: () => cmd.setStyle(ctx, "alignment.vertical", "top") },
+        { label: t("Giữa (dọc)"), checked: st.va === "m", onClick: () => cmd.setStyle(ctx, "alignment.vertical", "center") },
+        { label: t("Dưới"), checked: !st.va, onClick: () => cmd.setStyle(ctx, "alignment.vertical", "bottom") },
       ],
     },
-    { label: "Xuống dòng tự động", checked: !!st.wr, disabled: ro, onClick: () => ui.wrap(!st.wr) },
+    { label: t("Xuống dòng tự động"), checked: !!st.wr, disabled: ro, onClick: () => ui.wrap(!st.wr) },
     {
-      label: "Gộp ô",
+      label: t("Gộp ô"),
       disabled: ro,
       children: [
-        { label: "Gộp tất cả", onClick: () => cmd.merge(ctx, "all") },
-        { label: "Gộp theo hàng", onClick: () => cmd.merge(ctx, "across") },
-        { label: "Gộp theo cột", onClick: () => cmd.merge(ctx, "down") },
-        { label: "Huỷ gộp", onClick: () => cmd.merge(ctx, "unmerge") },
+        { label: t("Gộp tất cả"), onClick: () => cmd.merge(ctx, "all") },
+        { label: t("Gộp theo hàng"), onClick: () => cmd.merge(ctx, "across") },
+        { label: t("Gộp theo cột"), onClick: () => cmd.merge(ctx, "down") },
+        { label: t("Huỷ gộp"), onClick: () => cmd.merge(ctx, "unmerge") },
       ],
     },
     "sep",
-    { label: "Định dạng có điều kiện", icon: <Palette size={15} />, disabled: ro, onClick: () => ui.panel("cf") },
+    { label: t("Định dạng có điều kiện"), icon: <Palette size={15} />, disabled: ro, onClick: () => ui.panel("cf") },
     "sep",
-    { label: "Xoá định dạng", hint: `${K}\\`, disabled: ro, onClick: () => grid.clear("formats") },
+    { label: t("Xoá định dạng"), hint: `${K}\\`, disabled: ro, onClick: () => grid.clear("formats") },
   ];
 
   const data: MenuItem[] = [
     ...sortItems(ctx).map((i) => (i === "sep" ? i : { ...i, disabled: ro })),
     "sep",
-    { label: filter ? "Xoá bộ lọc" : "Tạo bộ lọc", icon: <ListFilter size={15} />, disabled: ro, onClick: () => cmd.toggleFilter(ctx) },
+    { label: filter ? t("Xoá bộ lọc") : t("Tạo bộ lọc"), icon: <ListFilter size={15} />, disabled: ro, onClick: () => cmd.toggleFilter(ctx) },
     "sep",
-    { label: "Xác thực dữ liệu…", icon: <ListChecks size={15} />, disabled: ro, onClick: () => ui.dialog({ kind: "validation" }) },
-    { label: "Dải ô được đặt tên…", icon: <Tag size={15} />, onClick: () => ui.dialog({ kind: "names" }) },
+    { label: t("Xác thực dữ liệu…"), icon: <ListChecks size={15} />, disabled: ro, onClick: () => ui.dialog({ kind: "validation" }) },
+    { label: t("Dải ô được đặt tên…"), icon: <Tag size={15} />, onClick: () => ui.dialog({ kind: "names" }) },
     "sep",
-    { label: "Xoá các hàng trùng lặp", disabled: ro, onClick: () => removeDuplicates(ctx) },
-    { label: "Cắt khoảng trắng thừa", disabled: ro, onClick: () => trimWhitespace(ctx) },
+    { label: t("Xoá các hàng trùng lặp"), disabled: ro, onClick: () => removeDuplicates(ctx) },
+    { label: t("Cắt khoảng trắng thừa"), disabled: ro, onClick: () => trimWhitespace(ctx) },
   ];
 
-  const help: MenuItem[] = [{ label: "Phím tắt", icon: <Keyboard size={15} />, hint: `${K}/`, onClick: () => ui.dialog({ kind: "shortcuts" }) }];
+  const help: MenuItem[] = [{ label: t("Phím tắt"), icon: <Keyboard size={15} />, hint: `${K}/`, onClick: () => ui.dialog({ kind: "shortcuts" }) }];
 
   return [
-    { label: "Tệp", items: file },
-    { label: "Chỉnh sửa", items: edit },
-    { label: "Xem", items: view },
-    { label: "Chèn", items: insert },
-    { label: "Định dạng", items: format },
-    { label: "Dữ liệu", items: data },
-    { label: "Trợ giúp", items: help },
+    { label: t("Tệp"), items: file },
+    { label: t("Chỉnh sửa"), items: edit },
+    { label: t("Xem"), items: view },
+    { label: t("Chèn"), items: insert },
+    { label: t("Định dạng"), items: format },
+    { label: t("Dữ liệu"), items: data },
+    { label: t("Trợ giúp"), items: help },
   ];
 }
 
@@ -271,65 +272,65 @@ export function contextItems(ctx: EditorCtx, kind: "cell" | "row" | "col"): Menu
   const rows = p.r2 - p.r1 + 1;
   const cols = p.c2 - p.c1 + 1;
   const clip: MenuItem[] = [
-    { label: "Cắt", icon: <Scissors size={15} />, hint: `${K}X`, disabled: ro, onClick: () => ui.copy(true) },
-    { label: "Sao chép", icon: <Copy size={15} />, hint: `${K}C`, onClick: () => ui.copy(false) },
-    { label: "Dán", icon: <ClipboardPaste size={15} />, hint: `${K}V`, disabled: ro, onClick: () => void ui.paste(false) },
-    { label: "Dán chỉ giá trị", disabled: ro, onClick: () => void ui.paste(true) },
+    { label: t("Cắt"), icon: <Scissors size={15} />, hint: `${K}X`, disabled: ro, onClick: () => ui.copy(true) },
+    { label: t("Sao chép"), icon: <Copy size={15} />, hint: `${K}C`, onClick: () => ui.copy(false) },
+    { label: t("Dán"), icon: <ClipboardPaste size={15} />, hint: `${K}V`, disabled: ro, onClick: () => void ui.paste(false) },
+    { label: t("Dán chỉ giá trị"), disabled: ro, onClick: () => void ui.paste(true) },
   ];
   if (kind === "row") {
     return [
       ...clip,
       "sep",
-      { label: rows > 1 ? `Chèn ${rows} hàng phía trên` : "Chèn 1 hàng phía trên", disabled: ro || rows > 1000, onClick: () => cmd.insertRows(ctx, "above") },
-      { label: rows > 1 ? `Chèn ${rows} hàng phía dưới` : "Chèn 1 hàng phía dưới", disabled: ro || rows > 1000, onClick: () => cmd.insertRows(ctx, "below") },
-      { label: rows > 1 ? `Xoá hàng ${p.r1}–${p.r2}` : "Xoá hàng", danger: true, disabled: ro, onClick: () => cmd.deleteRows(ctx) },
-      { label: "Xoá nội dung hàng", disabled: ro, onClick: () => grid.clear("contents") },
+      { label: rows > 1 ? t("Chèn {} hàng phía trên", rows) : t("Chèn 1 hàng phía trên"), disabled: ro || rows > 1000, onClick: () => cmd.insertRows(ctx, "above") },
+      { label: rows > 1 ? t("Chèn {} hàng phía dưới", rows) : t("Chèn 1 hàng phía dưới"), disabled: ro || rows > 1000, onClick: () => cmd.insertRows(ctx, "below") },
+      { label: rows > 1 ? t("Xoá hàng {}–{}", p.r1, p.r2) : t("Xoá hàng"), danger: true, disabled: ro, onClick: () => cmd.deleteRows(ctx) },
+      { label: t("Xoá nội dung hàng"), disabled: ro, onClick: () => grid.clear("contents") },
       "sep",
-      { label: rows > 1 ? "Ẩn các hàng" : "Ẩn hàng", icon: <EyeOff size={15} />, disabled: ro, onClick: () => cmd.hideRows(ctx, true) },
-      { label: "Hiện hàng bị ẩn", icon: <Eye size={15} />, disabled: ro || !cmd.hasHidden(ctx, "rows"), onClick: () => cmd.hideRows(ctx, false) },
-      { label: "Đổi chiều cao hàng…", disabled: ro, onClick: () => ui.dialog({ kind: "rowHeight" }) },
-      { label: "Vừa với nội dung", disabled: ro, onClick: () => grid.autoFit("row", [[p.r1, Math.min(p.r2, p.r1 + 5000)]]) },
+      { label: rows > 1 ? t("Ẩn các hàng") : t("Ẩn hàng"), icon: <EyeOff size={15} />, disabled: ro, onClick: () => cmd.hideRows(ctx, true) },
+      { label: t("Hiện hàng bị ẩn"), icon: <Eye size={15} />, disabled: ro || !cmd.hasHidden(ctx, "rows"), onClick: () => cmd.hideRows(ctx, false) },
+      { label: t("Đổi chiều cao hàng…"), disabled: ro, onClick: () => ui.dialog({ kind: "rowHeight" }) },
+      { label: t("Vừa với nội dung"), disabled: ro, onClick: () => grid.autoFit("row", [[p.r1, Math.min(p.r2, p.r1 + 5000)]]) },
       "sep",
-      { label: `Cố định đến hàng ${p.r2}`, disabled: ro, onClick: () => cmd.freeze(ctx, p.r2, null) },
+      { label: t("Cố định đến hàng {}", p.r2), disabled: ro, onClick: () => cmd.freeze(ctx, p.r2, null) },
     ];
   }
   if (kind === "col") {
     return [
       ...clip,
       "sep",
-      { label: cols > 1 ? `Chèn ${cols} cột bên trái` : "Chèn 1 cột bên trái", disabled: ro || cols > 500, onClick: () => cmd.insertCols(ctx, "left") },
-      { label: cols > 1 ? `Chèn ${cols} cột bên phải` : "Chèn 1 cột bên phải", disabled: ro || cols > 500, onClick: () => cmd.insertCols(ctx, "right") },
-      { label: cols > 1 ? "Xoá các cột" : "Xoá cột", danger: true, disabled: ro, onClick: () => cmd.deleteCols(ctx) },
-      { label: "Xoá nội dung cột", disabled: ro, onClick: () => grid.clear("contents") },
+      { label: cols > 1 ? t("Chèn {} cột bên trái", cols) : t("Chèn 1 cột bên trái"), disabled: ro || cols > 500, onClick: () => cmd.insertCols(ctx, "left") },
+      { label: cols > 1 ? t("Chèn {} cột bên phải", cols) : t("Chèn 1 cột bên phải"), disabled: ro || cols > 500, onClick: () => cmd.insertCols(ctx, "right") },
+      { label: cols > 1 ? t("Xoá các cột") : t("Xoá cột"), danger: true, disabled: ro, onClick: () => cmd.deleteCols(ctx) },
+      { label: t("Xoá nội dung cột"), disabled: ro, onClick: () => grid.clear("contents") },
       "sep",
-      { label: cols > 1 ? "Ẩn các cột" : "Ẩn cột", icon: <EyeOff size={15} />, disabled: ro, onClick: () => cmd.hideCols(ctx, true) },
-      { label: "Hiện cột bị ẩn", icon: <Eye size={15} />, disabled: ro || !cmd.hasHidden(ctx, "cols"), onClick: () => cmd.hideCols(ctx, false) },
-      { label: "Đổi chiều rộng cột…", disabled: ro, onClick: () => ui.dialog({ kind: "colWidth" }) },
-      { label: "Vừa với nội dung", disabled: ro, onClick: () => grid.autoFit("col", [[p.c1, p.c2]]) },
+      { label: cols > 1 ? t("Ẩn các cột") : t("Ẩn cột"), icon: <EyeOff size={15} />, disabled: ro, onClick: () => cmd.hideCols(ctx, true) },
+      { label: t("Hiện cột bị ẩn"), icon: <Eye size={15} />, disabled: ro || !cmd.hasHidden(ctx, "cols"), onClick: () => cmd.hideCols(ctx, false) },
+      { label: t("Đổi chiều rộng cột…"), disabled: ro, onClick: () => ui.dialog({ kind: "colWidth" }) },
+      { label: t("Vừa với nội dung"), disabled: ro, onClick: () => grid.autoFit("col", [[p.c1, p.c2]]) },
       "sep",
       ...sortItems(ctx)
         .slice(0, 2)
         .map((i) => (i === "sep" ? i : { ...i, disabled: ro })),
-      { label: `Cố định đến cột ${colName(p.c2)}`, disabled: ro, onClick: () => cmd.freeze(ctx, null, p.c2) },
+      { label: t("Cố định đến cột {}", colName(p.c2)), disabled: ro, onClick: () => cmd.freeze(ctx, null, p.c2) },
     ];
   }
   return [
     ...clip,
     "sep",
-    { label: rows > 1 ? `Chèn ${rows} hàng phía trên` : "Chèn hàng phía trên", disabled: ro || rows > 1000, onClick: () => cmd.insertRows(ctx, "above") },
-    { label: cols > 1 ? `Chèn ${cols} cột bên trái` : "Chèn cột bên trái", disabled: ro || cols > 500, onClick: () => cmd.insertCols(ctx, "left") },
-    { label: rows > 1 ? `Xoá hàng ${p.r1}–${p.r2}` : "Xoá hàng", disabled: ro || rows > 100000, onClick: () => cmd.deleteRows(ctx) },
-    { label: cols > 1 ? "Xoá các cột" : "Xoá cột", disabled: ro || cols > 5000, onClick: () => cmd.deleteCols(ctx) },
-    { label: "Xoá nội dung", hint: "Delete", disabled: ro, onClick: () => grid.clear("contents") },
+    { label: rows > 1 ? t("Chèn {} hàng phía trên", rows) : t("Chèn hàng phía trên"), disabled: ro || rows > 1000, onClick: () => cmd.insertRows(ctx, "above") },
+    { label: cols > 1 ? t("Chèn {} cột bên trái", cols) : t("Chèn cột bên trái"), disabled: ro || cols > 500, onClick: () => cmd.insertCols(ctx, "left") },
+    { label: rows > 1 ? t("Xoá hàng {}–{}", p.r1, p.r2) : t("Xoá hàng"), disabled: ro || rows > 100000, onClick: () => cmd.deleteRows(ctx) },
+    { label: cols > 1 ? t("Xoá các cột") : t("Xoá cột"), disabled: ro || cols > 5000, onClick: () => cmd.deleteCols(ctx) },
+    { label: t("Xoá nội dung"), hint: t("Delete"), disabled: ro, onClick: () => grid.clear("contents") },
     "sep",
     ...sortItems(ctx)
       .slice(0, 2)
       .map((i) => (i === "sep" ? i : { ...i, disabled: ro })),
     "sep",
-    { label: "Chèn liên kết", icon: <Link size={15} />, hint: `${K}K`, disabled: ro, onClick: () => ui.dialog({ kind: "link" }) },
-    { label: "Nhận xét", icon: <MessageSquarePlus size={15} />, disabled: !session.canComment, onClick: () => ui.comment() },
-    { label: "Xác thực dữ liệu…", disabled: ro, onClick: () => ui.dialog({ kind: "validation" }) },
-    { label: "Định dạng có điều kiện", disabled: ro, onClick: () => ui.panel("cf") },
+    { label: t("Chèn liên kết"), icon: <Link size={15} />, hint: `${K}K`, disabled: ro, onClick: () => ui.dialog({ kind: "link" }) },
+    { label: t("Nhận xét"), icon: <MessageSquarePlus size={15} />, disabled: !session.canComment, onClick: () => ui.comment() },
+    { label: t("Xác thực dữ liệu…"), disabled: ro, onClick: () => ui.dialog({ kind: "validation" }) },
+    { label: t("Định dạng có điều kiện"), disabled: ro, onClick: () => ui.panel("cf") },
   ];
 }
 
@@ -359,7 +360,7 @@ function removeDuplicates(ctx: EditorCtx) {
     else seen.add(key);
   }
   if (drop.length === 0) {
-    ui.notice("Không có hàng trùng lặp.");
+    ui.notice(t("Không có hàng trùng lặp."));
     return;
   }
   // From the bottom up, so the rows still to remove keep their numbers.
@@ -370,7 +371,7 @@ function removeDuplicates(ctx: EditorCtx) {
     ops.push({ t: "deleteRows", sheet: grid.sheet, at: drop[j], n: i - j + 1 });
     i = j - 1;
   }
-  if (session.apply(ops)) ui.notice(`Đã xoá ${drop.length} hàng trùng lặp.`);
+  if (session.apply(ops)) ui.notice(t("Đã xoá {} hàng trùng lặp.", drop.length));
 }
 
 function trimWhitespace(ctx: EditorCtx) {
@@ -387,8 +388,8 @@ function trimWhitespace(ctx: EditorCtx) {
     );
   }
   if (cells.length === 0) {
-    ui.notice("Không có ô nào cần cắt khoảng trắng.");
+    ui.notice(t("Không có ô nào cần cắt khoảng trắng."));
     return;
   }
-  if (session.apply([{ t: "input", sheet: grid.sheet, cells }])) ui.notice(`Đã cắt khoảng trắng ở ${cells.length} ô.`);
+  if (session.apply([{ t: "input", sheet: grid.sheet, cells }])) ui.notice(t("Đã cắt khoảng trắng ở {} ô.", cells.length));
 }

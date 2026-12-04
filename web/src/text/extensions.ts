@@ -2,6 +2,7 @@
 // what the server reads and writes (crates/text/src/yjs.rs): change them on
 // both sides together.
 
+import { t } from "../i18n";
 import { Mark, mergeAttributes } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
@@ -129,7 +130,7 @@ export function extensions(session: TextSession, user: { name: string; color: st
     DocTableCell,
     assetImage(session.id),
     CommentMark,
-    ...(body ? [Placeholder.configure({ placeholder: "Bắt đầu soạn thảo…" }), CharacterCount] : []),
+    ...(body ? [Placeholder.configure({ placeholder: t("Bắt đầu soạn thảo…") }), CharacterCount] : []),
     Collaboration.configure({ document: session.doc, field: part ?? FIELD }),
     ...(session.frozen || !body ? [] : [CollaborationCaret.configure({ provider: { awareness: session.awareness }, user })]),
   ];

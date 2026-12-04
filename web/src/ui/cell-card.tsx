@@ -1,5 +1,7 @@
 // What shows beside a cell that has a link or a comment thread.
 
+import { Button } from "@/components/ui/button";
+import { locale, t } from "../i18n";
 import { Check, ExternalLink, Pencil, Trash2, Unlink } from "lucide-react";
 import { useState } from "react";
 import type { CommentValue } from "../extras";
@@ -70,12 +72,12 @@ export function CellCard({
             )}
             {!ro && (
               <>
-                <button type="button" className="icon-btn" title="Sửa liên kết" aria-label="Sửa liên kết" onClick={onEditLink}>
+                <Button variant="ghost" size="icon" className="icon-btn" title={t("Sửa liên kết")} aria-label={t("Sửa liên kết")} onClick={onEditLink}>
                   <Pencil size={14} />
-                </button>
-                <button type="button" className="icon-btn" title="Gỡ liên kết" aria-label="Gỡ liên kết" onClick={() => session.apply([{ t: "link", sheet: grid.sheet, row, col, link: null }])}>
+                </Button>
+                <Button variant="ghost" size="icon" className="icon-btn" title={t("Gỡ liên kết")} aria-label={t("Gỡ liên kết")} onClick={() => session.apply([{ t: "link", sheet: grid.sheet, row, col, link: null }])}>
                   <Unlink size={14} />
-                </button>
+                </Button>
               </>
             )}
           </div>
@@ -83,15 +85,15 @@ export function CellCard({
         {(value || pinned) && (
           <div className="card-thread">
             <div className="card-head">
-              <strong>Nhận xét · {cellName(row, col)}</strong>
+              <strong>{t("Nhận xét ·")}{" "}{cellName(row, col)}</strong>
               {value && !mute && (
                 <span>
-                  <button type="button" className="icon-btn" title="Đánh dấu đã giải quyết" aria-label="Đánh dấu đã giải quyết" onClick={() => (session.apply([{ t: "extra", sheet: grid.sheet, kind: "comment", id: thread!.id, value: { ...value, resolved: true } }]), onClose())}>
+                  <Button variant="ghost" size="icon" className="icon-btn" title={t("Đánh dấu đã giải quyết")} aria-label={t("Đánh dấu đã giải quyết")} onClick={() => (session.apply([{ t: "extra", sheet: grid.sheet, kind: "comment", id: thread!.id, value: { ...value, resolved: true } }]), onClose())}>
                     <Check size={15} />
-                  </button>
-                  {!ro && <button type="button" className="icon-btn" title="Xoá chuỗi nhận xét" aria-label="Xoá chuỗi nhận xét" onClick={() => (session.apply([{ t: "extra", sheet: grid.sheet, kind: "comment", id: thread!.id, value: null }]), onClose())}>
+                  </Button>
+                  {!ro && <Button variant="ghost" size="icon" className="icon-btn" title={t("Xoá chuỗi nhận xét")} aria-label={t("Xoá chuỗi nhận xét")} onClick={() => (session.apply([{ t: "extra", sheet: grid.sheet, kind: "comment", id: thread!.id, value: null }]), onClose())}>
                     <Trash2 size={14} />
-                  </button>}
+                  </Button>}
                 </span>
               )}
             </div>
@@ -100,7 +102,7 @@ export function CellCard({
                 <div className="comment-meta">
                   <b>{item.author}</b>
                   {/* Comments from a file carry no time. */}
-                  {item.ts > 0 && <time>{new Date(item.ts).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" })}</time>}
+                  {item.ts > 0 && <time>{new Date(item.ts).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" })}</time>}
                 </div>
                 <p>{item.text}</p>
               </div>
@@ -110,7 +112,7 @@ export function CellCard({
                 <textarea
                   autoFocus={pinned}
                   rows={2}
-                  placeholder={value ? "Trả lời…" : "Viết nhận xét…"}
+                  placeholder={value ? t("Trả lời…") : t("Viết nhận xét…")}
                   value={draft}
                   onFocus={() => !pinned && onPin()}
                   onChange={(e) => setDraft(e.target.value)}
@@ -119,9 +121,9 @@ export function CellCard({
                     e.stopPropagation();
                   }}
                 />
-                <button type="button" className="btn primary" disabled={draft.trim() === ""} onClick={send}>
-                  {value ? "Trả lời" : "Nhận xét"}
-                </button>
+                <Button className="btn primary" disabled={draft.trim() === ""} onClick={send}>
+                  {value ? t("Trả lời") : t("Nhận xét")}
+                </Button>
               </div>
             )}
           </div>

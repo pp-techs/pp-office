@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button";
+import { locale, t } from "../i18n";
 import type { Editor } from "@tiptap/react";
 import { Check, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useReducer, useState } from "react";
@@ -67,41 +69,41 @@ export function CommentsPanel({
   };
 
   return (
-    <Panel title="Nhận xét" onClose={onClose}>
+    <Panel title={t("Nhận xét")} onClose={onClose}>
       {session.canComment && (
-        <button type="button" className="btn" onClick={onAdd}>
-          Thêm nhận xét cho đoạn đang chọn
-        </button>
+        <Button variant="outline" className="btn" onClick={onAdd}>
+          {t("Thêm nhận xét cho đoạn đang chọn")}
+        </Button>
       )}
-      {open.length === 0 && <p className="muted">Chưa có nhận xét nào đang mở. Chọn văn bản rồi bấm Ctrl+Alt+M để nhận xét.</p>}
+      {open.length === 0 && <p className="muted">{t("Chưa có nhận xét nào đang mở. Chọn văn bản rồi bấm Ctrl+Alt+M để nhận xét.")}</p>}
       {open.map((t) => (
-        <ThreadCard key={t.id} t={t} session={session} me={me} active={t.id === active} orphan={!pos.has(t.id)} onFocus={() => goTo(t)} onDelete={() => (editor.commands.unsetComment(t.id), removeThread(session.doc, t.id))} />
+        <ThreadCard key={t.id} thread={t} session={session} me={me} active={t.id === active} orphan={!pos.has(t.id)} onFocus={() => goTo(t)} onDelete={() => (editor.commands.unsetComment(t.id), removeThread(session.doc, t.id))} />
       ))}
       {done.length > 0 && (
         <button type="button" className="linklike" onClick={() => setShowResolved(!showResolved)}>
-          {showResolved ? "Ẩn" : "Hiện"} {done.length} nhận xét đã giải quyết
+          {showResolved ? "Ẩn" : t("Hiện")} {done.length}{" "}{t("nhận xét đã giải quyết")}
         </button>
       )}
       {showResolved &&
         done.map((t) => (
-          <ThreadCard key={t.id} t={t} session={session} me={me} active={t.id === active} orphan={!pos.has(t.id)} onFocus={() => goTo(t)} onDelete={() => (editor.commands.unsetComment(t.id), removeThread(session.doc, t.id))} />
+          <ThreadCard key={t.id} thread={t} session={session} me={me} active={t.id === active} orphan={!pos.has(t.id)} onFocus={() => goTo(t)} onDelete={() => (editor.commands.unsetComment(t.id), removeThread(session.doc, t.id))} />
         ))}
     </Panel>
   );
 }
 
-function ThreadCard({ t, session, me, active, orphan, onFocus, onDelete }: { t: Thread; session: TextSession; me: string; active: boolean; orphan: boolean; onFocus: () => void; onDelete: () => void }) {
+function ThreadCard({ thread, session, me, active, orphan, onFocus, onDelete }: { thread: Thread; session: TextSession; me: string; active: boolean; orphan: boolean; onFocus: () => void; onDelete: () => void }) {
   const [text, setText] = useState("");
-  const when = (ts: number) => new Date(ts).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" });
+  const when = (ts: number) => new Date(ts).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
   const send = () => {
     if (!text.trim()) return;
-    reply(session.doc, t.id, me, text.trim());
+    reply(session.doc, thread.id, me, text.trim());
     setText("");
   };
   return (
-    <div className={`thread${active ? " active" : ""}${t.resolved ? " resolved" : ""}`} onClick={onFocus}>
-      <blockquote className="comment-quote">{orphan ? <em>Đoạn văn đã bị xoá</em> : t.quote.length > 120 ? t.quote.slice(0, 120) + "…" : t.quote}</blockquote>
-      {t.messages.map((m) => (
+    <div className={`thread${active ? " active" : ""}${thread.resolved ? " resolved" : ""}`} onClick={onFocus}>
+      <blockquote className="comment-quote">{orphan ? <em>{t("Đoạn văn đã bị xoá")}</em> : thread.quote.length > 120 ? thread.quote.slice(0, 120) + "…" : thread.quote}</blockquote>
+      {thread.messages.map((m) => (
         <div key={m.id} className="thread-msg">
           <div className="thread-who">
             <span className="avatar small">{initials(m.author)}</span>
@@ -113,23 +115,23 @@ function ThreadCard({ t, session, me, active, orphan, onFocus, onDelete }: { t: 
       ))}
       {session.canComment && (
         <div className="thread-actions" onClick={(e) => e.stopPropagation()}>
-          {!t.resolved && (
+          {!thread.resolved && (
             <input
               value={text}
-              placeholder="Trả lời…"
-              aria-label="Trả lời"
+              placeholder={t("Trả lời…")}
+              aria-label={t("Trả lời")}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing) send();
               }}
             />
           )}
-          <button type="button" className="icon-btn" title={t.resolved ? "Mở lại" : "Đánh dấu đã giải quyết"} aria-label={t.resolved ? "Mở lại" : "Đánh dấu đã giải quyết"} onClick={() => setResolved(session.doc, t.id, !t.resolved)}>
-            {t.resolved ? <RotateCcw size={15} /> : <Check size={15} />}
-          </button>
-          {session.canWrite && <button type="button" className="icon-btn" title="Xoá nhận xét" aria-label="Xoá nhận xét" onClick={() => window.confirm("Xoá cả chuỗi nhận xét này?") && onDelete()}>
+          <Button variant="ghost" size="icon" className="icon-btn" title={thread.resolved ? t("Mở lại") : t("Đánh dấu đã giải quyết")} aria-label={thread.resolved ? t("Mở lại") : t("Đánh dấu đã giải quyết")} onClick={() => setResolved(session.doc, thread.id, !thread.resolved)}>
+            {thread.resolved ? <RotateCcw size={15} /> : <Check size={15} />}
+          </Button>
+          {session.canWrite && <Button variant="ghost" size="icon" className="icon-btn" title={t("Xoá nhận xét")} aria-label={t("Xoá nhận xét")} onClick={() => window.confirm(t("Xoá cả chuỗi nhận xét này?")) && onDelete()}>
             <Trash2 size={15} />
-          </button>}
+          </Button>}
         </div>
       )}
     </div>

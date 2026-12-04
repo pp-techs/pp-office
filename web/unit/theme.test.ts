@@ -8,3 +8,10 @@ test("only known names with plain values reach the page", () => {
   applyTheme({ brand: "#123456", line: null, hover: "nonsense", radius: "var(--x)", font: "url(a)", other: "red", toString: "red" }, style);
   expect([...set]).toEqual([["--brand", "#123456"]]);
 });
+
+test("shadcn's names set the editor's variables", () => {
+  const set: Record<string, string> = {};
+  globalThis.CSS = { supports: () => true } as unknown as typeof CSS;
+  applyTheme({ background: "#000", foreground: "#fff", popover: "#111" }, { setProperty: (k: string, v: string) => (set[k] = v) } as unknown as CSSStyleDeclaration, () => {});
+  expect(set).toEqual({ "--bg": "#000", "--text": "#fff", "--surface": "#111" });
+});

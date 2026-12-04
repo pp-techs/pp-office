@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button";
+import { t } from "../i18n";
 import { ArrowDownAZ, ArrowUpZA } from "lucide-react";
 import { useMemo, useState } from "react";
 import * as cmd from "../commands";
@@ -39,24 +41,24 @@ export function FilterMenu({ ctx, id, col, anchor, onClose }: { ctx: EditorCtx; 
         <span className="menu-icon">
           <ArrowDownAZ size={15} />
         </span>
-        <span className="menu-label">Sắp xếp A → Z</span>
+        <span className="menu-label">{t("Sắp xếp A → Z")}</span>
       </button>
       <button type="button" className="menu-item" onClick={() => sort(true)}>
         <span className="menu-icon">
           <ArrowUpZA size={15} />
         </span>
-        <span className="menu-label">Sắp xếp Z → A</span>
+        <span className="menu-label">{t("Sắp xếp Z → A")}</span>
       </button>
       <div className="menu-sep" />
       <div className="filter-tools">
         <button type="button" className="linklike" onClick={() => setHidden(new Set())}>
-          Chọn tất cả
+          {t("Chọn tất cả")}
         </button>
         <button type="button" className="linklike" onClick={() => setHidden(new Set(values.map(([v]) => v)))}>
-          Bỏ chọn
+          {t("Bỏ chọn")}
         </button>
       </div>
-      <input className="filter-search" placeholder="Tìm giá trị…" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
+      <input className="filter-search" placeholder={t("Tìm giá trị…")} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
       <div className="filter-list">
         {shown.slice(0, 1000).map(([v, n]) => (
           <label key={v}>
@@ -70,19 +72,19 @@ export function FilterMenu({ ctx, id, col, anchor, onClose }: { ctx: EditorCtx; 
                 setHidden(next);
               }}
             />
-            <span>{v === "" ? "(Trống)" : v}</span>
+            <span>{v === "" ? t("(Trống)") : v}</span>
             <small>{n}</small>
           </label>
         ))}
-        {shown.length === 0 && <p className="muted">Không có giá trị nào.</p>}
+        {shown.length === 0 && <p className="muted">{t("Không có giá trị nào.")}</p>}
       </div>
       <div className="filter-foot">
-        <button type="button" className="btn" onClick={onClose}>
-          Huỷ
-        </button>
-        <button type="button" className="btn primary" onClick={apply}>
-          Áp dụng
-        </button>
+        <Button variant="outline" className="btn" onClick={onClose}>
+          {t("Huỷ")}
+        </Button>
+        <Button className="btn primary" onClick={apply}>
+          {t("Áp dụng")}
+        </Button>
       </div>
     </Popover>
   );

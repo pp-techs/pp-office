@@ -1,5 +1,6 @@
 // Picking an .xlsx or .docx file and making a document from it.
 
+import { t } from "../i18n";
 import { api } from "../sync";
 import { rememberReport, type Report } from "../text/report";
 
@@ -15,7 +16,7 @@ export function importFile(onDone: (id: string) => void, onError: (text: string)
       rememberReport(made.id, made.report);
       onDone(made.id);
     } catch (e) {
-      onError(`Không nhập được tệp: ${(e as Error).message}`);
+      onError(t("Không nhập được tệp: {}", (e as Error).message));
     }
   };
   input.click();

@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEditorState, type Editor } from "@tiptap/react";
 import {
   AlignCenter,
@@ -104,21 +105,21 @@ export function TextToolbar({
   }, [paint, editor]);
 
   return (
-    <Toolbar label="Định dạng">
+    <Toolbar label={t("Định dạng")}>
       <ToolGroup rank={0}>
         <Btn icon={<Undo2 size={17} />} {...cmd("undo")} disabled={!s.canUndo} />
         <Btn icon={<Redo2 size={17} />} {...cmd("redo")} disabled={!s.canRedo} />
         <Btn icon={<Printer size={17} />} {...cmd("print")} />
-        <Btn icon={<PaintRoller size={17} />} title="Sao chép định dạng" active={!!paint} onClick={() => setPaint(paint ? null : copyFormat(editor))} />
-        <Drop label={<>{zoom}%<ChevronDown size={14} /></>} title="Thu phóng" className="wide" items={() => ZOOMS.map((z) => ({ label: `${z}%`, checked: z === zoom, onClick: () => setZoom(z) }))} />
+        <Btn icon={<PaintRoller size={17} />} title={t("Sao chép định dạng")} active={!!paint} onClick={() => setPaint(paint ? null : copyFormat(editor))} />
+        <Drop label={<>{zoom}%<ChevronDown size={14} /></>} title={t("Thu phóng")} className="wide" items={() => ZOOMS.map((z) => ({ label: `${z}%`, checked: z === zoom, onClick: () => setZoom(z) }))} />
       </ToolGroup>
       <ToolGroup rank={2}>
-        <Drop label={<>{styleLabel}<ChevronDown size={14} /></>} title="Kiểu đoạn" className="wide doc-style" items={() => styleItems(editor)} />
+        <Drop label={<>{styleLabel}<ChevronDown size={14} /></>} title={t("Kiểu đoạn")} className="wide doc-style" items={() => styleItems(editor)} />
       </ToolGroup>
       <ToolGroup rank={3}>
         <Drop
           label={<><span className="doc-font-name">{s.font}</span><ChevronDown size={14} /></>}
-          title="Phông chữ"
+          title={t("Phông chữ")}
           className="wide doc-font"
           items={() => [
             ...(FONTS.includes(s.font) ? [] : [{ label: s.font, checked: true, onClick: () => {} }, "sep" as const]),
@@ -146,12 +147,12 @@ export function TextToolbar({
               <i style={{ background: s.color ?? "#000" }} />
             </span>
           }
-          title="Màu chữ"
+          title={t("Màu chữ")}
         >
           {(close) => (
             <ColorGrid
               value={s.color}
-              noneLabel="Mặc định"
+              noneLabel={t("Mặc định")}
               onPick={(color) => {
                 (color ? c().setColor(color) : c().unsetColor()).run();
                 close();
@@ -166,7 +167,7 @@ export function TextToolbar({
               <i style={{ background: s.highlight ?? "transparent" }} />
             </span>
           }
-          title="Màu tô sáng"
+          title={t("Màu tô sáng")}
         >
           {(close) => (
             <ColorGrid
@@ -182,14 +183,14 @@ export function TextToolbar({
       <ToolGroup rank={5}>
         <Btn icon={<Link size={17} />} title={tooltip("link")} active={s.link} onClick={onLink} />
         <Btn icon={<MessageSquarePlus size={17} />} title={tooltip("comment")} onClick={onComment} />
-        <Btn icon={<ImageIcon size={17} />} title="Chèn ảnh" onClick={onImage} />
+        <Btn icon={<ImageIcon size={17} />} title={t("Chèn ảnh")} onClick={onImage} />
         {s.table ? (
           <>
-            <Drop label={<Table size={17} />} title="Bảng" className="on" items={() => tableItems(editor, onTableProps)} />
-            <Btn icon={<TableProperties size={17} />} title="Thuộc tính bảng" onClick={onTableProps} />
+            <Drop label={<Table size={17} />} title={t("Bảng")} className="on" items={() => tableItems(editor, onTableProps)} />
+            <Btn icon={<TableProperties size={17} />} title={t("Thuộc tính bảng")} onClick={onTableProps} />
           </>
         ) : (
-          <Btn icon={<Table size={17} />} title="Chèn bảng" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run()} />
+          <Btn icon={<Table size={17} />} title={t("Chèn bảng")} onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run()} />
         )}
       </ToolGroup>
       <ToolGroup rank={4}>
@@ -197,7 +198,7 @@ export function TextToolbar({
         <Btn icon={<AlignCenter size={17} />} {...cmd("alignCenter")} active={s.align === "center"} />
         <Btn icon={<AlignRight size={17} />} {...cmd("alignRight")} active={s.align === "right"} />
         <Btn icon={<AlignJustify size={17} />} {...cmd("alignJustify")} active={s.align === "justify"} />
-        <Drop label={<UnfoldVertical size={17} />} title="Giãn dòng và đoạn" items={() => spacingItems(editor, onSpacing)} />
+        <Drop label={<UnfoldVertical size={17} />} title={t("Giãn dòng và đoạn")} items={() => spacingItems(editor, onSpacing)} />
       </ToolGroup>
       <ToolGroup rank={6}>
         <Btn icon={<ListChecks size={17} />} {...cmd("taskList")} active={s.task} />
@@ -225,7 +226,7 @@ function SizeInput({ size, onSet }: { size: number; onSet: (pt: number) => void 
   return (
     <input
       className="tb-size"
-      aria-label="Cỡ chữ"
+      aria-label={t("Cỡ chữ")}
       value={text}
       inputMode="numeric"
       onChange={(e) => setText(e.target.value)}

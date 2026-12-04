@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button";
+import { t } from "../i18n";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { EditorCtx } from "./editor";
@@ -61,10 +63,10 @@ export function FindBox({ ctx, replace, onClose }: { ctx: EditorCtx; replace: bo
       n++;
     }
     if (n === 0) {
-      ui.notice("Không có gì để thay thế.");
+      ui.notice(t("Không có gì để thay thế."));
       return;
     }
-    if (session.apply([...bySheet].map(([sheet, cells]) => ({ t: "input", sheet, cells })))) ui.notice(`Đã thay thế ở ${n} ô.`);
+    if (session.apply([...bySheet].map(([sheet, cells]) => ({ t: "input", sheet, cells })))) ui.notice(t("Đã thay thế ở {} ô.", n));
   };
 
   return (
@@ -72,8 +74,8 @@ export function FindBox({ ctx, replace, onClose }: { ctx: EditorCtx; replace: bo
       <div className="find-row">
         <input
           autoFocus
-          aria-label="Tìm"
-          placeholder="Tìm trong trang tính"
+          aria-label={t("Tìm")}
+          placeholder={t("Tìm trong trang tính")}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -84,43 +86,43 @@ export function FindBox({ ctx, replace, onClose }: { ctx: EditorCtx; replace: bo
           }}
         />
         <span className="find-count">{query === "" ? "" : hits.length === 0 ? "0" : `${at < 0 ? "–" : at + 1}/${hits.length}${hits.length >= 5000 ? "+" : ""}`}</span>
-        <button type="button" className="icon-btn" title="Kết quả trước" aria-label="Kết quả trước" onClick={() => show(at - 1)} disabled={hits.length === 0}>
+        <Button variant="ghost" size="icon" className="icon-btn" title={t("Kết quả trước")} aria-label={t("Kết quả trước")} onClick={() => show(at - 1)} disabled={hits.length === 0}>
           <ChevronUp size={16} />
-        </button>
-        <button type="button" className="icon-btn" title="Kết quả sau" aria-label="Kết quả sau" onClick={() => show(at + 1)} disabled={hits.length === 0}>
+        </Button>
+        <Button variant="ghost" size="icon" className="icon-btn" title={t("Kết quả sau")} aria-label={t("Kết quả sau")} onClick={() => show(at + 1)} disabled={hits.length === 0}>
           <ChevronDown size={16} />
-        </button>
-        <button type="button" className="icon-btn" title="Đóng" aria-label="Đóng" onClick={onClose}>
+        </Button>
+        <Button variant="ghost" size="icon" className="icon-btn" title={t("Đóng")} aria-label={t("Đóng")} onClick={onClose}>
           <X size={16} />
-        </button>
+        </Button>
       </div>
       {showReplace ? (
         <div className="find-row">
-          <input aria-label="Thay bằng" placeholder="Thay bằng" value={to} onChange={(e) => setTo(e.target.value)} onKeyDown={(e) => e.key === "Enter" && replaceOne()} />
-          <button type="button" className="btn" onClick={replaceOne} disabled={hits.length === 0 || !session.canWrite}>
-            Thay
-          </button>
-          <button type="button" className="btn" onClick={replaceAll} disabled={hits.length === 0 || !session.canWrite}>
-            Thay tất cả
-          </button>
+          <input aria-label={t("Thay bằng")} placeholder={t("Thay bằng")} value={to} onChange={(e) => setTo(e.target.value)} onKeyDown={(e) => e.key === "Enter" && replaceOne()} />
+          <Button variant="outline" className="btn" onClick={replaceOne} disabled={hits.length === 0 || !session.canWrite}>
+            {t("Thay")}
+          </Button>
+          <Button variant="outline" className="btn" onClick={replaceAll} disabled={hits.length === 0 || !session.canWrite}>
+            {t("Thay tất cả")}
+          </Button>
         </div>
       ) : (
         <button type="button" className="linklike" onClick={() => setShowReplace(true)}>
-          Thay thế…
+          {t("Thay thế…")}
         </button>
       )}
       <div className="find-opts">
         <label>
-          <input type="checkbox" checked={matchCase} onChange={(e) => setMatchCase(e.target.checked)} /> Phân biệt hoa thường
+          <input type="checkbox" checked={matchCase} onChange={(e) => setMatchCase(e.target.checked)} />{" "}{t("Phân biệt hoa thường")}
         </label>
         <label>
-          <input type="checkbox" checked={whole} onChange={(e) => setWhole(e.target.checked)} /> Khớp cả ô
+          <input type="checkbox" checked={whole} onChange={(e) => setWhole(e.target.checked)} />{" "}{t("Khớp cả ô")}
         </label>
         <label>
-          <input type="checkbox" checked={formulas} onChange={(e) => setFormulas(e.target.checked)} /> Tìm trong công thức
+          <input type="checkbox" checked={formulas} onChange={(e) => setFormulas(e.target.checked)} />{" "}{t("Tìm trong công thức")}
         </label>
         <label>
-          <input type="checkbox" checked={allSheets} onChange={(e) => setAllSheets(e.target.checked)} /> Mọi trang tính
+          <input type="checkbox" checked={allSheets} onChange={(e) => setAllSheets(e.target.checked)} />{" "}{t("Mọi trang tính")}
         </label>
       </div>
     </div>

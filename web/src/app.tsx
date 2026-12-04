@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { LoaderCircle } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { api } from "./sync";
@@ -42,9 +43,9 @@ function Document({ id, onHome, onOpen }: { id: string; onHome: () => void; onOp
   if (error) {
     return (
       <div className="center-screen">
-        <p>{/not found/.test(error) ? "Không tìm thấy tài liệu này." : error}</p>
+        <p>{/not found/.test(error) ? t("Không tìm thấy tài liệu này.") : error}</p>
         <button type="button" className="btn primary" onClick={onHome}>
-          Về danh sách
+          {t("Về danh sách")}
         </button>
       </div>
     );

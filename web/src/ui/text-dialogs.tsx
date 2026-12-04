@@ -1,5 +1,7 @@
 // Dialogs for the page, paragraph spacing and tables.
 
+import { Button } from "@/components/ui/button";
+import { t } from "../i18n";
 import { selectedRect } from "@tiptap/pm/tables";
 import type { Editor } from "@tiptap/react";
 import { useState } from "react";
@@ -59,13 +61,13 @@ export function PageSetupDialog({ setup, onSave, onClose }: { setup: PageSetup; 
   };
   return (
     <Dialog
-      title="Thiết lập trang"
+      title={t("Thiết lập trang")}
       onClose={onClose}
       width={440}
       footer={
         <>
-          <button
-            type="button"
+          <Button variant="outline"
+           
             className="btn left"
             onClick={() => {
               setPaper(0);
@@ -75,71 +77,71 @@ export function PageSetupDialog({ setup, onSave, onClose }: { setup: PageSetup; 
               setColor(null);
             }}
           >
-            Mặc định
-          </button>
-          <button type="button" className="btn" onClick={onClose}>
-            Huỷ
-          </button>
-          <button type="button" className="btn primary" disabled={!fits} onClick={save}>
-            OK
-          </button>
+            {t("Mặc định")}
+          </Button>
+          <Button variant="outline" className="btn" onClick={onClose}>
+            {t("Huỷ")}
+          </Button>
+          <Button className="btn primary" disabled={!fits} onClick={save}>
+            {t("OK")}
+          </Button>
         </>
       }
     >
       <div className="page-setup">
         <fieldset className="field">
-          <legend>Hướng</legend>
+          <legend>{t("Hướng")}</legend>
           <label className="radio">
-            <input type="radio" name="orient" checked={!landscape} onChange={() => turn(false)} /> Dọc
+            <input type="radio" name="orient" checked={!landscape} onChange={() => turn(false)} />{" "}{t("Dọc")}
           </label>
           <label className="radio">
-            <input type="radio" name="orient" checked={landscape} onChange={() => turn(true)} /> Ngang
+            <input type="radio" name="orient" checked={landscape} onChange={() => turn(true)} />{" "}{t("Ngang")}
           </label>
         </fieldset>
         <label className="field">
-          <span>Khổ giấy</span>
+          <span>{t("Khổ giấy")}</span>
           <select value={paper} onChange={(e) => choosePaper(Number(e.target.value))}>
             {PAPERS.map((x, i) => (
               <option key={x.label} value={i}>
                 {x.label}
               </option>
             ))}
-            <option value={-1}>Tuỳ chỉnh</option>
+            <option value={-1}>{t("Tuỳ chỉnh")}</option>
           </select>
         </label>
         {paper < 0 && (
           <div className="page-margins">
-            <span className="muted">Kích thước (cm)</span>
+            <span className="muted">{t("Kích thước (cm)")}</span>
             <label className="field">
-              <span>Rộng</span>
+              <span>{t("Rộng")}</span>
               <input value={size.width} inputMode="decimal" aria-invalid={w == null} onChange={(e) => setSize({ ...size, width: e.target.value })} onKeyDown={enter} />
             </label>
             <label className="field">
-              <span>Cao</span>
+              <span>{t("Cao")}</span>
               <input value={size.height} inputMode="decimal" aria-invalid={h == null} onChange={(e) => setSize({ ...size, height: e.target.value })} onKeyDown={enter} />
             </label>
           </div>
         )}
         <div className="page-margins">
-          <span className="muted">Lề (cm)</span>
-          {margin("top", "Trên")}
-          {margin("bottom", "Dưới")}
-          {margin("left", "Trái")}
-          {margin("right", "Phải")}
+          <span className="muted">{t("Lề (cm)")}</span>
+          {margin("top", t("Trên"))}
+          {margin("bottom", t("Dưới"))}
+          {margin("left", t("Trái"))}
+          {margin("right", t("Phải"))}
         </div>
         <div className="field">
-          <span>Màu trang</span>
+          <span>{t("Màu trang")}</span>
           <div className="table-fill">
-            <input type="color" aria-label="Màu trang" value={color ?? "#ffffff"} onChange={(e) => setColor(e.target.value.toLowerCase() === "#ffffff" ? null : e.target.value)} />
+            <input type="color" aria-label={t("Màu trang")} value={color ?? "#ffffff"} onChange={(e) => setColor(e.target.value.toLowerCase() === "#ffffff" ? null : e.target.value)} />
             {color && (
-              <button type="button" className="btn" onClick={() => setColor(null)}>
-                Trắng
-              </button>
+              <Button variant="outline" className="btn" onClick={() => setColor(null)}>
+                {t("Trắng")}
+              </Button>
             )}
           </div>
         </div>
-        {!sizeOk && <p className="error-text">Khổ giấy phải từ {PAPER_MIN / 10} đến {PAPER_MAX / 10} cm mỗi chiều.</p>}
-        {sizeOk && !fits && <p className="error-text">Lề quá lớn so với khổ giấy.</p>}
+        {!sizeOk && <p className="error-text">{t("Khổ giấy phải từ")}{" "}{PAPER_MIN / 10}{" "}{t("đến")}{" "}{PAPER_MAX / 10}{" "}{t("cm mỗi chiều.")}</p>}
+        {sizeOk && !fits && <p className="error-text">{t("Lề quá lớn so với khổ giấy.")}</p>}
       </div>
     </Dialog>
   );
@@ -178,23 +180,23 @@ export function SpacingDialog({ editor, onClose }: { editor: Editor; onClose: ()
   );
   return (
     <Dialog
-      title="Khoảng cách tuỳ chỉnh"
+      title={t("Khoảng cách tuỳ chỉnh")}
       onClose={onClose}
       width={360}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose}>
-            Huỷ
-          </button>
-          <button type="button" className="btn primary" disabled={!ok} onClick={save}>
-            Áp dụng
-          </button>
+          <Button variant="outline" className="btn" onClick={onClose}>
+            {t("Huỷ")}
+          </Button>
+          <Button className="btn primary" disabled={!ok} onClick={save}>
+            {t("Áp dụng")}
+          </Button>
         </>
       }
     >
-      {field("Giãn dòng (lần)", line, setLine, true)}
-      {field("Trước đoạn (pt)", before, setBefore)}
-      {field("Sau đoạn (pt)", after, setAfter)}
+      {field(t("Giãn dòng (lần)"), line, setLine, true)}
+      {field(t("Trước đoạn (pt)"), before, setBefore)}
+      {field(t("Sau đoạn (pt)"), after, setAfter)}
     </Dialog>
   );
 }
@@ -236,57 +238,57 @@ export function TableDialog({ editor, onClose }: { editor: Editor; onClose: () =
   };
   return (
     <Dialog
-      title="Thuộc tính bảng"
+      title={t("Thuộc tính bảng")}
       onClose={onClose}
       width={400}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose}>
-            Huỷ
-          </button>
-          <button type="button" className="btn primary" disabled={!colOk} onClick={save}>
-            OK
-          </button>
+          <Button variant="outline" className="btn" onClick={onClose}>
+            {t("Huỷ")}
+          </Button>
+          <Button className="btn primary" disabled={!colOk} onClick={save}>
+            {t("OK")}
+          </Button>
         </>
       }
     >
       <div className="table-props">
-        <h3>Đường viền</h3>
+        <h3>{t("Đường viền")}</h3>
         <label className="field">
-          <span>Độ dày</span>
+          <span>{t("Độ dày")}</span>
           <select value={width} onChange={(e) => setWidth(Number(e.target.value))}>
             {BORDER_WIDTHS.map((w) => (
               <option key={w} value={w}>
-                {w === 0 ? "Không có viền" : `${String(w).replace(".", ",")} pt`}
+                {w === 0 ? t("Không có viền") : `${String(w).replace(".", ",")} pt`}
               </option>
             ))}
           </select>
         </label>
         <label className="field">
-          <span>Màu viền</span>
+          <span>{t("Màu viền")}</span>
           <input type="color" value={color} disabled={width === 0} onChange={(e) => setColor(e.target.value)} />
         </label>
-        <h3>Ô</h3>
+        <h3>{t("Ô")}</h3>
         <div className="field">
-          <span>Màu nền ô</span>
+          <span>{t("Màu nền ô")}</span>
           <div className="table-fill">
-            <input type="color" aria-label="Màu nền ô" value={fill ?? "#ffffff"} onChange={(e) => setFill(e.target.value)} />
+            <input type="color" aria-label={t("Màu nền ô")} value={fill ?? "#ffffff"} onChange={(e) => setFill(e.target.value)} />
             <label className="radio">
-              <input type="checkbox" checked={!fill} onChange={(e) => setFill(e.target.checked ? null : "#f3f3f3")} /> Không có màu
+              <input type="checkbox" checked={!fill} onChange={(e) => setFill(e.target.checked ? null : "#f3f3f3")} />{" "}{t("Không có màu")}
             </label>
           </div>
         </div>
         <label className="field">
-          <span>Căn dọc</span>
+          <span>{t("Căn dọc")}</span>
           <select value={valign} onChange={(e) => setValign(e.target.value)}>
-            <option value="top">Trên</option>
-            <option value="middle">Giữa</option>
-            <option value="bottom">Dưới</option>
+            <option value="top">{t("Trên")}</option>
+            <option value="middle">{t("Giữa")}</option>
+            <option value="bottom">{t("Dưới")}</option>
           </select>
         </label>
         {column != null && (
           <label className="field">
-            <span>Độ rộng cột (cm)</span>
+            <span>{t("Độ rộng cột (cm)")}</span>
             <input value={colText} inputMode="decimal" aria-invalid={!colOk} onChange={(e) => setColText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), save())} />
           </label>
         )}
@@ -329,39 +331,39 @@ export function IndentDialog({ editor, onClose }: { editor: Editor; onClose: () 
   const enter = (e: React.KeyboardEvent) => e.key === "Enter" && (e.preventDefault(), save());
   return (
     <Dialog
-      title="Tuỳ chọn thụt lề"
+      title={t("Tuỳ chọn thụt lề")}
       onClose={onClose}
       width={380}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose}>
-            Huỷ
-          </button>
-          <button type="button" className="btn primary" disabled={!ok} onClick={save}>
-            Áp dụng
-          </button>
+          <Button variant="outline" className="btn" onClick={onClose}>
+            {t("Huỷ")}
+          </Button>
+          <Button className="btn primary" disabled={!ok} onClick={save}>
+            {t("Áp dụng")}
+          </Button>
         </>
       }
     >
       <label className="field">
-        <span>Thụt lề trái (cm)</span>
+        <span>{t("Thụt lề trái (cm)")}</span>
         <input autoFocus value={left} inputMode="decimal" aria-invalid={l == null} onChange={(e) => setLeft(e.target.value)} onKeyDown={enter} />
       </label>
       <label className="field">
-        <span>Thụt lề phải (cm)</span>
+        <span>{t("Thụt lề phải (cm)")}</span>
         <input value={right} inputMode="decimal" aria-invalid={r == null} onChange={(e) => setRight(e.target.value)} onKeyDown={enter} />
       </label>
       <label className="field">
-        <span>Thụt lề đặc biệt</span>
+        <span>{t("Thụt lề đặc biệt")}</span>
         <select value={special} onChange={(e) => setSpecial(e.target.value as typeof special)}>
-          <option value="none">Không</option>
-          <option value="first">Dòng đầu tiên</option>
-          <option value="hanging">Treo</option>
+          <option value="none">{t("Không")}</option>
+          <option value="first">{t("Dòng đầu tiên")}</option>
+          <option value="hanging">{t("Treo")}</option>
         </select>
       </label>
       {special !== "none" && (
         <label className="field">
-          <span>Khoảng thụt (cm)</span>
+          <span>{t("Khoảng thụt (cm)")}</span>
           <input value={by} inputMode="decimal" aria-invalid={b == null} onChange={(e) => setBy(e.target.value)} onKeyDown={enter} />
         </label>
       )}

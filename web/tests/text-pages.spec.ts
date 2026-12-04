@@ -13,7 +13,7 @@ const BAND = 12;
 const BORDER = 1;
 
 const menu = async (p: Page, ...path: string[]) => {
-  await p.getByRole("button", { name: path[0], exact: true }).click();
+  await p.getByRole("menuitem", { name: path[0], exact: true }).click();
   for (const step of path.slice(1, -1)) await p.getByRole("menuitem", { name: step, exact: true }).hover();
   await p.getByRole("menuitem", { name: path[path.length - 1] }).click();
 };

@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button";
+import { locale, t } from "../i18n";
 import { Bookmark } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../sync";
@@ -58,32 +60,32 @@ export function TextHistory({ session, onView, onName, onClose }: { session: Tex
 
   const groups = entries ? group(entries, versions) : [];
   return (
-    <Panel title="Lịch sử phiên bản" onClose={onClose}>
-      <button type="button" className="btn" disabled={!session.canWrite} onClick={onName}>
-        <Bookmark size={15} /> Đặt tên phiên bản hiện tại
-      </button>
+    <Panel title={t("Lịch sử phiên bản")} onClose={onClose}>
+      <Button variant="outline" className="btn" disabled={!session.canWrite} onClick={onName}>
+        <Bookmark size={15} />{" "}{t("Đặt tên phiên bản hiện tại")}
+      </Button>
       {error && <p className="muted">{error}</p>}
-      {!entries && !error && <p className="muted">Đang tải…</p>}
-      {entries && groups.length === 0 && <p className="muted">Chưa có thay đổi nào.</p>}
+      {!entries && !error && <p className="muted">{t("Đang tải…")}</p>}
+      {entries && groups.length === 0 && <p className="muted">{t("Chưa có thay đổi nào.")}</p>}
       <div className="history">
         {groups.map((g) => (
-          <button key={g.to} type="button" className="history-item" onClick={() => onView(g.to)} title="Xem tài liệu ở thời điểm này">
+          <button key={g.to} type="button" className="history-item" onClick={() => onView(g.to)} title={t("Xem tài liệu ở thời điểm này")}>
             <span className="history-time">
-              {new Date(g.ts).toLocaleString("vi-VN", { dateStyle: "medium", timeStyle: "short" })}
+              {new Date(g.ts).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}
               {g.label && <em>{g.label}</em>}
             </span>
             <span className="history-who">
-              {g.author} · {g.to - g.from + 1} thay đổi
+              {g.author} · {g.to - g.from + 1}{" "}{t("thay đổi")}
             </span>
           </button>
         ))}
       </div>
       {entries && more && (
         <button type="button" className="linklike" onClick={() => void load(entries[entries.length - 1]?.rev)}>
-          Tải thêm
+          {t("Tải thêm")}
         </button>
       )}
-      <p className="muted small">Bấm vào một mốc để xem tài liệu lúc đó; từ đó có thể tạo bản sao.</p>
+      <p className="muted small">{t("Bấm vào một mốc để xem tài liệu lúc đó; từ đó có thể tạo bản sao.")}</p>
     </Panel>
   );
 }

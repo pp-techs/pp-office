@@ -1,6 +1,7 @@
 // The sheet on screen: a canvas that draws the visible cells, the selection,
 // and one text box that is both the keyboard's target and the cell editor.
 
+import { t } from "../i18n";
 import { fits, type FilterValue, type ValidationValue } from "../extras";
 import type { Session, Shift } from "../sync";
 import { cellName, colName, inRect, MAX_COL, MAX_ROW, parseRect, rectName, rectOf, type Layout, type Op, type Rect } from "../types";
@@ -141,7 +142,7 @@ export class GridView {
     this.input.autocapitalize = "off";
     this.input.setAttribute("autocomplete", "off");
     this.input.setAttribute("autocorrect", "off");
-    this.input.setAttribute("aria-label", "Ô đang chọn");
+    this.input.setAttribute("aria-label", t("Ô đang chọn"));
     this.overlay.append(this.objectsClip, this.input);
     host.append(this.canvas, this.scroller, this.overlay);
     this.ctx = this.canvas.getContext("2d", { alpha: false })!;
@@ -405,7 +406,7 @@ export class GridView {
         const next = index(s, rows ? ed.row : ed.col, max);
         if (next == null) {
           this.cancelEdit();
-          this.emit("notice", "Ô bạn đang nhập đã bị người khác xoá.");
+          this.emit("notice", t("Ô bạn đang nhập đã bị người khác xoá."));
         } else if (rows) ed.row = next;
         else ed.col = next;
       }
@@ -1107,7 +1108,7 @@ export class GridView {
   }
 
   private readOnlyNotice() {
-    this.emit("notice", "Bạn chỉ có quyền xem bảng tính này.");
+    this.emit("notice", t("Bạn chỉ có quyền xem bảng tính này."));
   }
 
   /**
@@ -1268,7 +1269,7 @@ export class GridView {
     const text = ed.text;
     const rule = this.ruleAt(ed.sheet, ed.row, ed.col);
     if (rule?.strict && !fits(rule, text, this.allowed(rule))) {
-      this.emit("notice", `Giá trị không hợp lệ cho ô ${cellName(ed.row, ed.col)}.`);
+      this.emit("notice", t("Giá trị không hợp lệ cho ô {}.", cellName(ed.row, ed.col)));
       return false;
     }
     this.editing = null;
@@ -1516,7 +1517,7 @@ export class GridView {
           }
           return;
         case "s":
-          this.emit("notice", "Mọi thay đổi được lưu tự động.");
+          this.emit("notice", t("Mọi thay đổi được lưu tự động."));
           return done();
         case "/":
           this.emit("command", "shortcuts");
@@ -1647,7 +1648,7 @@ export class GridView {
     e.preventDefault();
     const rect = this.usedRanges()[this.sel.ranges.length - 1];
     if ((rect.r2 - rect.r1 + 1) * (rect.c2 - rect.c1 + 1) > 2_000_000) {
-      this.emit("notice", "Vùng chọn quá lớn để sao chép.");
+      this.emit("notice", t("Vùng chọn quá lớn để sao chép."));
       return;
     }
     if (cut && !this.session.canWrite) {
@@ -1730,7 +1731,7 @@ export class GridView {
     const h = rows.length;
     const w = Math.max(...rows.map((r) => r.length));
     if (h * w > 500000) {
-      this.emit("notice", "Dữ liệu dán quá lớn.");
+      this.emit("notice", t("Dữ liệu dán quá lớn."));
       return;
     }
     const cells: [number, number, string][] = [];

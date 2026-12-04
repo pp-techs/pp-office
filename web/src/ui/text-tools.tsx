@@ -1,6 +1,8 @@
 // Tools beside the page: find and replace, outline, word count, special
 // characters, the link bubble, the list of shortcuts.
 
+import { Button } from "@/components/ui/button";
+import { locale, t } from "../i18n";
 import { useEditorState, type Editor } from "@tiptap/react";
 import { ChevronDown, ChevronUp, ExternalLink, Pencil, Unlink, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -37,13 +39,13 @@ export function FindBar({ editor, replace: withReplace, focusKey, onClose }: { e
   };
   const step = (dir: 1 | -1) => editor.commands.findStep(dir);
   return (
-    <div className="find-bar" role="search" aria-label="Tìm trong tài liệu">
+    <div className="find-bar" role="search" aria-label={t("Tìm trong tài liệu")}>
       <div className="find-row">
         <input
           ref={input}
           value={query}
-          placeholder="Tìm trong tài liệu"
-          aria-label="Tìm"
+          placeholder={t("Tìm trong tài liệu")}
+          aria-label={t("Tìm")}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
@@ -56,25 +58,25 @@ export function FindBar({ editor, replace: withReplace, focusKey, onClose }: { e
           }}
         />
         <span className="find-count" aria-live="polite">
-          {query ? (s.count ? `${s.index + 1} / ${s.count}` : "0 kết quả") : ""}
+          {query ? (s.count ? `${s.index + 1} / ${s.count}` : t("0 kết quả")) : ""}
         </span>
-        <button type="button" className="icon-btn" title="Kết quả trước (Shift+Enter)" aria-label="Kết quả trước" disabled={!s.count} onMouseDown={keepFocus} onClick={() => step(-1)}>
+        <Button variant="ghost" size="icon" className="icon-btn" title={t("Kết quả trước (Shift+Enter)")} aria-label={t("Kết quả trước")} disabled={!s.count} onMouseDown={keepFocus} onClick={() => step(-1)}>
           <ChevronUp size={16} />
-        </button>
-        <button type="button" className="icon-btn" title="Kết quả tiếp (Enter)" aria-label="Kết quả tiếp" disabled={!s.count} onMouseDown={keepFocus} onClick={() => step(1)}>
+        </Button>
+        <Button variant="ghost" size="icon" className="icon-btn" title={t("Kết quả tiếp (Enter)")} aria-label={t("Kết quả tiếp")} disabled={!s.count} onMouseDown={keepFocus} onClick={() => step(1)}>
           <ChevronDown size={16} />
-        </button>
-        <button type="button" className="icon-btn" title="Đóng (Esc)" aria-label="Đóng tìm kiếm" onClick={close}>
+        </Button>
+        <Button variant="ghost" size="icon" className="icon-btn" title={t("Đóng (Esc)")} aria-label={t("Đóng tìm kiếm")} onClick={close}>
           <X size={16} />
-        </button>
+        </Button>
       </div>
       <div className="find-row find-options">
         <label>
-          <input type="checkbox" checked={caseSensitive} onChange={(e) => setCaseSensitive(e.target.checked)} /> Khớp chữ hoa/thường
+          <input type="checkbox" checked={caseSensitive} onChange={(e) => setCaseSensitive(e.target.checked)} />{" "}{t("Khớp chữ hoa/thường")}
         </label>
         {!showReplace && editor.isEditable && (
           <button type="button" className="link-btn" onClick={() => setShowReplace(true)}>
-            Thay thế…
+            {t("Thay thế…")}
           </button>
         )}
       </div>
@@ -82,8 +84,8 @@ export function FindBar({ editor, replace: withReplace, focusKey, onClose }: { e
         <div className="find-row find-replace">
           <input
             value={replacement}
-            placeholder="Thay bằng"
-            aria-label="Thay bằng"
+            placeholder={t("Thay bằng")}
+            aria-label={t("Thay bằng")}
             onChange={(e) => setReplacement(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -95,19 +97,19 @@ export function FindBar({ editor, replace: withReplace, focusKey, onClose }: { e
               }
             }}
           />
-          <button
-            type="button"
+          <Button variant="outline"
+           
             className="btn"
             disabled={!s.count}
             onClick={() => {
               if (editor.commands.replaceMatch(replacement)) editor.commands.findStep(0);
             }}
           >
-            Thay thế
-          </button>
-          <button type="button" className="btn" disabled={!s.count} onClick={() => editor.commands.replaceAll(replacement)}>
-            Thay thế tất cả
-          </button>
+            {t("Thay thế")}
+          </Button>
+          <Button variant="outline" className="btn" disabled={!s.count} onClick={() => editor.commands.replaceAll(replacement)}>
+            {t("Thay thế tất cả")}
+          </Button>
         </div>
       )}
     </div>
@@ -141,15 +143,15 @@ export function OutlinePanel({ editor, onClose }: { editor: Editor; onClose: () 
   const current = [...list].reverse().find((h) => h.pos < at)?.pos;
   const top = Math.min(...list.map((h) => h.level));
   return (
-    <aside className="outline" aria-label="Dàn ý tài liệu">
+    <aside className="outline" aria-label={t("Dàn ý tài liệu")}>
       <div className="outline-head">
-        <h2>Dàn ý</h2>
-        <button type="button" className="icon-btn" aria-label="Đóng dàn ý" onClick={onClose}>
+        <h2>{t("Dàn ý")}</h2>
+        <Button variant="ghost" size="icon" className="icon-btn" aria-label={t("Đóng dàn ý")} onClick={onClose}>
           <X size={16} />
-        </button>
+        </Button>
       </div>
       {list.length === 0 ? (
-        <p className="muted">Các tiêu đề bạn thêm vào tài liệu sẽ xuất hiện ở đây.</p>
+        <p className="muted">{t("Các tiêu đề bạn thêm vào tài liệu sẽ xuất hiện ở đây.")}</p>
       ) : (
         <nav>
           {list.map((h) => (
@@ -189,25 +191,25 @@ export function WordCountDialog({ editor, onClose }: { editor: Editor; onClose: 
   const row = (label: string, key: keyof typeof all) => (
     <tr>
       <th scope="row">{label}</th>
-      <td>{sel ? `${sel[key].toLocaleString("vi")} trên ${all[key].toLocaleString("vi")}` : all[key].toLocaleString("vi")}</td>
+      <td>{sel ? t("{} trên {}", sel[key].toLocaleString(locale), all[key].toLocaleString(locale)) : all[key].toLocaleString(locale)}</td>
     </tr>
   );
   return (
     <Dialog
-      title="Số từ"
+      title={t("Số từ")}
       onClose={onClose}
       width={360}
       footer={
-        <button type="button" className="btn primary" onClick={onClose}>
-          OK
-        </button>
+        <Button className="btn primary" onClick={onClose}>
+          {t("OK")}
+        </Button>
       }
     >
       <table className="word-count">
         <tbody>
-          {row("Từ", "words")}
-          {row("Ký tự", "chars")}
-          {row("Ký tự không kể khoảng trắng", "noSpace")}
+          {row(t("Từ"), "words")}
+          {row(t("Ký tự"), "chars")}
+          {row(t("Ký tự không kể khoảng trắng"), "noSpace")}
         </tbody>
       </table>
     </Dialog>
@@ -216,34 +218,34 @@ export function WordCountDialog({ editor, onClose }: { editor: Editor; onClose: 
 
 const SPECIAL: { group: string; chars: [string, string][] }[] = [
   {
-    group: "Thường dùng",
+    group: t("Thường dùng"),
     chars: [
-      ["©", "bản quyền"], ["®", "đã đăng ký"], ["™", "nhãn hiệu"], ["§", "điều mục"], ["¶", "đoạn"], ["•", "chấm tròn"], ["…", "ba chấm"], ["–", "gạch ngang ngắn"],
-      ["—", "gạch ngang dài"], ["°", "độ"], ["№", "số"], ["✓", "dấu tích"], ["✗", "dấu nhân"], ["★", "ngôi sao"], ["☐", "ô trống"], ["☑", "ô đã chọn"],
+      ["©", t("bản quyền")], ["®", t("đã đăng ký")], ["™", t("nhãn hiệu")], ["§", t("điều mục")], ["¶", t("đoạn")], ["•", t("chấm tròn")], ["…", t("ba chấm")], ["–", t("gạch ngang ngắn")],
+      ["—", t("gạch ngang dài")], ["°", t("độ")], ["№", t("số")], ["✓", t("dấu tích")], ["✗", t("dấu nhân")], ["★", t("ngôi sao")], ["☐", t("ô trống")], ["☑", t("ô đã chọn")],
     ],
   },
   {
-    group: "Dấu câu",
-    chars: [["“", "ngoặc kép mở"], ["”", "ngoặc kép đóng"], ["‘", "nháy đơn mở"], ["’", "nháy đơn đóng"], ["«", "ngoặc góc mở"], ["»", "ngoặc góc đóng"], ["¿", "hỏi ngược"], ["¡", "than ngược"], ["†", "chữ thập"], ["‡", "chữ thập kép"], ["※", "ghi chú"], ["‰", "phần nghìn"]],
+    group: t("Dấu câu"),
+    chars: [["“", t("ngoặc kép mở")], ["”", t("ngoặc kép đóng")], ["‘", t("nháy đơn mở")], ["’", t("nháy đơn đóng")], ["«", t("ngoặc góc mở")], ["»", t("ngoặc góc đóng")], ["¿", t("hỏi ngược")], ["¡", t("than ngược")], ["†", t("chữ thập")], ["‡", t("chữ thập kép")], ["※", t("ghi chú")], ["‰", t("phần nghìn")]],
   },
   {
-    group: "Tiền tệ",
-    chars: [["₫", "đồng"], ["$", "đô la"], ["€", "euro"], ["£", "bảng anh"], ["¥", "yên nhân dân tệ"], ["₩", "won"], ["฿", "baht"], ["₹", "rupee"], ["¢", "xu cent"], ["₿", "bitcoin"]],
+    group: t("Tiền tệ"),
+    chars: [["₫", t("đồng")], ["$", t("đô la")], ["€", "euro"], ["£", t("bảng anh")], ["¥", t("yên nhân dân tệ")], ["₩", "won"], ["฿", "baht"], ["₹", "rupee"], ["¢", "xu cent"], ["₿", "bitcoin"]],
   },
   {
-    group: "Toán học",
+    group: t("Toán học"),
     chars: [
-      ["±", "cộng trừ"], ["×", "nhân"], ["÷", "chia"], ["≠", "khác"], ["≈", "xấp xỉ"], ["≤", "nhỏ hơn hoặc bằng"], ["≥", "lớn hơn hoặc bằng"], ["∞", "vô cực"], ["√", "căn"], ["∑", "tổng"], ["∏", "tích"], ["∫", "tích phân"],
-      ["∂", "đạo hàm riêng"], ["∆", "delta tam giác"], ["∈", "thuộc"], ["∉", "không thuộc"], ["∩", "giao"], ["∪", "hợp"], ["⊂", "tập con"], ["∀", "với mọi"], ["∃", "tồn tại"], ["¹", "mũ một"], ["²", "bình phương"], ["³", "lập phương"],
-      ["½", "một phần hai"], ["¼", "một phần tư"], ["¾", "ba phần tư"], ["‰", "phần nghìn"],
+      ["±", t("cộng trừ")], ["×", t("nhân")], ["÷", "chia"], ["≠", t("khác")], ["≈", t("xấp xỉ")], ["≤", t("nhỏ hơn hoặc bằng")], ["≥", t("lớn hơn hoặc bằng")], ["∞", t("vô cực")], ["√", t("căn")], ["∑", t("tổng")], ["∏", t("tích")], ["∫", t("tích phân")],
+      ["∂", t("đạo hàm riêng")], ["∆", t("delta tam giác")], ["∈", t("thuộc")], ["∉", t("không thuộc")], ["∩", "giao"], ["∪", t("hợp")], ["⊂", t("tập con")], ["∀", t("với mọi")], ["∃", t("tồn tại")], ["¹", t("mũ một")], ["²", t("bình phương")], ["³", t("lập phương")],
+      ["½", t("một phần hai")], ["¼", t("một phần tư")], ["¾", t("ba phần tư")], ["‰", t("phần nghìn")],
     ],
   },
   {
-    group: "Mũi tên",
-    chars: [["←", "trái"], ["→", "phải"], ["↑", "lên"], ["↓", "xuống"], ["↔", "hai chiều"], ["⇐", "kéo theo trái"], ["⇒", "kéo theo"], ["⇔", "tương đương"], ["↗", "chéo lên"], ["↘", "chéo xuống"], ["➜", "mũi tên đậm"], ["↩", "quay lại"]],
+    group: t("Mũi tên"),
+    chars: [["←", t("trái")], ["→", t("phải")], ["↑", t("lên")], ["↓", t("xuống")], ["↔", t("hai chiều")], ["⇐", t("kéo theo trái")], ["⇒", t("kéo theo")], ["⇔", t("tương đương")], ["↗", t("chéo lên")], ["↘", t("chéo xuống")], ["➜", t("mũi tên đậm")], ["↩", t("quay lại")]],
   },
   {
-    group: "Chữ Hy Lạp",
+    group: t("Chữ Hy Lạp"),
     chars: [["α", "alpha"], ["β", "beta"], ["γ", "gamma"], ["δ", "delta"], ["ε", "epsilon"], ["θ", "theta"], ["λ", "lambda"], ["μ", "mu"], ["π", "pi"], ["σ", "sigma"], ["φ", "phi"], ["ω", "omega"], ["Ω", "omega hoa"], ["Σ", "sigma hoa"], ["Δ", "delta hoa"], ["Π", "pi hoa"]],
   },
 ];
@@ -256,16 +258,16 @@ export function SpecialCharsDialog({ editor, onClose }: { editor: Editor; onClos
   const [group, setGroup] = useState(0);
   const shown = q ? SPECIAL.flatMap((g) => g.chars).filter(([c, name]) => c === q || fold(name).includes(fold(q))) : SPECIAL[group].chars;
   return (
-    <Dialog title="Ký tự đặc biệt" onClose={onClose} width={420}>
+    <Dialog title={t("Ký tự đặc biệt")} onClose={onClose} width={420}>
       <div className="special-head">
-        <select value={group} aria-label="Nhóm ký tự" onChange={(e) => (setGroup(Number(e.target.value)), setQ(""))}>
+        <select value={group} aria-label={t("Nhóm ký tự")} onChange={(e) => (setGroup(Number(e.target.value)), setQ(""))}>
           {SPECIAL.map((g, i) => (
             <option key={g.group} value={i}>
               {g.group}
             </option>
           ))}
         </select>
-        <input value={q} placeholder="Tìm theo tên (vd: mũi tên, độ)" aria-label="Tìm ký tự" onChange={(e) => setQ(e.target.value)} />
+        <input value={q} placeholder={t("Tìm theo tên (vd: mũi tên, độ)")} aria-label={t("Tìm ký tự")} onChange={(e) => setQ(e.target.value)} />
       </div>
       <div className="special-grid">
         {[...new Map(shown.map((x) => [x[0], x])).values()].map(([c, name]) => (
@@ -273,7 +275,7 @@ export function SpecialCharsDialog({ editor, onClose }: { editor: Editor; onClos
             {c}
           </button>
         ))}
-        {shown.length === 0 && <p className="muted">Không có ký tự nào khớp.</p>}
+        {shown.length === 0 && <p className="muted">{t("Không có ký tự nào khớp.")}</p>}
       </div>
     </Dialog>
   );
@@ -297,7 +299,7 @@ export function LinkBubble({ editor, onEdit }: { editor: Editor; onEdit: () => v
   if (!s.href || !pos) return null;
   const safe = /^(https?:|mailto:|tel:)/i.test(s.href);
   return createPortal(
-    <div className="link-bubble" style={pos} role="dialog" aria-label="Liên kết" onMouseDown={keepFocus}>
+    <div className="link-bubble" style={pos} role="dialog" aria-label={t("Liên kết")} onMouseDown={keepFocus}>
       {safe ? (
         <a href={s.href} target="_blank" rel="noopener noreferrer">
           <ExternalLink size={14} /> {s.href}
@@ -307,12 +309,12 @@ export function LinkBubble({ editor, onEdit }: { editor: Editor; onEdit: () => v
       )}
       {editor.isEditable && (
         <>
-          <button type="button" className="icon-btn" title="Sửa liên kết" aria-label="Sửa liên kết" onClick={onEdit}>
+          <Button variant="ghost" size="icon" className="icon-btn" title={t("Sửa liên kết")} aria-label={t("Sửa liên kết")} onClick={onEdit}>
             <Pencil size={15} />
-          </button>
-          <button type="button" className="icon-btn" title="Gỡ liên kết" aria-label="Gỡ liên kết" onClick={() => editor.chain().focus().extendMarkRange("link").unsetLink().run()}>
+          </Button>
+          <Button variant="ghost" size="icon" className="icon-btn" title={t("Gỡ liên kết")} aria-label={t("Gỡ liên kết")} onClick={() => editor.chain().focus().extendMarkRange("link").unsetLink().run()}>
             <Unlink size={15} />
-          </button>
+          </Button>
         </>
       )}
     </div>,
@@ -321,29 +323,29 @@ export function LinkBubble({ editor, onEdit }: { editor: Editor; onEdit: () => v
 }
 
 const SHORTCUTS: [string, string][] = [
-  ["Hoàn tác / Làm lại", `${hint("undo")} / ${hint("redo")}`],
-  ["Tìm / Tìm và thay thế", `${hint("find")} / ${hint("replace")}`],
-  ["In đậm, nghiêng, gạch chân", `${hint("bold")}, ${hint("italic")}, ${hint("underline")}`],
-  ["Gạch ngang", `${hint("strike")}`],
-  ["Chỉ số trên / dưới", `${hint("superscript")} / ${hint("subscript")}`],
-  ["Tăng / giảm cỡ chữ", `${hint("sizeUp")} / ${hint("sizeDown")}`],
-  ["Xoá định dạng", `${hint("clearFormatting")}`],
-  ["Văn bản thường / Tiêu đề 1–6", `${hint("normalText")} / ${hint("heading1")}–6`],
-  ["Căn trái, giữa, phải, đều", `${hint("alignLeft")}, E, R, J`],
-  ["Tăng / giảm thụt lề", `${hint("indent")} / ${hint("outdent")}`],
-  ["Danh sách đánh số, dấu đầu dòng, việc cần làm", `${hint("orderedList")}, 8, 9`],
-  ["Liên kết", `${hint("link")}`],
-  ["Nhận xét", `${hint("comment")}`],
-  ["Ngắt trang", `${hint("pageBreak")}`],
-  ["Ngắt dòng", keyLabel("Shift-Enter")],
-  ["Số từ", `${hint("wordCount")}`],
+  [t("Hoàn tác / Làm lại"), `${hint("undo")} / ${hint("redo")}`],
+  [t("Tìm / Tìm và thay thế"), `${hint("find")} / ${hint("replace")}`],
+  [t("In đậm, nghiêng, gạch chân"), `${hint("bold")}, ${hint("italic")}, ${hint("underline")}`],
+  [t("Gạch ngang"), `${hint("strike")}`],
+  [t("Chỉ số trên / dưới"), `${hint("superscript")} / ${hint("subscript")}`],
+  [t("Tăng / giảm cỡ chữ"), `${hint("sizeUp")} / ${hint("sizeDown")}`],
+  [t("Xoá định dạng"), `${hint("clearFormatting")}`],
+  [t("Văn bản thường / Tiêu đề 1–6"), `${hint("normalText")} / ${hint("heading1")}–6`],
+  [t("Căn trái, giữa, phải, đều"), `${hint("alignLeft")}, E, R, J`],
+  [t("Tăng / giảm thụt lề"), `${hint("indent")} / ${hint("outdent")}`],
+  [t("Danh sách đánh số, dấu đầu dòng, việc cần làm"), `${hint("orderedList")}, 8, 9`],
+  [t("Liên kết"), `${hint("link")}`],
+  [t("Nhận xét"), `${hint("comment")}`],
+  [t("Ngắt trang"), `${hint("pageBreak")}`],
+  [t("Ngắt dòng"), keyLabel("Shift-Enter")],
+  [t("Số từ"), `${hint("wordCount")}`],
   ["In", `${hint("print")}`],
-  ["Danh sách phím tắt", `${hint("shortcuts")}`],
+  [t("Danh sách phím tắt"), `${hint("shortcuts")}`],
 ];
 
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   return (
-    <Dialog title="Phím tắt" onClose={onClose} width={480}>
+    <Dialog title={t("Phím tắt")} onClose={onClose} width={480}>
       <table className="shortcuts">
         <tbody>
           {SHORTCUTS.map(([what, keys]) => (

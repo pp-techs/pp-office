@@ -2,6 +2,7 @@
 // table borders, cell colours and column widths. Attribute names are what
 // crates/text/src/yjs.rs reads.
 
+import { t } from "../i18n";
 import { Extension, Mark, Node, mergeAttributes, type Attribute, type Editor } from "@tiptap/core";
 import { Table, TableCell, TableHeader } from "@tiptap/extension-table";
 import { FontFamily } from "@tiptap/extension-text-style";
@@ -61,10 +62,10 @@ export const LINE_FACTOR = 1.15;
 export const FONTS = ["Arial", "Times New Roman", "Calibri", "Cambria", "Georgia", "Verdana", "Tahoma", "Roboto", "Courier New", "Comic Sans MS"];
 export const SIZES = [8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48, 60, 72, 96];
 export const LINE_HEIGHTS: { label: string; value: number }[] = [
-  { label: "Đơn", value: 1 },
+  { label: t("Đơn"), value: 1 },
   { label: "1,15", value: 1.15 },
   { label: "1,5", value: 1.5 },
-  { label: "Gấp đôi", value: 2 },
+  { label: t("Gấp đôi"), value: 2 },
 ];
 
 function scriptMark(name: "superscript" | "subscript", tag: "sup" | "sub", other: string) {

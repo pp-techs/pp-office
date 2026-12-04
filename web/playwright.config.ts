@@ -17,7 +17,8 @@ export default defineConfig({
   fullyParallel: false,
   workers: 2,
   reporter: [["list"]],
-  use: { baseURL: `http://127.0.0.1:${port}`, trace: "retain-on-failure" },
+  // The tests read the Vietnamese interface.
+  use: { locale: "vi-VN", colorScheme: "light", baseURL: `http://127.0.0.1:${port}`, trace: "retain-on-failure" },
   webServer: {
     command: "../target/release/pp-office-server",
     url: `http://127.0.0.1:${port}/api/health`,

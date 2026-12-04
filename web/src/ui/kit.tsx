@@ -1,8 +1,13 @@
 // Small building blocks: popovers, menus, dialogs, a colour picker.
 
-import { Check, ChevronRight, EllipsisVertical, X } from "lucide-react";
-import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { t } from "../i18n";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Menubar, MenubarContent, MenubarMenu, MenubarTrigger } from "@/components/ui/menubar";
+import { Popover as PopoverRoot, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Dialog as DialogRoot, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Check, EllipsisVertical, X } from "lucide-react";
+import { Children, createContext, isValidElement, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 
 /** Keeps the keyboard where it is (in the sheet) when a control is pressed. */
 export const keepFocus = (e: React.MouseEvent) => e.preventDefault();
@@ -20,6 +25,11 @@ export function anchorOf(el: Element, side: "below" | "right" = "below"): Anchor
   return side === "below" ? { x: b.left, y: b.bottom + 2, w: b.width, h: b.height } : { x: b.right, y: b.top, w: b.width, h: b.height };
 }
 
+/** A point or box on the screen, as something to hang a popup from. */
+const virtual = ({ x, y, w = 0, h = 0 }: Anchor, side: "below" | "right") => ({
+  getBoundingClientRect: () => (side === "below" ? new DOMRect(x, y - h, w, h) : new DOMRect(x - w, y, w, h)),
+});
+
 export function Popover({
   anchor,
   onClose,
@@ -33,58 +43,87 @@ export function Popover({
   children: ReactNode;
   className?: string;
   side?: "below" | "right";
+  /** Closed by a press outside and by Escape. */
   modal?: boolean;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
-
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
-    let left = anchor.x;
-    let top = anchor.y;
-    if (left + w > window.innerWidth - 8) {
-      left = side === "right" ? anchor.x - (anchor.w ?? 0) - w : Math.max(8, window.innerWidth - 8 - w);
-    }
-    if (top + h > window.innerHeight - 8) {
-      const above = anchor.y - (anchor.h ?? 0) - h - 4;
-      top = side === "below" && above >= 8 ? above : Math.max(8, window.innerHeight - 8 - h);
-    }
-    setPos({ left: Math.max(8, left), top: Math.max(8, top) });
-  }, [anchor.x, anchor.y, anchor.w, anchor.h, side]);
-
-  useEffect(() => {
-    if (!modal) return;
-    const down = (e: MouseEvent) => {
-      const t = e.target as Element | null;
-      // A press in this one or one opened from it (later in the page) keeps it.
-      const hit = t?.closest(".popover");
-      if (hit && ref.current && (hit === ref.current || ref.current.compareDocumentPosition(hit) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
-      onClose();
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener("mousedown", down, true);
-    document.addEventListener("keydown", key, true);
-    return () => {
-      document.removeEventListener("mousedown", down, true);
-      document.removeEventListener("keydown", key, true);
-    };
-  }, [onClose, modal]);
-
-  const style: CSSProperties = pos ? { left: pos.left, top: pos.top } : { left: anchor.x, top: anchor.y, visibility: "hidden" };
-  return createPortal(
-    <div ref={ref} className={`popover ${className ?? ""}`} style={style}>
-      {children}
-    </div>,
-    document.body,
+  return (
+    <PopoverRoot open onOpenChange={(open) => !open && modal && onClose()}>
+      {/* The keyboard stays where it is (the sheet) unless a field asks for it. */}
+      <PopoverContent anchor={virtual(anchor, side)} side={side === "below" ? "bottom" : "right"} align="start" sideOffset={0} initialFocus={false} finalFocus={false} className={`popover ${className ?? ""}`}>
+        {children}
+      </PopoverContent>
+    </PopoverRoot>
   );
+}
+
+/* A menu's content is taken off the page the moment it closes (`open &&`): the
+ * library would keep it, and the keyboard with it, for another frame, and a key
+ * pressed then would be lost. */
+
+/** Gives the keyboard back as the menu goes, unless something else has it by
+ * then (a dialog, a field the item opened). */
+function GiveBack({ held }: { held: { current: HTMLElement | null } }) {
+  useLayoutEffect(
+    () => () => {
+      const at = document.activeElement;
+      if ((!at || at === document.body || at.closest('[role="menu"]')) && !document.querySelector('[role="dialog"]')) held.current?.focus({ preventScroll: true });
+    },
+    [held],
+  );
+  return null;
+}
+
+function useHeld() {
+  const held = useRef<HTMLElement | null>(null);
+  const hold = () => {
+    const el = document.activeElement as HTMLElement | null;
+    if (el && !el.closest('[role="menu"],[role="menubar"]')) held.current = el;
+  };
+  return [held, hold] as const;
+}
+
+/** Where the keyboard was before the menu took it. */
+const Held = createContext<{ current: HTMLElement | null }>({ current: null });
+
+/** A menu at a point: context menus and lists the grid opens. */
+export function Menu({ anchor, items, onClose }: { anchor: Anchor; items: MenuItem[]; onClose: () => void }) {
+  const [held, hold] = useHeld();
+  useState(hold);
+  return (
+    <DropdownMenu open onOpenChange={(open) => !open && onClose()}>
+      <DropdownMenuContent anchor={virtual(anchor, "below")} sideOffset={0} collisionAvoidance={{ side: "shift", align: "shift", fallbackAxisSide: "none" }} className="menu" finalFocus={false}>
+        <GiveBack held={held} />
+        <Held value={held}>
+          <MenuItems items={items} />
+        </Held>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** The editors' menu bar. `items` is read when its menu opens. */
+export function AppMenubar({ label, menus }: { label: string; menus: { label: string; items: () => MenuItem[] }[] }) {
+  const [held, hold] = useHeld();
+  return (
+    <Menubar className="menubar" aria-label={label} modal={false} onPointerDownCapture={hold} onFocusCapture={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && (held.current = e.relatedTarget as HTMLElement)}>
+      {menus.map((m) => (
+        <MenubarMenu key={m.label}>
+          <MenubarTrigger className="menubar-item" onMouseDown={keepFocus}>
+            {m.label}
+          </MenubarTrigger>
+          <MenubarContent className="menu" sideOffset={1} alignOffset={0} finalFocus={() => (document.querySelector('[role="dialog"]') ? false : (held.current ?? false))}>
+            <Held value={held}>
+              <LazyItems items={m.items} />
+            </Held>
+          </MenubarContent>
+        </MenubarMenu>
+      ))}
+    </Menubar>
+  );
+}
+
+function LazyItems({ items }: { items: () => MenuItem[] }) {
+  return <MenuItems items={items()} />;
 }
 
 export type MenuItem =
@@ -102,44 +141,54 @@ export type MenuItem =
       render?: (close: () => void) => ReactNode;
     };
 
-export function MenuList({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
-  const [sub, setSub] = useState<{ index: number; anchor: Anchor } | null>(null);
+export function MenuItems({ items }: { items: MenuItem[] }) {
+  const held = useContext(Held);
+  // At once, not when the menu has gone: a key pressed in between must not be
+  // lost. What the item does may then move the keyboard elsewhere.
+  const pick = (onClick?: () => void) => {
+    held.current?.focus({ preventScroll: true });
+    onClick?.();
+  };
   const hasIcons = items.some((i) => i !== "sep" && (i.icon || i.checked !== undefined));
   return (
-    <div className="menu" role="menu" onMouseDown={keepFocus}>
+    <>
       {items.map((item, i) => {
-        if (item === "sep") return <div key={i} className="menu-sep" />;
-        if (item.render && !item.label) return <div key={i}>{item.render(onClose)}</div>;
-        const open = sub?.index === i;
-        return (
-          <div
-            key={i}
-            role="menuitem"
-            aria-disabled={item.disabled || undefined}
-            className={`menu-item${item.disabled ? " disabled" : ""}${item.danger ? " danger" : ""}${open ? " open" : ""}`}
-            onMouseEnter={(e) => {
-              if (!item.disabled && (item.children || item.render)) setSub({ index: i, anchor: anchorOf(e.currentTarget, "right") });
-              else setSub(null);
-            }}
-            onClick={() => {
-              if (item.disabled || item.children || item.render) return;
-              onClose();
-              item.onClick?.();
-            }}
-          >
+        if (item === "sep") return <DropdownMenuSeparator key={i} />;
+        if (item.render && !item.label) return <CustomItem key={i} render={item.render} />;
+        const body = (
+          <>
             {hasIcons && <span className="menu-icon">{item.checked ? <Check size={15} /> : item.icon}</span>}
             <span className="menu-label">{item.label}</span>
             {item.hint && <span className="menu-hint">{item.hint}</span>}
-            {(item.children || item.render) && <ChevronRight size={14} className="menu-more" />}
-            {open && sub && (
-              <Popover anchor={sub.anchor} side="right" onClose={() => setSub(null)} modal={false}>
-                {item.children ? <MenuList items={item.children} onClose={onClose} /> : <div onMouseDown={keepFocus}>{item.render!(onClose)}</div>}
-              </Popover>
-            )}
-          </div>
+          </>
+        );
+        if (item.children || item.render)
+          return (
+            <DropdownMenuSub key={i}>
+              <DropdownMenuSubTrigger className="menu-item" disabled={item.disabled}>
+                {body}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="menu">{item.children ? <MenuItems items={item.children} /> : <CustomItem render={item.render!} />}</DropdownMenuSubContent>
+            </DropdownMenuSub>
+          );
+        return (
+          <DropdownMenuItem key={i} className="menu-item" variant={item.danger ? "destructive" : "default"} disabled={item.disabled} onClick={() => pick(item.onClick)}>
+            {body}
+          </DropdownMenuItem>
         );
       })}
-    </div>
+    </>
+  );
+}
+
+/** Free content inside a menu; `close` closes the whole menu. */
+function CustomItem({ render }: { render: (close: () => void) => ReactNode }) {
+  const closer = useRef<HTMLDivElement>(null);
+  return (
+    <>
+      <div onMouseDown={keepFocus}>{render(() => closer.current?.click())}</div>
+      <DropdownMenuItem ref={closer} className="tw:hidden" aria-hidden />
+    </>
   );
 }
 
@@ -161,39 +210,30 @@ export function Drop({
   disabled?: boolean;
   width?: number;
 }) {
-  const [anchor, setAnchor] = useState<Anchor | null>(null);
-  const closedAt = useRef(0);
-  // Closed by a press outside: that press must not open it again.
-  const dismiss = () => {
-    closedAt.current = Date.now();
-    setAnchor(null);
-  };
-  // Closed by picking something in it: free to open again at once.
-  const close = () => setAnchor(null);
+  const [open, setOpen] = useState(false);
+  const [held, hold] = useHeld();
+  const trigger = <Button variant="toolbar" size="toolbar" className={`tb-btn ${className ?? ""}${open ? " active" : ""}`} title={title} aria-label={title} disabled={disabled} style={width ? { width } : undefined} onPointerDownCapture={hold} onMouseDown={keepFocus} />;
+  if (items)
+    return (
+      <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
+        <DropdownMenuTrigger render={trigger}>{label}</DropdownMenuTrigger>
+        {open && (
+          <DropdownMenuContent className="menu" finalFocus={false}>
+            <GiveBack held={held} />
+            <Held value={held}>
+              <MenuItems items={typeof items === "function" ? items() : items} />
+            </Held>
+          </DropdownMenuContent>
+        )}
+      </DropdownMenu>
+    );
   return (
-    <>
-      <button
-        type="button"
-        className={`tb-btn ${className ?? ""}${anchor ? " active" : ""}`}
-        title={title}
-        aria-label={title}
-        disabled={disabled}
-        style={width ? { width } : undefined}
-        onMouseDown={keepFocus}
-        onClick={(e) => {
-          // The press that closed the popover must not open it again.
-          if (Date.now() - closedAt.current < 250) return;
-          setAnchor(anchor ? null : anchorOf(e.currentTarget));
-        }}
-      >
-        {label}
-      </button>
-      {anchor && (
-        <Popover anchor={anchor} onClose={dismiss}>
-          {items ? <MenuList items={typeof items === "function" ? items() : items} onClose={close} /> : <div onMouseDown={(e) => (e.target as Element).closest("input,select,textarea") || e.preventDefault()}>{children?.(close)}</div>}
-        </Popover>
-      )}
-    </>
+    <PopoverRoot open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={trigger}>{label}</PopoverTrigger>
+      <PopoverContent align="start" initialFocus={false} finalFocus={false} className="popover">
+        <div onMouseDown={(e) => (e.target as Element).closest("input,select,textarea") || e.preventDefault()}>{children?.(() => setOpen(false))}</div>
+      </PopoverContent>
+    </PopoverRoot>
   );
 }
 
@@ -217,8 +257,7 @@ export function Toolbar({ label, children }: { label: string; children: ReactNod
   const widths = useRef<number[]>([]);
   const [room, setRoom] = useState(Infinity);
   const [hidden, setHidden] = useState("");
-  const [anchor, setAnchor] = useState<Anchor | null>(null);
-  const closedAt = useRef(0);
+  const [open, setOpen] = useState(false);
 
   useLayoutEffect(() => {
     const el = bar.current;
@@ -252,7 +291,7 @@ export function Toolbar({ label, children }: { label: string; children: ReactNod
     }
     const next = out.sort((a, b) => a - b).join(",");
     if (next !== hidden) setHidden(next);
-    if (!next && anchor) setAnchor(null);
+    if (!next && open) setOpen(false);
   });
 
   const out = new Set(hidden ? hidden.split(",").map(Number) : []);
@@ -271,34 +310,16 @@ export function Toolbar({ label, children }: { label: string; children: ReactNod
     <div ref={bar} className="toolbar" role="toolbar" aria-label={label}>
       {draw(false)}
       {out.size > 0 && (
-        <button
-          type="button"
-          className={`tb-btn tb-more${anchor ? " active" : ""}`}
-          title="Thêm"
-          aria-label="Thêm"
-          aria-expanded={!!anchor}
-          onMouseDown={keepFocus}
-          onClick={(e) => {
-            if (Date.now() - closedAt.current < 250) return;
-            setAnchor(anchor ? null : anchorOf(e.currentTarget));
-          }}
-        >
-          <EllipsisVertical size={17} />
-        </button>
-      )}
-      {anchor && out.size > 0 && (
-        <Popover
-          anchor={anchor}
-          className="tb-overflow"
-          onClose={() => {
-            closedAt.current = Date.now();
-            setAnchor(null);
-          }}
-        >
-          <div ref={row} className="tb-overflow-row" role="toolbar" aria-label={`${label}: thêm`} onMouseDown={(e) => (e.target as Element).closest("input,select,textarea") || e.preventDefault()}>
-            {draw(true)}
-          </div>
-        </Popover>
+        <PopoverRoot open={open} onOpenChange={setOpen}>
+          <PopoverTrigger render={<Button variant="toolbar" size="toolbar" className={`tb-btn tb-more${open ? " active" : ""}`} title={t("Thêm")} aria-label={t("Thêm")} onMouseDown={keepFocus} />}>
+            <EllipsisVertical size={17} />
+          </PopoverTrigger>
+          <PopoverContent align="end" initialFocus={false} finalFocus={false} className="popover tb-overflow">
+            <div ref={row} className="tb-overflow-row" role="toolbar" aria-label={t("{}: thêm", label)} onMouseDown={(e) => (e.target as Element).closest("input,select,textarea") || e.preventDefault()}>
+              {draw(true)}
+            </div>
+          </PopoverContent>
+        </PopoverRoot>
       )}
     </div>
   );
@@ -306,9 +327,9 @@ export function Toolbar({ label, children }: { label: string; children: ReactNod
 
 export function Btn({ icon, title, onClick, active, disabled, className }: { icon: ReactNode; title: string; onClick: () => void; active?: boolean; disabled?: boolean; className?: string }) {
   return (
-    <button type="button" className={`tb-btn ${className ?? ""}${active ? " on" : ""}`} title={title} aria-label={title} aria-pressed={active} disabled={disabled} onMouseDown={keepFocus} onClick={onClick}>
+    <Button variant="toolbar" size="toolbar" className={`tb-btn ${className ?? ""}${active ? " on" : ""}`} title={title} aria-label={title} aria-pressed={active} disabled={disabled} onMouseDown={keepFocus} onClick={onClick}>
       {icon}
-    </button>
+    </Button>
   );
 }
 
@@ -323,7 +344,7 @@ const PALETTE = [
   ["#5b0f00", "#660000", "#783f04", "#7f6000", "#274e13", "#0c343d", "#1c4587", "#073763", "#20124d", "#4c1130"],
 ];
 
-export function ColorGrid({ value, onPick, noneLabel = "Không màu" }: { value?: string | null; onPick: (color: string | null) => void; noneLabel?: string }) {
+export function ColorGrid({ value, onPick, noneLabel = t("Không màu") }: { value?: string | null; onPick: (color: string | null) => void; noneLabel?: string }) {
   return (
     <div className="colors">
       <button type="button" className="colors-none" onMouseDown={keepFocus} onClick={() => onPick(null)}>
@@ -346,7 +367,7 @@ export function ColorGrid({ value, onPick, noneLabel = "Không màu" }: { value?
         </div>
       ))}
       <label className="colors-custom">
-        Màu khác
+        {t("Màu khác")}
         <input type="color" defaultValue={value ?? "#1a73e8"} onChange={(e) => onPick(e.target.value)} />
       </label>
     </div>
@@ -354,30 +375,19 @@ export function ColorGrid({ value, onPick, noneLabel = "Không màu" }: { value?
 }
 
 export function Dialog({ title, onClose, children, footer, width = 440 }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number }) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener("keydown", key, true);
-    return () => document.removeEventListener("keydown", key, true);
-  }, [onClose]);
-  return createPortal(
-    <div className="dialog-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" style={{ width }} role="dialog" aria-label={title}>
+  return (
+    <DialogRoot open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent showCloseButton={false} className="dialog" style={{ width }}>
         <div className="dialog-head">
-          <h2>{title}</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Đóng">
+          <DialogTitle render={<h2 />}>{title}</DialogTitle>
+          <Button variant="ghost" size="icon" className="icon-btn" onClick={onClose} aria-label={t("Đóng")}>
             <X size={18} />
-          </button>
+          </Button>
         </div>
         <div className="dialog-body">{children}</div>
         {footer && <div className="dialog-foot">{footer}</div>}
-      </div>
-    </div>,
-    document.body,
+      </DialogContent>
+    </DialogRoot>
   );
 }
 
@@ -386,9 +396,9 @@ export function Panel({ title, onClose, children }: { title: string; onClose: ()
     <aside className="panel">
       <div className="panel-head">
         <h2>{title}</h2>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="Đóng">
+        <Button variant="ghost" size="icon" className="icon-btn" onClick={onClose} aria-label={t("Đóng")}>
           <X size={18} />
-        </button>
+        </Button>
       </div>
       <div className="panel-body">{children}</div>
     </aside>
@@ -396,7 +406,7 @@ export function Panel({ title, onClose, children }: { title: string; onClose: ()
 }
 
 /** A text prompt as a dialog. */
-export function Prompt({ title, label, initial, onSubmit, onClose, action = "Lưu" }: { title: string; label: string; initial: string; onSubmit: (value: string) => void; onClose: () => void; action?: string }) {
+export function Prompt({ title, label, initial, onSubmit, onClose, action = t("Lưu") }: { title: string; label: string; initial: string; onSubmit: (value: string) => void; onClose: () => void; action?: string }) {
   const [value, setValue] = useState(initial);
   const submit = () => {
     if (value.trim() === "") return;
@@ -410,12 +420,12 @@ export function Prompt({ title, label, initial, onSubmit, onClose, action = "Lư
       width={380}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose}>
-            Huỷ
-          </button>
-          <button type="button" className="btn primary" onClick={submit}>
+          <Button variant="outline" className="btn" onClick={onClose}>
+            {t("Huỷ")}
+          </Button>
+          <Button className="btn primary" onClick={submit}>
             {action}
-          </button>
+          </Button>
         </>
       }
     >

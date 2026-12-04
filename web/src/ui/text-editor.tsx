@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button";
+import { t } from "../i18n";
 import { caps } from "../caps";
 import { EditorContent, useEditor, useEditorState, type Editor as Tiptap } from "@tiptap/react";
 import { useReportName } from "../embed";
@@ -17,7 +19,7 @@ import { TextHistory } from "./text-history";
 import { importFile } from "./import-file";
 import { CellSelection } from "@tiptap/pm/tables";
 import { TextSelection } from "@tiptap/pm/state";
-import { Dialog, keepFocus, MenuList, Popover, Prompt, type Anchor } from "./kit";
+import { Dialog, keepFocus, Menu, Prompt, type Anchor } from "./kit";
 import { IndentDialog, PageSetupDialog, SpacingDialog, TableDialog } from "./text-dialogs";
 import { DocMenuBar, tableItems, type DocActions } from "./text-menus";
 import { Ruler, VerticalRuler } from "./text-ruler";
@@ -73,9 +75,9 @@ export function TextEditor({ id, onHome, onOpen }: { id: string; onHome: () => v
     return (
       <div className="center-screen">
         <p>{error}</p>
-        <button type="button" className="btn primary" onClick={rev == null ? onHome : () => setRev(null)}>
-          {rev == null ? "Về danh sách tài liệu" : "Quay lại bản hiện tại"}
-        </button>
+        <Button className="btn primary" onClick={rev == null ? onHome : () => setRev(null)}>
+          {rev == null ? t("Về danh sách tài liệu") : t("Quay lại bản hiện tại")}
+        </Button>
       </div>
     );
   }
@@ -83,7 +85,7 @@ export function TextEditor({ id, onHome, onOpen }: { id: string; onHome: () => v
     return (
       <div className="center-screen">
         <LoaderCircle className="spin" size={28} />
-        <p>Đang mở tài liệu…</p>
+        <p>{t("Đang mở tài liệu…")}</p>
       </div>
     );
   }
@@ -200,7 +202,7 @@ function Writer({
       const blob = await res.blob();
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = `${name.trim() || "Tài liệu"}.docx`;
+      a.download = `${name.trim() || t("Tài liệu")}.docx`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
       let report: Report | null = null;
@@ -211,7 +213,7 @@ function Writer({
       }
       setNote(describeReport(report, "xuất"));
     } catch (e) {
-      notice(`Không xuất được .docx: ${(e as Error).message}`);
+      notice(t("Không xuất được .docx: {}", (e as Error).message));
     }
   }, [session.id, name, notice]);
   const user = { name: session.me?.name ?? credentials().user, color: session.me?.color ?? "#0f7b55" };
@@ -253,7 +255,7 @@ function Writer({
       extensions: extensions(session, user),
       editable,
       editorProps: {
-        attributes: { class: "doc-body", spellcheck: "true", lang: "vi", "aria-label": "Nội dung tài liệu" },
+        attributes: { class: "doc-body", spellcheck: "true", lang: "vi", "aria-label": t("Nội dung tài liệu") },
         handlePaste: (_view, event) => {
           const files = [...(event.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
           if (!files.length || !editorRef.current) return false;
@@ -348,7 +350,7 @@ function Writer({
     }
     const { from, to, empty } = e.state.selection;
     if (empty) {
-      notice("Chọn một đoạn văn bản để nhận xét.");
+      notice(t("Chọn một đoạn văn bản để nhận xét."));
       return;
     }
     setDialog({ kind: "comment", quote: e.state.doc.textBetween(from, to, " ") });
@@ -378,7 +380,7 @@ function Writer({
 
   const newDoc = async () => {
     try {
-      const made = await api<{ id: string }>("/docs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Tài liệu chưa đặt tên", kind: "text" }) });
+      const made = await api<{ id: string }>("/docs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: t("Tài liệu chưa đặt tên"), kind: "text" }) });
       window.open(`/d/${made.id}${location.search}`, "_blank");
     } catch (e) {
       notice(String((e as Error).message));
@@ -440,23 +442,23 @@ function Writer({
   return (
     <div className="app doc-app">
       <header className="titlebar">
-        <button type="button" className="logo doc-logo" onClick={onHome} disabled={!caps.admin} title="Danh sách tài liệu" aria-label="Danh sách tài liệu">
+        <button type="button" className="logo doc-logo" onClick={onHome} disabled={!caps.admin} title={t("Danh sách tài liệu")} aria-label={t("Danh sách tài liệu")}>
           <FileText size={22} />
         </button>
         <div className="title-col">
           <div className="title-row">
-            <TitleInput name={name} label="Tên tài liệu" disabled={!editable} onRename={(n) => void rename(n)} onDone={() => editor?.commands.focus()} />
+            <TitleInput name={name} label={t("Tên tài liệu")} disabled={!editable} onRename={(n) => void rename(n)} onDone={() => editor?.commands.focus()} />
             {status && <SaveState status={status} pending={session.pending} />}
             {!session.canWrite && !session.frozen && (
               <span className="save-state">
-                <Lock size={13} /> {session.canComment ? "Chỉ nhận xét" : "Chỉ xem"}
+                <Lock size={13} /> {session.canComment ? t("Chỉ nhận xét") : t("Chỉ xem")}
               </span>
             )}
           </div>
           {actions && !session.frozen && <DocMenuBar actions={actions} onSpacing={() => setDialog({ kind: "spacing" })} />}
         </div>
         <div className="title-side">
-          <div className="peers" aria-label="Người đang xem">
+          <div className="peers" aria-label={t("Người đang xem")}>
             {peers.slice(0, 6).map((peer) => (
               <span key={peer.id} className="avatar" style={{ background: peer.color }} title={peer.name}>
                 {initials(peer.name)}
@@ -466,12 +468,12 @@ function Writer({
           </div>
           {!session.frozen && (
             <>
-              <button type="button" className={`btn${panel === "comments" ? " on" : ""}`} aria-pressed={panel === "comments"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
-                <MessageSquare size={15} /> Nhận xét
-              </button>
-              <button type="button" className={`btn${panel === "history" ? " on" : ""}`} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
-                <History size={15} /> Lịch sử
-              </button>
+              <Button variant="outline" className={`btn${panel === "comments" ? " on" : ""}`} aria-pressed={panel === "comments"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
+                <MessageSquare size={15} />{" "}{t("Nhận xét")}
+              </Button>
+              <Button variant="outline" className={`btn${panel === "history" ? " on" : ""}`} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
+                <History size={15} />{" "}{t("Lịch sử")}
+              </Button>
             </>
           )}
         </div>
@@ -479,17 +481,17 @@ function Writer({
       {note && (
         <div className="banner" role="status">
           {note}
-          <button type="button" className="btn" onClick={() => setNote(null)}>
-            Đóng
-          </button>
+          <Button variant="outline" className="btn" onClick={() => setNote(null)}>
+            {t("Đóng")}
+          </Button>
         </div>
       )}
       {session.frozen && (
         <div className="banner">
-          Bạn đang xem phiên bản {revision}. Bản này chỉ để xem.
+          {t("Bạn đang xem phiên bản")}{" "}{revision}{t(". Bản này chỉ để xem.")}
           {caps.admin && (
-            <button
-              type="button"
+            <Button variant="outline"
+             
               className="btn"
               onClick={async () => {
                 try {
@@ -500,12 +502,12 @@ function Writer({
                 }
               }}
             >
-              Tạo bản sao từ phiên bản này
-            </button>
+              {t("Tạo bản sao từ phiên bản này")}
+            </Button>
           )}
-          <button type="button" className="btn primary" onClick={() => viewRevision(null)}>
-            Quay lại bản hiện tại
-          </button>
+          <Button className="btn primary" onClick={() => viewRevision(null)}>
+            {t("Quay lại bản hiện tại")}
+          </Button>
         </div>
       )}
       {editor && editable && (
@@ -547,7 +549,7 @@ function Writer({
         {panel === "history" && <TextHistory session={session} onView={viewRevision} onName={() => setDialog({ kind: "nameVersion" })} onClose={() => setPanel(null)} />}
       </div>
       <footer className="doc-foot">
-        <span>{state?.words ?? 0} từ</span>
+        <span>{state?.words ?? 0}{" "}{t("từ")}</span>
       </footer>
       <input
         ref={fileInput}
@@ -588,14 +590,14 @@ function Writer({
       )}
       {dialog?.kind === "nameVersion" && (
         <Prompt
-          title="Đặt tên phiên bản"
-          label="Tên phiên bản"
+          title={t("Đặt tên phiên bản")}
+          label={t("Tên phiên bản")}
           initial=""
           onClose={() => setDialog(null)}
           onSubmit={async (label) => {
             try {
               await api(`/docs/${session.id}/versions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ label }) });
-              notice("Đã đặt tên phiên bản.");
+              notice(t("Đã đặt tên phiên bản."));
               bump();
             } catch (e) {
               notice(String((e as Error).message));
@@ -611,9 +613,7 @@ function Writer({
       {dialog?.kind === "table" && editor && <TableDialog editor={editor} onClose={() => setDialog(null)} />}
       {dialog?.kind === "indent" && editor && <IndentDialog editor={editor} onClose={() => setDialog(null)} />}
       {cellMenu && editor && (
-        <Popover anchor={cellMenu} onClose={() => setCellMenu(null)}>
-          <MenuList items={tableItems(editor, () => setDialog({ kind: "table" }))} onClose={() => setCellMenu(null)} />
-        </Popover>
+        <Menu anchor={cellMenu} items={tableItems(editor, () => setDialog({ kind: "table" }))} onClose={() => setCellMenu(null)} />
       )}
       {editor && !dialog && <LinkBubble editor={editor} onEdit={openLink} />}
       {toast && (
@@ -635,27 +635,27 @@ function LinkPrompt({ href, onSubmit, onClose }: { href: string; onSubmit: (href
   };
   return (
     <Dialog
-      title="Liên kết"
+      title={t("Liên kết")}
       onClose={onClose}
       width={420}
       footer={
         <>
           {href && (
-            <button type="button" className="btn left" onClick={() => (onClose(), onSubmit(""))}>
-              Bỏ liên kết
-            </button>
+            <Button variant="outline" className="btn left" onClick={() => (onClose(), onSubmit(""))}>
+              {t("Bỏ liên kết")}
+            </Button>
           )}
-          <button type="button" className="btn" onClick={onClose}>
-            Huỷ
-          </button>
-          <button type="button" className="btn primary" onClick={submit}>
-            Áp dụng
-          </button>
+          <Button variant="outline" className="btn" onClick={onClose}>
+            {t("Huỷ")}
+          </Button>
+          <Button className="btn primary" onClick={submit}>
+            {t("Áp dụng")}
+          </Button>
         </>
       }
     >
       <label className="field">
-        <span>Địa chỉ</span>
+        <span>{t("Địa chỉ")}</span>
         <input autoFocus value={value} placeholder="https://…" onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), submit())} />
       </label>
     </Dialog>
@@ -671,23 +671,23 @@ function CommentPrompt({ quote, onSubmit, onClose }: { quote: string; onSubmit: 
   };
   return (
     <Dialog
-      title="Thêm nhận xét"
+      title={t("Thêm nhận xét")}
       onClose={onClose}
       width={420}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose}>
-            Huỷ
-          </button>
-          <button type="button" className="btn primary" onClick={submit} disabled={!value.trim()}>
-            Nhận xét
-          </button>
+          <Button variant="outline" className="btn" onClick={onClose}>
+            {t("Huỷ")}
+          </Button>
+          <Button className="btn primary" onClick={submit} disabled={!value.trim()}>
+            {t("Nhận xét")}
+          </Button>
         </>
       }
     >
       <blockquote className="comment-quote">{quote.length > 200 ? quote.slice(0, 200) + "…" : quote}</blockquote>
       <label className="field">
-        <span>Nhận xét</span>
+        <span>{t("Nhận xét")}</span>
         <textarea autoFocus rows={4} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), submit())} />
       </label>
     </Dialog>

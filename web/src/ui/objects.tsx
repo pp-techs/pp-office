@@ -1,5 +1,7 @@
 // Charts and images: things that float over the cells.
 
+import { Button } from "@/components/ui/button";
+import { t } from "../i18n";
 import { Chart, registerables, type ChartConfiguration } from "chart.js";
 import { Pencil, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -50,7 +52,7 @@ function chartConfig(ctx: EditorCtx, v: ChartValue): ChartConfiguration {
   for (let j = firstCol; j < cols; j++) {
     const points: (number | null)[] = [];
     for (let i = firstRow; i < rows; i++) points.push(num(values[i]?.[j]));
-    series.push({ label: v.headerRow ? (text[0]?.[j] ?? "") : `Chuỗi ${j - firstCol + 1}`, data: points });
+    series.push({ label: v.headerRow ? (text[0]?.[j] ?? "") : t("Chuỗi {}", j - firstCol + 1), data: points });
   }
   const title = { display: v.title !== "", text: v.title, font: { size: 14, weight: 600 as const }, color: "#1f1f1f" };
   const common = { responsive: true, maintainAspectRatio: false, animation: false as const };
@@ -125,7 +127,7 @@ function ChartView({ ctx, value }: { ctx: EditorCtx; value: ChartValue }) {
       chart.current = null;
     };
   }, [key]);
-  return <canvas ref={canvas} role="img" aria-label={value.title || "Biểu đồ"} />;
+  return <canvas ref={canvas} role="img" aria-label={value.title || t("Biểu đồ")} />;
 }
 
 function Floating({ ctx, extra, selected, onSelect, onEdit }: { ctx: EditorCtx; extra: Extra; selected: boolean; onSelect: () => void; onEdit?: () => void }) {
@@ -190,13 +192,13 @@ function Floating({ ctx, extra, selected, onSelect, onEdit }: { ctx: EditorCtx; 
         <>
           <div className="object-tools" onMouseDown={(e) => e.stopPropagation()}>
             {onEdit && (
-              <button type="button" className="icon-btn" title="Sửa biểu đồ" aria-label="Sửa biểu đồ" onClick={onEdit}>
+              <Button variant="ghost" size="icon" className="icon-btn" title={t("Sửa biểu đồ")} aria-label={t("Sửa biểu đồ")} onClick={onEdit}>
                 <Pencil size={14} />
-              </button>
+              </Button>
             )}
-            <button type="button" className="icon-btn" title="Xoá" aria-label="Xoá" onClick={remove}>
+            <Button variant="ghost" size="icon" className="icon-btn" title={t("Xoá")} aria-label={t("Xoá")} onClick={remove}>
               <Trash2 size={14} />
-            </button>
+            </Button>
           </div>
           <div className="object-size" onMouseDown={(e) => start(e, "size")} />
         </>

@@ -2,6 +2,7 @@
 // charts, images. The core stores them as keyed JSON and moves their `rect`
 // and `anchor` when rows and columns are inserted or removed.
 
+import { t } from "./i18n";
 import type { Rect } from "./types";
 
 export interface FilterValue {
@@ -134,28 +135,28 @@ export function fits(rule: ValidationValue, input: string, allowed: string[] | n
 
 export function describe(rule: ValidationValue): string {
   const ops: Record<string, string> = {
-    between: "trong khoảng",
-    notBetween: "ngoài khoảng",
-    gt: "lớn hơn",
-    gte: "lớn hơn hoặc bằng",
-    lt: "nhỏ hơn",
-    lte: "nhỏ hơn hoặc bằng",
-    eq: "bằng",
-    neq: "khác",
+    between: t("trong khoảng"),
+    notBetween: t("ngoài khoảng"),
+    gt: t("lớn hơn"),
+    gte: t("lớn hơn hoặc bằng"),
+    lt: t("nhỏ hơn"),
+    lte: t("nhỏ hơn hoặc bằng"),
+    eq: t("bằng"),
+    neq: t("khác"),
   };
-  const cond = `${ops[rule.op ?? "between"]} ${rule.a ?? ""}${rule.b && (rule.op === "between" || rule.op === "notBetween") ? ` và ${rule.b}` : ""}`;
+  const cond = `${ops[rule.op ?? "between"]} ${rule.a ?? ""}${rule.b && (rule.op === "between" || rule.op === "notBetween") ? t(" và {}", rule.b) : ""}`;
   switch (rule.type) {
     case "list":
-      return `Một trong: ${(rule.values ?? []).join(", ")}`;
+      return t("Một trong: {}", (rule.values ?? []).join(", "));
     case "range":
-      return `Một giá trị trong ${rule.source ?? ""}`;
+      return t("Một giá trị trong {}", rule.source ?? "");
     case "checkbox":
-      return "Hộp kiểm";
+      return t("Hộp kiểm");
     case "number":
-      return `${rule.integer ? "Số nguyên" : "Số"} ${cond}`;
+      return `${rule.integer ? t("Số nguyên") : t("Số")} ${cond}`;
     case "textLength":
-      return `Độ dài văn bản ${cond}`;
+      return t("Độ dài văn bản {}", cond);
     case "date":
-      return `Ngày ${cond}`;
+      return t("Ngày {}", cond);
   }
 }

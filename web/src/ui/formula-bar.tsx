@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { selectionLabel } from "../commands";
 import { colName, parseRect } from "../types";
@@ -58,7 +59,7 @@ export function FormulaBar({ ctx }: { ctx: EditorCtx }) {
     <div className="formulabar">
       <input
         className="namebox"
-        aria-label="Ô hoặc dải ô"
+        aria-label={t("Ô hoặc dải ô")}
         value={name ?? label}
         spellCheck={false}
         onFocus={(e) => {
@@ -79,8 +80,8 @@ export function FormulaBar({ ctx }: { ctx: EditorCtx }) {
                 const p = grid.primary();
                 const abs = (r: number, c: number) => `$${colName(c)}$${r}`;
                 const formula = `${q}!${abs(p.r1, p.c1)}${p.r1 === p.r2 && p.c1 === p.c2 ? "" : ":" + abs(p.r2, p.c2)}`;
-                if (session.apply([{ t: "nameSet", name: text, formula }])) ctx.ui.notice(`Đã đặt tên “${text}” cho ${label}.`);
-              } else ctx.ui.notice("Không tìm thấy ô hoặc dải ô này.");
+                if (session.apply([{ t: "nameSet", name: text, formula }])) ctx.ui.notice(t("Đã đặt tên “{}” cho {}.", text, label));
+              } else ctx.ui.notice(t("Không tìm thấy ô hoặc dải ô này."));
             }
             setName(null);
             grid.focus();
@@ -96,7 +97,7 @@ export function FormulaBar({ ctx }: { ctx: EditorCtx }) {
       <textarea
         ref={bar}
         className="formula-input"
-        aria-label="Thanh công thức"
+        aria-label={t("Thanh công thức")}
         rows={1}
         spellCheck={false}
         readOnly={!session.canWrite}

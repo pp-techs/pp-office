@@ -27,3 +27,12 @@ test("the host gives a token and a theme, and hears of a rename", async ({ page,
   await title.press("Enter");
   await expect.poll(() => page.evaluate(() => (window as unknown as { heard: unknown[] }).heard)).toEqual([{ type: "pp-office:renamed", id, name: "Tên mới" }]);
 });
+
+test("the address chooses the language and the theme", async ({ page, request }) => {
+  const { id } = await (await request.post("/api/docs", { data: { kind: "text" } })).json();
+  await page.goto(`/d/${id}?lang=en&theme=dark`);
+  await expect(page.getByLabel("Document name")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(22, 25, 26)");
+  await expect(page.locator(".doc-page").first()).toHaveCSS("background-color", "rgb(255, 255, 255)");
+});

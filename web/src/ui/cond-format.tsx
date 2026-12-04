@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button";
+import { t } from "../i18n";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { parseRect, rectName } from "../types";
@@ -31,30 +33,30 @@ type Kind =
   | "bar";
 
 const KINDS: [Kind, string, number][] = [
-  ["notBlank", "Ô không trống", 0],
-  ["blank", "Ô trống", 0],
-  ["contains", "Văn bản chứa", 1],
-  ["notContains", "Văn bản không chứa", 1],
-  ["begins", "Văn bản bắt đầu bằng", 1],
-  ["ends", "Văn bản kết thúc bằng", 1],
-  ["textIs", "Văn bản chính xác là", 1],
-  ["gt", "Lớn hơn", 1],
-  ["gte", "Lớn hơn hoặc bằng", 1],
-  ["lt", "Nhỏ hơn", 1],
-  ["lte", "Nhỏ hơn hoặc bằng", 1],
-  ["eq", "Bằng", 1],
-  ["neq", "Khác", 1],
-  ["between", "Trong khoảng", 2],
-  ["notBetween", "Ngoài khoảng", 2],
-  ["duplicate", "Giá trị trùng lặp", 0],
-  ["unique", "Giá trị duy nhất", 0],
-  ["above", "Trên trung bình", 0],
-  ["below", "Dưới trung bình", 0],
-  ["top", "N giá trị lớn nhất", 1],
-  ["bottom", "N giá trị nhỏ nhất", 1],
-  ["formula", "Công thức tuỳ chỉnh", 1],
-  ["scale", "Thang màu", 0],
-  ["bar", "Thanh dữ liệu", 0],
+  ["notBlank", t("Ô không trống"), 0],
+  ["blank", t("Ô trống"), 0],
+  ["contains", t("Văn bản chứa"), 1],
+  ["notContains", t("Văn bản không chứa"), 1],
+  ["begins", t("Văn bản bắt đầu bằng"), 1],
+  ["ends", t("Văn bản kết thúc bằng"), 1],
+  ["textIs", t("Văn bản chính xác là"), 1],
+  ["gt", t("Lớn hơn"), 1],
+  ["gte", t("Lớn hơn hoặc bằng"), 1],
+  ["lt", t("Nhỏ hơn"), 1],
+  ["lte", t("Nhỏ hơn hoặc bằng"), 1],
+  ["eq", t("Bằng"), 1],
+  ["neq", t("Khác"), 1],
+  ["between", t("Trong khoảng"), 2],
+  ["notBetween", t("Ngoài khoảng"), 2],
+  ["duplicate", t("Giá trị trùng lặp"), 0],
+  ["unique", t("Giá trị duy nhất"), 0],
+  ["above", t("Trên trung bình"), 0],
+  ["below", t("Dưới trung bình"), 0],
+  ["top", t("N giá trị lớn nhất"), 1],
+  ["bottom", t("N giá trị nhỏ nhất"), 1],
+  ["formula", t("Công thức tuỳ chỉnh"), 1],
+  ["scale", t("Thang màu"), 0],
+  ["bar", t("Thanh dữ liệu"), 0],
 ];
 
 const TEXT_OPS: Partial<Record<Kind, string>> = { contains: "Contains", notContains: "DoesNotContain", begins: "BeginsWith", ends: "EndsWith", textIs: "Equals" };
@@ -197,7 +199,7 @@ function fromRule(index: number, range: string, rule: any, format: any): Form {
 function label(rule: any): string {
   const f = fromRule(0, "", rule, null);
   const name = KINDS.find(([k]) => k === f.kind)?.[1] ?? rule?.type ?? "";
-  if (f.kind === "between" || f.kind === "notBetween") return `${name} ${f.a} và ${f.b}`;
+  if (f.kind === "between" || f.kind === "notBetween") return t("{} {} và {}", name, f.a, f.b);
   return f.a ? `${name} ${f.a}` : name;
 }
 
@@ -234,16 +236,16 @@ export function CondFormatPanel({ ctx, onClose }: { ctx: EditorCtx; onClose: () 
     const styled = form.kind !== "scale" && form.kind !== "bar";
     const set = (patch: Partial<Form>) => setForm({ ...form, ...patch });
     return (
-      <Panel title={form.index == null ? "Quy tắc mới" : "Sửa quy tắc"} onClose={onClose}>
+      <Panel title={form.index == null ? t("Quy tắc mới") : t("Sửa quy tắc")} onClose={onClose}>
         <label className="field">
-          <span>Áp dụng cho dải ô</span>
+          <span>{t("Áp dụng cho dải ô")}</span>
           <input value={form.range} onChange={(e) => set({ range: e.target.value })} className={parseRect(form.range) ? "" : "bad"} />
         </label>
         <button type="button" className="linklike" onClick={() => set({ range: rectName(grid.usedRanges()[grid.sel.ranges.length - 1]) })}>
-          Dùng vùng đang chọn
+          {t("Dùng vùng đang chọn")}
         </button>
         <label className="field">
-          <span>Định dạng ô nếu…</span>
+          <span>{t("Định dạng ô nếu…")}</span>
           <select value={form.kind} onChange={(e) => set({ kind: e.target.value as Kind })}>
             {KINDS.map(([k, l]) => (
               <option key={k} value={k}>
@@ -254,8 +256,8 @@ export function CondFormatPanel({ ctx, onClose }: { ctx: EditorCtx; onClose: () 
         </label>
         {args >= 1 && (
           <div className="field-row">
-            <input aria-label="Giá trị" placeholder={form.kind === "formula" ? "=A1>100" : form.kind === "top" || form.kind === "bottom" ? "10" : "Giá trị"} value={form.a} onChange={(e) => set({ a: e.target.value })} />
-            {args === 2 && <input aria-label="Giá trị thứ hai" placeholder="và" value={form.b} onChange={(e) => set({ b: e.target.value })} />}
+            <input aria-label={t("Giá trị")} placeholder={form.kind === "formula" ? "=A1>100" : form.kind === "top" || form.kind === "bottom" ? "10" : t("Giá trị")} value={form.a} onChange={(e) => set({ a: e.target.value })} />
+            {args === 2 && <input aria-label={t("Giá trị thứ hai")} placeholder={t("và")} value={form.b} onChange={(e) => set({ b: e.target.value })} />}
           </div>
         )}
         {styled ? (
@@ -263,22 +265,22 @@ export function CondFormatPanel({ ctx, onClose }: { ctx: EditorCtx; onClose: () 
             <div className="cf-presets">
               {PRESETS.map(([fill, color]) => (
                 <button key={fill} type="button" style={{ background: fill, color }} className={form.fill === fill ? "on" : ""} onClick={() => set({ fill, color })}>
-                  Abc
+                  {t("Abc")}
                 </button>
               ))}
             </div>
             <div className="field-row">
               <label className="check">
-                Nền <input type="color" value={form.fill || "#ffffff"} onChange={(e) => set({ fill: e.target.value })} />
+                {t("Nền")}{" "}<input type="color" value={form.fill || "#ffffff"} onChange={(e) => set({ fill: e.target.value })} />
               </label>
               <label className="check">
-                Chữ <input type="color" value={form.color || "#000000"} onChange={(e) => set({ color: e.target.value })} />
+                {t("Chữ")}{" "}<input type="color" value={form.color || "#000000"} onChange={(e) => set({ color: e.target.value })} />
               </label>
               <label className="check">
-                <input type="checkbox" checked={form.bold} onChange={(e) => set({ bold: e.target.checked })} /> Đậm
+                <input type="checkbox" checked={form.bold} onChange={(e) => set({ bold: e.target.checked })} />{" "}{t("Đậm")}
               </label>
               <label className="check">
-                <input type="checkbox" checked={form.italic} onChange={(e) => set({ italic: e.target.checked })} /> Nghiêng
+                <input type="checkbox" checked={form.italic} onChange={(e) => set({ italic: e.target.checked })} />{" "}{t("Nghiêng")}
               </label>
             </div>
           </>
@@ -286,29 +288,29 @@ export function CondFormatPanel({ ctx, onClose }: { ctx: EditorCtx; onClose: () 
           <div className="field-row">
             {form.kind === "scale" && (
               <label className="check">
-                Thấp nhất <input type="color" value={form.low} onChange={(e) => set({ low: e.target.value })} />
+                {t("Thấp nhất")}{" "}<input type="color" value={form.low} onChange={(e) => set({ low: e.target.value })} />
               </label>
             )}
             <label className="check">
-              {form.kind === "scale" ? "Cao nhất" : "Màu thanh"} <input type="color" value={form.high} onChange={(e) => set({ high: e.target.value })} />
+              {form.kind === "scale" ? t("Cao nhất") : t("Màu thanh")} <input type="color" value={form.high} onChange={(e) => set({ high: e.target.value })} />
             </label>
           </div>
         )}
         <div className="panel-foot">
-          <button type="button" className="btn" onClick={() => setForm(null)}>
-            Huỷ
-          </button>
-          <button type="button" className="btn primary" onClick={save} disabled={!parseRect(form.range)}>
-            Xong
-          </button>
+          <Button variant="outline" className="btn" onClick={() => setForm(null)}>
+            {t("Huỷ")}
+          </Button>
+          <Button className="btn primary" onClick={save} disabled={!parseRect(form.range)}>
+            {t("Xong")}
+          </Button>
         </div>
       </Panel>
     );
   }
 
   return (
-    <Panel title="Định dạng có điều kiện" onClose={onClose}>
-      {rules.length === 0 && <p className="muted">Trang tính này chưa có quy tắc nào.</p>}
+    <Panel title={t("Định dạng có điều kiện")} onClose={onClose}>
+      {rules.length === 0 && <p className="muted">{t("Trang tính này chưa có quy tắc nào.")}</p>}
       {rules.map((r) => (
         <div key={r.index} className="cf-rule">
           <span
@@ -327,20 +329,20 @@ export function CondFormatPanel({ ctx, onClose }: { ctx: EditorCtx; onClose: () 
           </span>
           {!ro && (
             <>
-              <button type="button" className="icon-btn" title="Sửa" aria-label="Sửa quy tắc" onClick={() => setForm(fromRule(r.index, r.range, r.rule, r.format))}>
+              <Button variant="ghost" size="icon" className="icon-btn" title={t("Sửa")} aria-label={t("Sửa quy tắc")} onClick={() => setForm(fromRule(r.index, r.range, r.rule, r.format))}>
                 <Pencil size={14} />
-              </button>
-              <button type="button" className="icon-btn" title="Xoá" aria-label="Xoá quy tắc" onClick={() => session.apply([{ t: "cfDelete", sheet: grid.sheet, index: r.index }])}>
+              </Button>
+              <Button variant="ghost" size="icon" className="icon-btn" title={t("Xoá")} aria-label={t("Xoá quy tắc")} onClick={() => session.apply([{ t: "cfDelete", sheet: grid.sheet, index: r.index }])}>
                 <Trash2 size={14} />
-              </button>
+              </Button>
             </>
           )}
         </div>
       ))}
       {!ro && (
-        <button type="button" className="btn" onClick={() => setForm(blank())}>
-          <Plus size={15} /> Thêm quy tắc
-        </button>
+        <Button variant="outline" className="btn" onClick={() => setForm(blank())}>
+          <Plus size={15} />{" "}{t("Thêm quy tắc")}
+        </Button>
       )}
     </Panel>
   );

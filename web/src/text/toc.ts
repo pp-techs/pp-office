@@ -3,6 +3,7 @@
 // clicked. Only the block is kept; crates/text works the entries out again
 // for exports.
 
+import { t } from "../i18n";
 import { Node } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
@@ -71,7 +72,7 @@ export const TableOfContents = Node.create({
       const dom = document.createElement("nav");
       dom.className = "toc";
       dom.contentEditable = "false";
-      dom.setAttribute("aria-label", "Mục lục");
+      dom.setAttribute("aria-label", t("Mục lục"));
       let shown = "";
       const render = () => {
         const list = entries(editor.state.doc, (pos) => pageNumberAt(editor.state, pos));
@@ -82,7 +83,7 @@ export const TableOfContents = Node.create({
         if (!list.length) {
           const empty = document.createElement("p");
           empty.className = "toc-empty";
-          empty.textContent = "Thêm tiêu đề (Định dạng › Kiểu đoạn) để chúng hiện trong mục lục.";
+          empty.textContent = t("Thêm tiêu đề (Định dạng › Kiểu đoạn) để chúng hiện trong mục lục.");
           dom.append(empty);
           return;
         }

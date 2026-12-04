@@ -1,12 +1,12 @@
 // The document's menu bar: Tệp, Chỉnh sửa, Xem, Chèn, Định dạng.
 
+import { t } from "../i18n";
 import { caps } from "../caps";
 import type { Editor } from "@tiptap/react";
-import { useRef, useState } from "react";
 import { allowed, COMMANDS, hint, type Access, type Command, type CommandHost, type CommandId } from "../text/commands";
 import { DEFAULT_LINE_HEIGHT, LINE_HEIGHTS } from "../text/format";
 import type { Part } from "../text/headers";
-import { ColorGrid, keepFocus, MenuList, Popover, type Anchor, type MenuItem } from "./kit";
+import { AppMenubar, ColorGrid, type MenuItem } from "./kit";
 
 export const ZOOMS = [50, 75, 90, 100, 125, 150, 200];
 
@@ -40,13 +40,13 @@ export interface DocActions extends CommandHost {
 }
 
 export const STYLES: { label: string; level: number }[] = [
-  { label: "Văn bản thường", level: 0 },
-  { label: "Tiêu đề 1", level: 1 },
-  { label: "Tiêu đề 2", level: 2 },
-  { label: "Tiêu đề 3", level: 3 },
-  { label: "Tiêu đề 4", level: 4 },
-  { label: "Tiêu đề 5", level: 5 },
-  { label: "Tiêu đề 6", level: 6 },
+  { label: t("Văn bản thường"), level: 0 },
+  { label: t("Tiêu đề 1"), level: 1 },
+  { label: t("Tiêu đề 2"), level: 2 },
+  { label: t("Tiêu đề 3"), level: 3 },
+  { label: t("Tiêu đề 4"), level: 4 },
+  { label: t("Tiêu đề 5"), level: 5 },
+  { label: t("Tiêu đề 6"), level: 6 },
 ];
 
 export function headingLevel(editor: Editor) {
@@ -100,14 +100,14 @@ export function spacingItems(editor: Editor, custom: () => void): MenuItem[] {
   const hasAfter = (p.spaceAfter ?? (editor.isActive("heading") ? 1 : 0)) > 0;
   return [
     ...LINE_HEIGHTS.map((l) => ({ label: l.label, checked: Math.abs(line - l.value) < 0.001, onClick: () => c().setLineHeight(l.value === DEFAULT_LINE_HEIGHT ? null : l.value).run() })),
-    { label: "Khoảng cách tuỳ chỉnh…", onClick: custom },
+    { label: t("Khoảng cách tuỳ chỉnh…"), onClick: custom },
     "sep",
     hasBefore
-      ? { label: "Xoá khoảng trắng trước đoạn", onClick: () => c().setSpacing("spaceBefore", 0).run() }
-      : { label: "Thêm khoảng trắng trước đoạn", onClick: () => c().setSpacing("spaceBefore", 10).run() },
+      ? { label: t("Xoá khoảng trắng trước đoạn"), onClick: () => c().setSpacing("spaceBefore", 0).run() }
+      : { label: t("Thêm khoảng trắng trước đoạn"), onClick: () => c().setSpacing("spaceBefore", 10).run() },
     hasAfter
-      ? { label: "Xoá khoảng trắng sau đoạn", onClick: () => c().setSpacing("spaceAfter", 0).run() }
-      : { label: "Thêm khoảng trắng sau đoạn", onClick: () => c().setSpacing("spaceAfter", 10).run() },
+      ? { label: t("Xoá khoảng trắng sau đoạn"), onClick: () => c().setSpacing("spaceAfter", 0).run() }
+      : { label: t("Thêm khoảng trắng sau đoạn"), onClick: () => c().setSpacing("spaceAfter", 10).run() },
   ];
 }
 
@@ -122,9 +122,9 @@ export function tableItems(editor: Editor, onProps?: () => void): MenuItem[] {
   const inTable = editor.isActive("table");
   const borderless = !!editor.getAttributes("table").borderless;
   return [
-    ...(onProps ? [{ label: "Thuộc tính bảng…", disabled: !inTable, onClick: onProps }] : []),
+    ...(onProps ? [{ label: t("Thuộc tính bảng…"), disabled: !inTable, onClick: onProps }] : []),
     {
-      label: "Màu nền ô",
+      label: t("Màu nền ô"),
       disabled: !inTable,
       render: (close: () => void) => (
         <ColorGrid
@@ -137,18 +137,18 @@ export function tableItems(editor: Editor, onProps?: () => void): MenuItem[] {
       ),
     },
     "sep",
-    { label: "Thêm hàng phía trên", disabled: !inTable, onClick: () => c().addRowBefore().run() },
-    { label: "Thêm hàng phía dưới", disabled: !inTable, onClick: () => c().addRowAfter().run() },
-    { label: "Thêm cột bên trái", disabled: !inTable, onClick: () => c().addColumnBefore().run() },
-    { label: "Thêm cột bên phải", disabled: !inTable, onClick: () => c().addColumnAfter().run() },
+    { label: t("Thêm hàng phía trên"), disabled: !inTable, onClick: () => c().addRowBefore().run() },
+    { label: t("Thêm hàng phía dưới"), disabled: !inTable, onClick: () => c().addRowAfter().run() },
+    { label: t("Thêm cột bên trái"), disabled: !inTable, onClick: () => c().addColumnBefore().run() },
+    { label: t("Thêm cột bên phải"), disabled: !inTable, onClick: () => c().addColumnAfter().run() },
     "sep",
-    { label: "Gộp hoặc tách ô", disabled: !inTable, onClick: () => c().mergeOrSplit().run() },
-    { label: "Bật/tắt hàng tiêu đề", disabled: !inTable, onClick: () => c().toggleHeaderRow().run() },
-    { label: borderless ? "Hiện đường viền bảng" : "Ẩn đường viền bảng", disabled: !inTable, onClick: () => c().toggleTableBorders().run() },
+    { label: t("Gộp hoặc tách ô"), disabled: !inTable, onClick: () => c().mergeOrSplit().run() },
+    { label: t("Bật/tắt hàng tiêu đề"), disabled: !inTable, onClick: () => c().toggleHeaderRow().run() },
+    { label: borderless ? t("Hiện đường viền bảng") : t("Ẩn đường viền bảng"), disabled: !inTable, onClick: () => c().toggleTableBorders().run() },
     "sep",
-    { label: "Xoá hàng", disabled: !inTable, onClick: () => c().deleteRow().run() },
-    { label: "Xoá cột", disabled: !inTable, onClick: () => c().deleteColumn().run() },
-    { label: "Xoá bảng", disabled: !inTable, danger: true, onClick: () => c().deleteTable().run() },
+    { label: t("Xoá hàng"), disabled: !inTable, onClick: () => c().deleteRow().run() },
+    { label: t("Xoá cột"), disabled: !inTable, onClick: () => c().deleteColumn().run() },
+    { label: t("Xoá bảng"), disabled: !inTable, danger: true, onClick: () => c().deleteTable().run() },
   ];
 }
 
@@ -158,7 +158,7 @@ export function alignItems(editor: Editor, onIndentOptions?: () => void): MenuIt
     "sep",
     item(editor, "indent"),
     item(editor, "outdent"),
-    ...(onIndentOptions ? [{ label: "Tuỳ chọn thụt lề…", onClick: onIndentOptions }] : []),
+    ...(onIndentOptions ? [{ label: t("Tuỳ chọn thụt lề…"), onClick: onIndentOptions }] : []),
   ];
 }
 
@@ -170,37 +170,37 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
   const ro = a.access !== "write";
   return [
     {
-      label: "Tệp",
+      label: t("Tệp"),
       items: () => [
         ...(caps.admin
           ? ([
-              { label: "Tài liệu mới", onClick: a.newDoc },
-              { label: "Mở danh sách tài liệu", onClick: a.home },
-              { label: "Nhập tệp .docx hoặc .xlsx", onClick: a.importFile },
+              { label: t("Tài liệu mới"), onClick: a.newDoc },
+              { label: t("Mở danh sách tài liệu"), onClick: a.home },
+              { label: t("Nhập tệp .docx hoặc .xlsx"), onClick: a.importFile },
               "sep",
             ] as MenuItem[])
           : []),
         ...(caps.download
           ? ([
               {
-                label: "Tải xuống",
+                label: t("Tải xuống"),
                 children: [
-                  { label: "Word (.docx)", onClick: () => a.download("docx") },
-                  { label: "Markdown (.md)", onClick: () => a.download("md") },
-                  { label: "Trang web (.html)", onClick: () => a.download("html") },
-                  { label: "PDF (in thành PDF)", onClick: () => window.print() },
+                  { label: t("Word (.docx)"), onClick: () => a.download("docx") },
+                  { label: t("Markdown (.md)"), onClick: () => a.download("md") },
+                  { label: t("Trang web (.html)"), onClick: () => a.download("html") },
+                  { label: t("PDF (in thành PDF)"), onClick: () => window.print() },
                 ],
               },
             ] as MenuItem[])
           : []),
-        { label: "Lịch sử phiên bản", onClick: a.history },
+        { label: t("Lịch sử phiên bản"), onClick: a.history },
         "sep",
-        { label: "Thiết lập trang…", disabled: ro, onClick: a.pageSetup },
+        { label: t("Thiết lập trang…"), disabled: ro, onClick: a.pageSetup },
         run("print"),
       ],
     },
     {
-      label: "Chỉnh sửa",
+      label: t("Chỉnh sửa"),
       items: () => [
         run("undo"),
         run("redo"),
@@ -211,67 +211,67 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
       ],
     },
     {
-      label: "Xem",
+      label: t("Xem"),
       items: () => [
-        { label: "Thu phóng", children: ZOOMS.map((z) => ({ label: `${z}%`, checked: a.zoom === z, onClick: () => a.setZoom(z) })) },
-        { label: "Bố cục in", checked: a.paged, onClick: a.togglePaged },
-        { label: "Hiện thước kẻ", checked: a.ruler, onClick: a.toggleRuler },
-        { label: "Hiện dàn ý", checked: a.outline, onClick: a.toggleOutline },
-        { label: "Nhận xét", onClick: a.comments },
+        { label: t("Thu phóng"), children: ZOOMS.map((z) => ({ label: `${z}%`, checked: a.zoom === z, onClick: () => a.setZoom(z) })) },
+        { label: t("Bố cục in"), checked: a.paged, onClick: a.togglePaged },
+        { label: t("Hiện thước kẻ"), checked: a.ruler, onClick: a.toggleRuler },
+        { label: t("Hiện dàn ý"), checked: a.outline, onClick: a.toggleOutline },
+        { label: t("Nhận xét"), onClick: a.comments },
         "sep",
         {
-          label: "Toàn màn hình",
+          label: t("Toàn màn hình"),
           onClick: () => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}),
         },
       ],
     },
     {
-      label: "Chèn",
+      label: t("Chèn"),
       items: () => [
-        { label: "Hình ảnh", disabled: ro, onClick: a.image },
-        { label: "Bảng", disabled: ro || e.isActive("table"), onClick: () => c().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run() },
-        { label: "Đường kẻ ngang", disabled: ro, onClick: () => c().setHorizontalRule().run() },
+        { label: t("Hình ảnh"), disabled: ro, onClick: a.image },
+        { label: t("Bảng"), disabled: ro || e.isActive("table"), onClick: () => c().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run() },
+        { label: t("Đường kẻ ngang"), disabled: ro, onClick: () => c().setHorizontalRule().run() },
         "sep",
         // No tick here: in this menu these insert.
         { ...run("link"), checked: undefined },
         run("comment"),
         "sep",
-        { label: "Ký tự đặc biệt…", disabled: ro, onClick: a.specialChars },
+        { label: t("Ký tự đặc biệt…"), disabled: ro, onClick: a.specialChars },
         run("pageBreak"),
-        { label: "Mục lục", disabled: ro, onClick: () => c().insertTableOfContents().run() },
+        { label: t("Mục lục"), disabled: ro, onClick: () => c().insertTableOfContents().run() },
         {
-          label: "Đầu trang và chân trang",
+          label: t("Đầu trang và chân trang"),
           disabled: ro || !a.paged,
           children: [
-            { label: "Đầu trang", onClick: () => a.headerFooter("header") },
-            { label: "Chân trang", onClick: () => a.headerFooter("footer") },
+            { label: t("Đầu trang"), onClick: () => a.headerFooter("header") },
+            { label: t("Chân trang"), onClick: () => a.headerFooter("footer") },
           ],
         },
         {
-          label: "Số trang",
+          label: t("Số trang"),
           disabled: ro || !a.paged,
           children: [
-            { label: "Ở đầu trang", onClick: () => a.pageNumber("header") },
-            { label: "Ở chân trang", onClick: () => a.pageNumber("footer") },
+            { label: t("Ở đầu trang"), onClick: () => a.pageNumber("header") },
+            { label: t("Ở chân trang"), onClick: () => a.pageNumber("footer") },
           ],
         },
-        { label: "Khối mã", disabled: ro, onClick: () => c().toggleCodeBlock().run() },
+        { label: t("Khối mã"), disabled: ro, onClick: () => c().toggleCodeBlock().run() },
       ],
     },
     {
-      label: "Định dạng",
+      label: t("Định dạng"),
       items: () => [
         {
-          label: "Văn bản",
+          label: t("Văn bản"),
           disabled: ro,
           children: [
             ...(["bold", "italic", "underline", "strike", "superscript", "subscript", "code"] as const).map((id) => run(id)),
             {
-              label: "Viết hoa",
+              label: t("Viết hoa"),
               children: [
-                { label: "chữ thường", onClick: () => c().setTextCase("lower").run() },
-                { label: "CHỮ HOA", onClick: () => c().setTextCase("upper").run() },
-                { label: "Viết Hoa Chữ Đầu", onClick: () => c().setTextCase("title").run() },
+                { label: t("chữ thường"), onClick: () => c().setTextCase("lower").run() },
+                { label: t("CHỮ HOA"), onClick: () => c().setTextCase("upper").run() },
+                { label: t("Viết Hoa Chữ Đầu"), onClick: () => c().setTextCase("title").run() },
               ],
             },
             "sep",
@@ -279,68 +279,31 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
             run("sizeDown"),
           ],
         },
-        { label: "Kiểu đoạn", disabled: ro, children: styleItems(e) },
-        { label: "Căn chỉnh và thụt lề", disabled: ro, children: alignItems(e, a.indentOptions) },
-        { label: "Giãn dòng và đoạn", disabled: ro, children: spacingItems(e, spacingDialog) },
+        { label: t("Kiểu đoạn"), disabled: ro, children: styleItems(e) },
+        { label: t("Căn chỉnh và thụt lề"), disabled: ro, children: alignItems(e, a.indentOptions) },
+        { label: t("Giãn dòng và đoạn"), disabled: ro, children: spacingItems(e, spacingDialog) },
         {
-          label: "Danh sách",
+          label: t("Danh sách"),
           disabled: ro,
           children: (["bulletList", "orderedList", "taskList"] as const).map((id) => run(id)),
         },
-        { label: "Bảng", disabled: ro, children: tableItems(e, a.tableProps) },
-        { label: "Trích dẫn", disabled: ro, checked: e.isActive("blockquote"), onClick: () => c().toggleBlockquote().run() },
+        { label: t("Bảng"), disabled: ro, children: tableItems(e, a.tableProps) },
+        { label: t("Trích dẫn"), disabled: ro, checked: e.isActive("blockquote"), onClick: () => c().toggleBlockquote().run() },
         "sep",
         run("clearFormatting"),
       ],
     },
     {
-      label: "Công cụ",
+      label: t("Công cụ"),
       items: () => [run("wordCount")],
     },
     {
-      label: "Trợ giúp",
+      label: t("Trợ giúp"),
       items: () => [run("shortcuts")],
     },
   ];
 }
 
 export function DocMenuBar({ actions, onSpacing }: { actions: DocActions; onSpacing: () => void }) {
-  const [menu, setMenu] = useState<{ index: number; anchor: Anchor } | null>(null);
-  const bar = menus(actions, onSpacing);
-  // The press that closed a menu must not open it again.
-  const closed = useRef({ index: -1, at: 0 });
-  const close = () => {
-    if (menu) closed.current = { index: menu.index, at: Date.now() };
-    setMenu(null);
-  };
-  const at = (el: Element) => {
-    const b = el.getBoundingClientRect();
-    return { x: b.left, y: b.bottom + 1 };
-  };
-  return (
-    <>
-      <nav className="menubar" aria-label="Trình đơn">
-        {bar.map((m, i) => (
-          <button
-            key={m.label}
-            type="button"
-            className={`menubar-item${menu?.index === i ? " open" : ""}`}
-            onMouseDown={keepFocus}
-            onClick={(e) => {
-              if (closed.current.index === i && Date.now() - closed.current.at < 250) return;
-              setMenu(menu?.index === i ? null : { index: i, anchor: at(e.currentTarget) });
-            }}
-            onMouseEnter={(e) => menu && menu.index !== i && setMenu({ index: i, anchor: at(e.currentTarget) })}
-          >
-            {m.label}
-          </button>
-        ))}
-      </nav>
-      {menu && (
-        <Popover anchor={menu.anchor} onClose={close}>
-          <MenuList items={bar[menu.index].items()} onClose={() => setMenu(null)} />
-        </Popover>
-      )}
-    </>
-  );
+  return <AppMenubar label={t("Trình đơn")} menus={menus(actions, onSpacing)} />;
 }

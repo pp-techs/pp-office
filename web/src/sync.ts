@@ -3,6 +3,7 @@
 // Edits apply to the replica at once and are sent one transaction at a time;
 // the replica itself reconciles them with what other people and agents did.
 
+import { t } from "./i18n";
 import init, { Workbook } from "./wasm/pp_office";
 import { Connection, mayStill, type Status } from "./connection";
 import type { CellInfo, Extra, Layout, Op, Peer, PeerSel, SheetInfo, Viewport } from "./types";
@@ -27,11 +28,11 @@ export function credentials(): { token: string | null; user: string } {
     try {
       user = localStorage.getItem("pp-office-user") ?? "";
       if (!user) {
-        user = `Khách ${Math.floor(100 + Math.random() * 900)}`;
+        user = t("Khách {}", Math.floor(100 + Math.random() * 900));
         localStorage.setItem("pp-office-user", user);
       }
     } catch {
-      user = "Khách";
+      user = t("Khách");
     }
   }
   return { token: handed ?? q.get("token"), user };
@@ -161,7 +162,7 @@ export class Session {
         this.presence.clear();
       },
       resync: () => void this.resync(),
-      gone: () => this.emit("error", "Bảng tính này đã bị xoá."),
+      gone: () => this.emit("error", t("Bảng tính này đã bị xoá.")),
     });
   }
 
@@ -189,7 +190,7 @@ export class Session {
     const s = new Session(id, true);
     await loadWasm();
     const res = await apiFetch(`/docs/${id}/versions/${rev}/snapshot`);
-    if (!res.ok) throw new Error(`không tải được phiên bản ${rev}`);
+    if (!res.ok) throw new Error(t("không tải được phiên bản {}", rev));
     s.wb = new Workbook(new Uint8Array(await res.arrayBuffer()), rev, s.client);
     s.canWrite = false;
     s.canComment = false;
@@ -203,7 +204,7 @@ export class Session {
   private async load(): Promise<number> {
     const res = await apiFetch(`/docs/${this.id}/snapshot`);
     if (!res.ok) {
-      throw new Error(res.status === 404 ? "Không tìm thấy bảng tính này." : `Không tải được bảng tính (${res.status}).`);
+      throw new Error(res.status === 404 ? t("Không tìm thấy bảng tính này.") : t("Không tải được bảng tính ({}).", res.status));
     }
     const rev = Number(res.headers.get("x-rev") ?? 0);
     this.canWrite = res.headers.get("x-can-write") !== "false";
@@ -273,7 +274,7 @@ export class Session {
     for (let attempt = 0; !this.line.isClosed; attempt++) {
       try {
         const lost = await this.load();
-        if (lost > 0) this.emit("error", `${lost} thay đổi chưa gửi không áp dụng lại được sau khi tải lại bảng tính.`);
+        if (lost > 0) this.emit("error", t("{} thay đổi chưa gửi không áp dụng lại được sau khi tải lại bảng tính.", lost));
         this.emit("reloaded");
         this.resyncing = false;
         this.line.resume();
@@ -297,7 +298,7 @@ export class Session {
     if (ops.length === 0) return true;
     const commenting = this.canComment && ops.every((o) => o.t === "extra" && o.kind === "comment" && o.value != null);
     if (!this.canWrite && !commenting) {
-      this.emit("error", this.canComment ? "Bạn chỉ có quyền nhận xét bảng tính này." : "Bạn chỉ có quyền xem bảng tính này.");
+      this.emit("error", this.canComment ? t("Bạn chỉ có quyền nhận xét bảng tính này.") : t("Bạn chỉ có quyền xem bảng tính này."));
       return false;
     }
     try {
@@ -416,10 +417,10 @@ export class Session {
 }
 
 function rejectText(msg: any): string {
-  if (msg.reason === "invalid") return `Thay đổi không áp dụng được: ${msg.detail ?? ""}`;
-  if (msg.reason === "comment-only") return "Bạn chỉ có quyền nhận xét bảng tính này.";
-  if (msg.reason === "read-only") return "Bạn chỉ có quyền xem bảng tính này.";
-  if (msg.reason === "storage") return "Máy chủ không lưu được thay đổi vừa rồi.";
+  if (msg.reason === "invalid") return t("Thay đổi không áp dụng được: {}", msg.detail ?? "");
+  if (msg.reason === "comment-only") return t("Bạn chỉ có quyền nhận xét bảng tính này.");
+  if (msg.reason === "read-only") return t("Bạn chỉ có quyền xem bảng tính này.");
+  if (msg.reason === "storage") return t("Máy chủ không lưu được thay đổi vừa rồi.");
   return String(msg.detail ?? msg.reason);
 }
 

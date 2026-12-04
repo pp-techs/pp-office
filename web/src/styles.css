@@ -1,5 +1,7 @@
 /* A host page may replace some of these: see theme.ts. */
 :root {
+  --tool-ink: #3a4441;
+  --footer-bg: #f7f9f8;
   --toolbar-bg: #eef2f0;
   --control-active: #dfe5e2;
   --radius: 6px;
@@ -11,6 +13,7 @@
   --text: #1c2321;
   --muted: #5d6965;
   --brand: #0f7b55;
+  --brand-foreground: #ffffff;
   --brand-ink: #0a5c3f;
   --brand-soft: #e3f3ec;
   --select: #1a73e8;
@@ -39,26 +42,34 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-button,
-input,
-select,
-textarea {
-  font: inherit;
-  color: inherit;
+@layer base {
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
 }
 
-button {
-  cursor: pointer;
+@layer base {
+  button {
+    cursor: pointer;
+  }
 }
 
-button:disabled {
-  cursor: default;
-  opacity: 0.45;
+@layer base {
+  button:disabled {
+    cursor: default;
+    opacity: 0.45;
+  }
 }
 
-:focus-visible {
-  outline: 2px solid var(--select);
-  outline-offset: 1px;
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--select);
+    outline-offset: 1px;
+  }
 }
 
 .muted {
@@ -87,58 +98,8 @@ button:disabled {
 
 /* ---- buttons ---- */
 
-.btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--surface);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.btn:hover:not(:disabled) {
-  background: var(--hover);
-}
-
-.btn.primary {
-  background: var(--brand);
-  border-color: var(--brand);
-  color: #fff;
-}
-
-.btn.primary:hover:not(:disabled) {
-  background: var(--brand-ink);
-}
-
-.btn.danger {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: #fff;
-}
-
 .btn.left {
   margin-right: auto;
-}
-
-.icon-btn {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--muted);
-  flex: none;
-}
-
-.icon-btn:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--text);
 }
 
 .linklike {
@@ -239,7 +200,7 @@ button:disabled {
 .title-input:focus {
   border-color: var(--select);
   outline: none;
-  background: #fff;
+  background: var(--surface);
 }
 
 .save-state {
@@ -273,18 +234,6 @@ button:disabled {
   display: flex;
   gap: 1px;
   margin-left: -7px;
-}
-
-.menubar-item {
-  border: 0;
-  background: none;
-  padding: 3px 7px;
-  border-radius: 4px;
-}
-
-.menubar-item:hover,
-.menubar-item.open {
-  background: var(--hover);
 }
 
 .title-side {
@@ -388,32 +337,6 @@ button:disabled {
   display: none;
 }
 
-.tb-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-width: 28px;
-  height: 28px;
-  padding: 0 5px;
-  border: 0;
-  border-radius: calc(var(--radius) - 1px);
-  background: transparent;
-  color: #3a4441;
-  flex: none;
-  white-space: nowrap;
-}
-
-.tb-btn:hover:not(:disabled),
-.tb-btn.active {
-  background: var(--control-active);
-}
-
-.tb-btn.on {
-  background: var(--brand-soft);
-  color: var(--brand-ink);
-}
-
 .tb-btn.wide {
   padding: 0 7px;
   gap: 4px;
@@ -427,7 +350,7 @@ button:disabled {
 .tb-btn.size {
   min-width: 30px;
   border: 1px solid var(--line-strong);
-  background: #fff;
+  background: var(--surface);
   height: 24px;
 }
 
@@ -522,7 +445,7 @@ button:disabled {
   position: relative;
   z-index: 30;
   overflow: auto;
-  background: #fff;
+  background: var(--surface);
   box-shadow: 0 3px 6px rgb(0 0 0 / 12%);
 }
 
@@ -676,7 +599,7 @@ button:disabled {
   height: 36px;
   padding: 0 8px;
   border-top: 1px solid var(--line);
-  background: #f7f9f8;
+  background: var(--footer-bg);
   flex: none;
 }
 
@@ -766,55 +689,6 @@ button:disabled {
 
 /* ---- popovers and menus ---- */
 
-.popover {
-  position: fixed;
-  z-index: 100;
-  background: var(--surface);
-  border-radius: 8px;
-  box-shadow: var(--shadow);
-  border: 1px solid var(--line);
-  max-height: calc(100vh - 16px);
-  overflow: auto;
-}
-
-.menu {
-  min-width: 200px;
-  padding: 5px 0;
-}
-
-.menu-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 30px;
-  padding: 4px 14px;
-  border: 0;
-  background: none;
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.menu-item:hover,
-.menu-item.open {
-  background: var(--hover);
-}
-
-.menu-item.disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.menu-item.disabled:hover {
-  background: none;
-}
-
-.menu-item.danger {
-  color: var(--danger);
-}
-
 .menu-icon {
   display: grid;
   place-items: center;
@@ -825,23 +699,13 @@ button:disabled {
 
 .menu-label {
   flex: 1;
+  white-space: nowrap;
 }
 
 .menu-hint {
   color: var(--muted);
   font-size: 12px;
   margin-left: 18px;
-}
-
-.menu-more {
-  color: var(--muted);
-  margin-right: -6px;
-}
-
-.menu-sep {
-  height: 1px;
-  margin: 5px 0;
-  background: var(--line);
 }
 
 .colors {
@@ -933,30 +797,11 @@ select {
   height: 28px;
   border: 1px solid var(--line-strong);
   border-radius: 5px;
-  background: #fff;
+  background: var(--surface);
   padding: 0 6px;
 }
 
 /* ---- dialogs and panels ---- */
-
-.dialog-back {
-  position: fixed;
-  inset: 0;
-  z-index: 90;
-  display: grid;
-  place-items: center;
-  background: rgba(20, 30, 26, 0.35);
-}
-
-.dialog {
-  max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 48px);
-  display: flex;
-  flex-direction: column;
-  background: var(--surface);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
-}
 
 .dialog-head,
 .panel-head {
@@ -1026,7 +871,7 @@ select {
   border: 1px solid var(--line-strong);
   border-radius: 6px;
   padding: 5px 9px;
-  background: #fff;
+  background: var(--surface);
   min-width: 0;
 }
 
@@ -1551,11 +1396,6 @@ kbd {
   background: var(--doc-ink);
 }
 
-.btn.on {
-  background: var(--hover);
-  border-color: var(--line-strong);
-}
-
 .tb-btn.doc-style {
   width: 132px;
   justify-content: space-between;
@@ -1967,7 +1807,7 @@ kbd {
   position: absolute;
   top: 2px;
   bottom: 2px;
-  background: #fff;
+  background: var(--surface);
   font: 10px/1 Inter, system-ui, sans-serif;
   color: #5f6368;
 }
@@ -2170,7 +2010,7 @@ kbd {
   height: 24px;
   border: 1px solid var(--line-strong);
   border-radius: 4px;
-  background: #fff;
+  background: var(--surface);
   text-align: center;
   font: inherit;
   font-size: 13px;
@@ -2296,7 +2136,7 @@ kbd {
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 10px 12px;
-  background: #fff;
+  background: var(--surface);
   cursor: pointer;
 }
 
@@ -2617,7 +2457,7 @@ kbd {
   aspect-ratio: 1;
   border: 1px solid var(--line);
   border-radius: 4px;
-  background: #fff;
+  background: var(--surface);
   font-size: 18px;
   cursor: pointer;
 }
@@ -2754,4 +2594,84 @@ kbd {
   .hf-live {
     display: none !important;
   }
+}
+
+/* ---- dark ---- */
+
+/* theme.ts sets `data-theme`. Only the frame around a document goes dark: the
+ * paper and the sheet stay light, since the colours people chose in them
+ * assume it. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #16191a;
+  --surface: #1f2325;
+  --line: #363c3e;
+  --line-strong: #50585a;
+  --text: #e4e8e6;
+  --muted: #9ea8a4;
+  --brand: #1d8a63;
+  --brand-ink: #8fd9ba;
+  --brand-soft: #1d3a2f;
+  --select: #8ab4f8;
+  --danger: #d9534f;
+  --hover: #2c3234;
+  --toolbar-bg: #282e30;
+  --control-active: #3a4245;
+  --tool-ink: #d3d9d6;
+  --footer-bg: #1a1e1f;
+  --shadow: 0 6px 24px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme="dark"] :is(.grid-host, .doc-page) {
+  color-scheme: light;
+  --surface: #ffffff;
+  --line: #dfe3e1;
+  --line-strong: #c6cbc8;
+  --text: #1c2321;
+  --muted: #5d6965;
+  --select: #1a73e8;
+  --hover: #edf0ee;
+  color: var(--text);
+}
+
+:root[data-theme="dark"] .logo:hover {
+  background: var(--brand);
+  filter: brightness(1.12);
+}
+
+:root[data-theme="dark"] .banner {
+  background: #3a3216;
+  border-color: #5c4f22;
+}
+
+:root[data-theme="dark"] .home-error {
+  background: #3d201d;
+  color: #ffb4ab;
+}
+
+:root[data-theme="dark"] .error-text,
+:root[data-theme="dark"] .card-link a,
+:root[data-theme="dark"] .card-link .linklike {
+  filter: brightness(1.7);
+}
+
+:root[data-theme="dark"] .save-state.offline {
+  color: #ffb066;
+}
+
+:root[data-theme="dark"] .ruler {
+  color: var(--muted);
+}
+
+:root[data-theme="dark"] .ruler-margin {
+  background: #101213;
+}
+
+:root[data-theme="dark"] .thread .comment-quote {
+  color: var(--muted);
+}
+
+/* components/ui/dialog.tsx draws the box. */
+.dialog-head h2 {
+  line-height: 1.3;
 }

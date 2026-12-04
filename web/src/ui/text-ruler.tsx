@@ -1,6 +1,7 @@
 // The ruler above the page, as in Google Docs: drag the margins of the page
 // and the indents of the paragraph at the caret (left, first line, right).
 
+import { t } from "../i18n";
 import { useEditorState, type Editor } from "@tiptap/react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { MIN_TEXT, px, type PageSetup } from "../text/page";
@@ -186,17 +187,17 @@ export function Ruler({ editor, page, sheet, onPage }: { editor: Editor; page: P
   }
 
   return (
-    <div className="ruler-bar" ref={bar} aria-label="Thước kẻ">
+    <div className="ruler-bar" ref={bar} aria-label={t("Thước kẻ")}>
       {at && (
         <div className="ruler" style={{ left: at.left, width: at.width }}>
           <div className="ruler-margin" style={{ left: 0, width: left * scale }} />
           <div className="ruler-margin" style={{ right: 0, width: right * scale }} />
           {ticks}
-          {handle("left", "Lề trái", left * scale)}
-          {handle("right", "Lề phải", (page.width - right) * scale)}
-          {handle("indent", "Thụt lề trái", (left + indent) * scale)}
-          {handle("first", "Thụt dòng đầu", (left + first) * scale)}
-          {handle("indentRight", "Thụt lề phải", (page.width - right - indentRight) * scale)}
+          {handle("left", t("Lề trái"), left * scale)}
+          {handle("right", t("Lề phải"), (page.width - right) * scale)}
+          {handle("indent", t("Thụt lề trái"), (left + indent) * scale)}
+          {handle("first", t("Thụt dòng đầu"), (left + first) * scale)}
+          {handle("indentRight", t("Thụt lề phải"), (page.width - right - indentRight) * scale)}
         </div>
       )}
       {guide && <div className="ruler-guide" style={{ left: guide.x, top: guide.y }} />}
@@ -319,14 +320,14 @@ export function VerticalRuler({ page, sheet, zoom, onPage }: { page: PageSetup; 
     }
   }
   return (
-    <div className="vruler-bar" ref={bar} aria-label="Thước dọc">
+    <div className="vruler-bar" ref={bar} aria-label={t("Thước dọc")}>
       {at && (
         <div className="ruler vertical" style={{ top: at.top, height: at.height }}>
           <div className="ruler-margin" style={{ top: 0, height: top * scale }} />
           <div className="ruler-margin" style={{ bottom: 0, height: bottom * scale }} />
           {ticks}
-          {handle("top", "Lề trên", top * scale)}
-          {handle("bottom", "Lề dưới", (page.height - bottom) * scale)}
+          {handle("top", t("Lề trên"), top * scale)}
+          {handle("bottom", t("Lề dưới"), (page.height - bottom) * scale)}
         </div>
       )}
       {guide && <div className="ruler-guide horizontal" style={{ left: guide.x, top: guide.y }} />}

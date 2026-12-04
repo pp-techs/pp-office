@@ -5,6 +5,7 @@
 // is on disk, and is sent again after a reconnect. Yjs makes repeats and
 // reordering harmless, so there is no rebasing here, unlike workbooks.
 
+import { t } from "./i18n";
 import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
 import { Connection, mayStill, type Status } from "./connection";
@@ -83,7 +84,7 @@ export class TextSession {
       resync: () => void this.load(`/docs/${this.id}/snapshot`).then(() => this.line.restart(), (e) => this.emit("error", String(e.message ?? e))),
       gone: () => {
         this.close();
-        this.emit("error", "Tài liệu này đã bị xoá.");
+        this.emit("error", t("Tài liệu này đã bị xoá."));
       },
     });
   }
@@ -126,9 +127,9 @@ export class TextSession {
   /** Merges the server's state into the replica; nothing local is lost. */
   private async load(path: string) {
     const res = await apiFetch(path);
-    if (!res.ok) throw new Error(res.status === 404 ? "Không tìm thấy tài liệu này." : `Không tải được tài liệu (${res.status}).`);
+    if (!res.ok) throw new Error(res.status === 404 ? t("Không tìm thấy tài liệu này.") : t("Không tải được tài liệu ({}).", res.status));
     const kind = res.headers.get("x-kind");
-    if (kind && kind !== "text") throw new Error("Đây không phải tài liệu văn bản.");
+    if (kind && kind !== "text") throw new Error(t("Đây không phải tài liệu văn bản."));
     this.rev = Math.max(this.rev, Number(res.headers.get("x-rev") ?? 0));
     if (res.headers.get("x-can-write") === "false") this.canWrite = false;
     if (res.headers.get("x-access") === "read") this.canComment = false;
@@ -170,13 +171,13 @@ export class TextSession {
         if (msg.reason === "comment-only") {
           // This replica holds a change the server does not: start again from the server's.
           this.unacked.clear();
-          window.alert("Thay đổi vừa rồi vượt quá quyền nhận xét. Trang sẽ được tải lại.");
+          window.alert(t("Thay đổi vừa rồi vượt quá quyền nhận xét. Trang sẽ được tải lại."));
           location.reload();
         } else if (msg.reason === "read-only") {
           this.canWrite = false;
-          this.emit("error", "Bạn chỉ có quyền xem tài liệu này.");
-        } else if (msg.reason === "storage") this.emit("error", "Máy chủ không lưu được thay đổi vừa rồi. Tải lại trang để tiếp tục.");
-        else this.emit("error", `Thay đổi không áp dụng được: ${msg.detail ?? ""}`);
+          this.emit("error", t("Bạn chỉ có quyền xem tài liệu này."));
+        } else if (msg.reason === "storage") this.emit("error", t("Máy chủ không lưu được thay đổi vừa rồi. Tải lại trang để tiếp tục."));
+        else this.emit("error", t("Thay đổi không áp dụng được: {}", msg.detail ?? ""));
         this.emit("status");
         break;
       case "renamed":
@@ -249,7 +250,7 @@ export class TextSession {
 export async function uploadImage(id: string, file: Blob): Promise<string> {
   const res = await apiFetch(`/docs/${id}/assets`, { method: "POST", body: file });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error ?? `Không tải ảnh lên được (${res.status}).`);
+  if (!res.ok) throw new Error(body.error ?? t("Không tải ảnh lên được ({}).", res.status));
   return body.src;
 }
 

@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button";
+import { locale, t } from "../i18n";
 import { caps } from "../caps";
 import { useReportName } from "../embed";
 import { SaveState } from "./save-state";
@@ -16,7 +18,7 @@ import { FilterMenu } from "./filter-menu";
 import { FindBox } from "./find-box";
 import { FormulaBar } from "./formula-bar";
 import { HistoryPanel } from "./history-panel";
-import { Dialog, MenuList, Popover, Prompt, keepFocus, type Anchor, type MenuItem } from "./kit";
+import { AppMenubar, Dialog, Menu, Prompt, keepFocus, type Anchor, type MenuItem } from "./kit";
 import { menuBar, contextItems } from "./menus";
 import { Objects, readImage } from "./objects";
 import { SheetTabs } from "./sheet-tabs";
@@ -90,9 +92,9 @@ export function Editor({ id, onHome, onOpen }: { id: string; onHome: () => void;
     return (
       <div className="center-screen">
         <p>{error}</p>
-        <button type="button" className="btn primary" onClick={rev == null ? onHome : () => setRev(null)}>
-          {rev == null ? "Về danh sách bảng tính" : "Quay lại bản hiện tại"}
-        </button>
+        <Button className="btn primary" onClick={rev == null ? onHome : () => setRev(null)}>
+          {rev == null ? t("Về danh sách bảng tính") : t("Quay lại bản hiện tại")}
+        </Button>
       </div>
     );
   }
@@ -100,7 +102,7 @@ export function Editor({ id, onHome, onOpen }: { id: string; onHome: () => void;
     return (
       <div className="center-screen">
         <LoaderCircle className="spin" size={28} />
-        <p>Đang mở bảng tính…</p>
+        <p>{t("Đang mở bảng tính…")}</p>
       </div>
     );
   }
@@ -120,7 +122,6 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
   const [card, setCard] = useState<{ row: number; col: number; pinned: boolean } | null>(null);
   const [find, setFind] = useState<null | { replace: boolean }>(null);
   const [painting, setPainting] = useState(false);
-  const [menu, setMenu] = useState<{ index: number; anchor: Anchor } | null>(null);
   const hoverTimer = useRef<number>(0);
   const overCard = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -214,7 +215,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
         } catch {
           const own = grid.copiedText();
           if (own != null) grid.paste(own, "", valuesOnly);
-          else notice("Trình duyệt không cho đọc bộ nhớ tạm ở đây — hãy dùng Ctrl+V.");
+          else notice(t("Trình duyệt không cho đọc bộ nhớ tạm ở đây — hãy dùng Ctrl+V."));
         }
       },
       home: onHome,
@@ -336,7 +337,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
   return (
     <div className="app">
       <header className="titlebar">
-        <button type="button" className="logo" onClick={onHome} disabled={!caps.admin} title="Danh sách bảng tính" aria-label="Danh sách bảng tính">
+        <button type="button" className="logo" onClick={onHome} disabled={!caps.admin} title={t("Danh sách bảng tính")} aria-label={t("Danh sách bảng tính")}>
           <FileSpreadsheet size={22} />
         </button>
         <div className="title-col">
@@ -345,41 +346,21 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
             {status && <SaveState status={status} pending={session.pending} />}
             {!session.canWrite && !session.frozen && (
               <span className="save-state">
-                <Lock size={13} /> {session.canComment ? "Chỉ nhận xét" : "Chỉ xem"}
+                <Lock size={13} /> {session.canComment ? t("Chỉ nhận xét") : t("Chỉ xem")}
               </span>
             )}
           </div>
-          <nav className="menubar" aria-label="Trình đơn">
-            {bar.map((m, i) => (
-              <button
-                key={m.label}
-                type="button"
-                className={`menubar-item${menu?.index === i ? " open" : ""}`}
-                onMouseDown={keepFocus}
-                onClick={(e) => {
-                  const b = e.currentTarget.getBoundingClientRect();
-                  setMenu(menu?.index === i ? null : { index: i, anchor: { x: b.left, y: b.bottom + 1 } });
-                }}
-                onMouseEnter={(e) => {
-                  if (!menu || menu.index === i) return;
-                  const b = e.currentTarget.getBoundingClientRect();
-                  setMenu({ index: i, anchor: { x: b.left, y: b.bottom + 1 } });
-                }}
-              >
-                {m.label}
-              </button>
-            ))}
-          </nav>
+          <AppMenubar label={t("Trình đơn")} menus={bar.map((m) => ({ label: m.label, items: () => m.items }))} />
         </div>
         <div className="title-side">
-          <div className="peers" aria-label="Người đang xem">
+          <div className="peers" aria-label={t("Người đang xem")}>
             {peers.slice(0, 6).map((peer) => (
               <button
                 key={peer.id}
                 type="button"
                 className="avatar"
                 style={{ background: peer.color }}
-                title={`${peer.name} — bấm để tới ô họ đang chọn`}
+                title={t("{} — bấm để tới ô họ đang chọn", peer.name)}
                 onMouseDown={keepFocus}
                 onClick={() => {
                   const sel = session.presence.get(peer.id);
@@ -395,18 +376,18 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
             {peers.length > 6 && <span className="avatar more">+{peers.length - 6}</span>}
           </div>
           {!session.frozen && (
-            <button type="button" className={`btn${panel === "history" ? " on" : ""}`} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
-              <History size={15} /> Lịch sử
-            </button>
+            <Button variant="outline" className={`btn${panel === "history" ? " on" : ""}`} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
+              <History size={15} />{" "}{t("Lịch sử")}
+            </Button>
           )}
         </div>
       </header>
       {session.frozen && (
         <div className="banner">
-          Bạn đang xem phiên bản {revision}. Bản này chỉ để xem.
+          {t("Bạn đang xem phiên bản")}{" "}{revision}{t(". Bản này chỉ để xem.")}
           {caps.admin && (
-            <button
-              type="button"
+            <Button variant="outline"
+             
               className="btn"
               onClick={async () => {
                 try {
@@ -417,12 +398,12 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
                 }
               }}
             >
-              Tạo bản sao từ phiên bản này
-            </button>
+              {t("Tạo bản sao từ phiên bản này")}
+            </Button>
           )}
-          <button type="button" className="btn primary" onClick={() => viewRevision(null)}>
-            Quay lại bản hiện tại
-          </button>
+          <Button className="btn primary" onClick={() => viewRevision(null)}>
+            {t("Quay lại bản hiện tại")}
+          </Button>
         </div>
       )}
       {ctx && <Toolbar ctx={ctx} />}
@@ -442,35 +423,28 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
             <>
               {stats.numbers > 0 && (
                 <>
-                  <span>Tổng: {fmt(stats.sum!)}</span>
-                  <span>Trung bình: {fmt(stats.avg!)}</span>
-                  <span>Nhỏ nhất: {fmt(stats.min!)}</span>
-                  <span>Lớn nhất: {fmt(stats.max!)}</span>
+                  <span>{t("Tổng:")}{" "}{fmt(stats.sum!)}</span>
+                  <span>{t("Trung bình:")}{" "}{fmt(stats.avg!)}</span>
+                  <span>{t("Nhỏ nhất:")}{" "}{fmt(stats.min!)}</span>
+                  <span>{t("Lớn nhất:")}{" "}{fmt(stats.max!)}</span>
                 </>
               )}
-              <span>Số ô: {stats.count}</span>
+              <span>{t("Số ô:")}{" "}{stats.count}</span>
             </>
           )}
         </div>
       </footer>
 
       {ctx && <Objects ctx={ctx} onEditChart={(id) => setDialog({ kind: "chart", id })} />}
-      {ctx && menu && (
-        <Popover anchor={menu.anchor} onClose={() => setMenu(null)}>
-          <MenuList items={bar[menu.index].items} onClose={() => (setMenu(null), grid?.focus())} />
-        </Popover>
-      )}
       {ctx && context && (
-        <Popover anchor={context.anchor} onClose={() => setContext(null)}>
-          <MenuList items={contextItems(ctx, context.kind)} onClose={() => (setContext(null), grid?.focus())} />
-        </Popover>
+        <Menu anchor={context.anchor} items={contextItems(ctx, context.kind)} onClose={() => (setContext(null), grid?.focus())} />
       )}
       {ctx && filterMenu && <FilterMenu ctx={ctx} id={filterMenu.id} col={filterMenu.col} anchor={filterMenu.anchor} onClose={() => (setFilterMenu(null), grid?.focus())} />}
       {ctx && dropdown && (
-        <Popover anchor={dropdown.anchor} onClose={() => setDropdown(null)}>
-          <MenuList
-            onClose={() => (setDropdown(null), grid?.focus())}
-            items={[
+        <Menu
+          anchor={dropdown.anchor}
+          onClose={() => (setDropdown(null), grid?.focus())}
+          items={[
               ...(grid!.allowed(dropdown.rule) ?? []).slice(0, 500).map(
                 (v): MenuItem => ({
                   label: v,
@@ -479,10 +453,9 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
                 }),
               ),
               "sep",
-              { label: "Xoá giá trị", onClick: () => session.apply([{ t: "input", sheet: grid!.sheet, cells: [[dropdown.row, dropdown.col, ""]] }]) },
+              { label: t("Xoá giá trị"), onClick: () => session.apply([{ t: "input", sheet: grid!.sheet, cells: [[dropdown.row, dropdown.col, ""]] }]) },
             ]}
-          />
-        </Popover>
+        />
       )}
       {ctx && card && (
         <CellCard
@@ -514,14 +487,14 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
       {ctx && dialog?.kind === "sort" && <SortDialog ctx={ctx} onClose={closeDialog} />}
       {dialog?.kind === "shortcuts" && <ShortcutsDialog onClose={closeDialog} />}
       {ctx && dialog?.kind === "numfmt" && (
-        <Prompt title="Định dạng số tuỳ chỉnh" label="Mã định dạng (ví dụ #,##0.00 hoặc dd/mm/yyyy)" initial={cmd.activeStyle(ctx).numFmt ?? "general"} action="Áp dụng" onClose={closeDialog} onSubmit={(v) => cmd.setStyle(ctx, "num_fmt", v)} />
+        <Prompt title={t("Định dạng số tuỳ chỉnh")} label={t("Mã định dạng (ví dụ #,##0.00 hoặc dd/mm/yyyy)")} initial={cmd.activeStyle(ctx).numFmt ?? "general"} action={t("Áp dụng")} onClose={closeDialog} onSubmit={(v) => cmd.setStyle(ctx, "num_fmt", v)} />
       )}
       {ctx && grid && dialog?.kind === "rowHeight" && (
         <Prompt
-          title="Chiều cao hàng"
-          label="Chiều cao (px)"
+          title={t("Chiều cao hàng")}
+          label={t("Chiều cao (px)")}
           initial={String(Math.round(grid.rows.sizeOf(grid.sel.ar)) || 25)}
-          action="Áp dụng"
+          action={t("Áp dụng")}
           onClose={closeDialog}
           onSubmit={(v) => {
             const h = Number(v);
@@ -531,10 +504,10 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
       )}
       {ctx && grid && dialog?.kind === "colWidth" && (
         <Prompt
-          title="Chiều rộng cột"
-          label="Chiều rộng (px)"
+          title={t("Chiều rộng cột")}
+          label={t("Chiều rộng (px)")}
           initial={String(Math.round(grid.cols.sizeOf(grid.sel.ac)) || 90)}
-          action="Áp dụng"
+          action={t("Áp dụng")}
           onClose={closeDialog}
           onSubmit={(v) => {
             const w = Number(v);
@@ -544,14 +517,14 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
       )}
       {dialog?.kind === "nameVersion" && (
         <Prompt
-          title="Đặt tên phiên bản hiện tại"
-          label="Tên phiên bản"
-          initial={`Bản ngày ${new Date().toLocaleDateString("vi-VN")}`}
+          title={t("Đặt tên phiên bản hiện tại")}
+          label={t("Tên phiên bản")}
+          initial={t("Bản ngày {}", new Date().toLocaleDateString(locale))}
           onClose={closeDialog}
           onSubmit={async (label) => {
             try {
               await api(`/docs/${session.id}/versions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ label }) });
-              notice(`Đã lưu phiên bản “${label}”.`);
+              notice(t("Đã lưu phiên bản “{}”.", label));
             } catch (e) {
               notice(String((e as Error).message));
             }
@@ -560,16 +533,16 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
       )}
       {dialog?.kind === "confirm" && (
         <Dialog
-          title="Xác nhận"
+          title={t("Xác nhận")}
           width={400}
           onClose={closeDialog}
           footer={
             <>
-              <button type="button" className="btn" onClick={closeDialog}>
-                Huỷ
-              </button>
-              <button
-                type="button"
+              <Button variant="outline" className="btn" onClick={closeDialog}>
+                {t("Huỷ")}
+              </Button>
+              <Button variant="destructive"
+               
                 className="btn danger"
                 autoFocus
                 onClick={() => {
@@ -578,8 +551,8 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
                   run();
                 }}
               >
-                Đồng ý
-              </button>
+                {t("Đồng ý")}
+              </Button>
             </>
           }
         >
@@ -597,7 +570,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
           if (!file || !ctx) return;
           const img = await readImage(file);
           if (img) addImage(ctx, img);
-          else notice("Không đọc được hình ảnh này.");
+          else notice(t("Không đọc được hình ảnh này."));
         }}
       />
       {toast && (
@@ -623,7 +596,7 @@ function addImage(ctx: EditorCtx, img: { src: string; w: number; h: number }) {
   ]);
 }
 
-export function TitleInput({ name, disabled, onRename, onDone, label = "Tên bảng tính" }: { name: string; disabled: boolean; onRename: (name: string) => void; onDone: () => void; label?: string }) {
+export function TitleInput({ name, disabled, onRename, onDone, label = t("Tên bảng tính") }: { name: string; disabled: boolean; onRename: (name: string) => void; onDone: () => void; label?: string }) {
   const [value, setValue] = useState<string | null>(null);
   const cancelled = useRef(false);
   const commit = () => {

@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button";
+import { locale, t } from "../i18n";
 import { Bookmark } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../sync";
@@ -21,42 +23,42 @@ interface Group {
 }
 
 const WHAT: Record<string, string> = {
-  input: "nhập dữ liệu",
-  cells: "ghi ô",
-  clear: "xoá nội dung",
-  restore: "hoàn tác",
-  formulas: "hoàn tác",
-  style: "định dạng",
-  border: "đường viền",
-  insertRows: "chèn hàng",
-  deleteRows: "xoá hàng",
-  insertCols: "chèn cột",
-  deleteCols: "xoá cột",
-  rowHeight: "đổi chiều cao hàng",
-  colWidth: "đổi chiều rộng cột",
-  hideRows: "ẩn/hiện hàng",
-  hideCols: "ẩn/hiện cột",
-  freeze: "cố định",
-  merge: "gộp ô",
-  unmerge: "huỷ gộp",
-  addSheet: "thêm trang tính",
-  deleteSheet: "xoá trang tính",
-  renameSheet: "đổi tên trang tính",
-  moveSheet: "di chuyển trang tính",
-  dupSheet: "nhân bản trang tính",
-  sheetColor: "đổi màu trang tính",
-  hideSheet: "ẩn/hiện trang tính",
-  gridlines: "đường lưới",
-  nameSet: "dải ô được đặt tên",
-  cfAdd: "định dạng có điều kiện",
-  cfUpdate: "định dạng có điều kiện",
-  cfDelete: "định dạng có điều kiện",
-  link: "liên kết",
-  autofill: "điền tự động",
-  paste: "dán",
-  sort: "sắp xếp",
-  extra: "biểu đồ, bộ lọc hoặc nhận xét",
-  workbookName: "đổi tên bảng tính",
+  input: t("nhập dữ liệu"),
+  cells: t("ghi ô"),
+  clear: t("xoá nội dung"),
+  restore: t("hoàn tác"),
+  formulas: t("hoàn tác"),
+  style: t("định dạng"),
+  border: t("đường viền"),
+  insertRows: t("chèn hàng"),
+  deleteRows: t("xoá hàng"),
+  insertCols: t("chèn cột"),
+  deleteCols: t("xoá cột"),
+  rowHeight: t("đổi chiều cao hàng"),
+  colWidth: t("đổi chiều rộng cột"),
+  hideRows: t("ẩn/hiện hàng"),
+  hideCols: t("ẩn/hiện cột"),
+  freeze: t("cố định"),
+  merge: t("gộp ô"),
+  unmerge: t("huỷ gộp"),
+  addSheet: t("thêm trang tính"),
+  deleteSheet: t("xoá trang tính"),
+  renameSheet: t("đổi tên trang tính"),
+  moveSheet: t("di chuyển trang tính"),
+  dupSheet: t("nhân bản trang tính"),
+  sheetColor: t("đổi màu trang tính"),
+  hideSheet: t("ẩn/hiện trang tính"),
+  gridlines: t("đường lưới"),
+  nameSet: t("dải ô được đặt tên"),
+  cfAdd: t("định dạng có điều kiện"),
+  cfUpdate: t("định dạng có điều kiện"),
+  cfDelete: t("định dạng có điều kiện"),
+  link: t("liên kết"),
+  autofill: t("điền tự động"),
+  paste: t("dán"),
+  sort: t("sắp xếp"),
+  extra: t("biểu đồ, bộ lọc hoặc nhận xét"),
+  workbookName: t("đổi tên bảng tính"),
 };
 
 /** Edits by one author with little time between them read as one entry. */
@@ -104,22 +106,22 @@ export function HistoryPanel({ ctx, onClose }: { ctx: EditorCtx; onClose: () => 
 
   const groups = entries ? group(entries, versions) : [];
   return (
-    <Panel title="Lịch sử phiên bản" onClose={onClose}>
-      <button type="button" className="btn" disabled={!session.canWrite} onClick={() => ui.dialog({ kind: "nameVersion" })}>
-        <Bookmark size={15} /> Đặt tên phiên bản hiện tại
-      </button>
+    <Panel title={t("Lịch sử phiên bản")} onClose={onClose}>
+      <Button variant="outline" className="btn" disabled={!session.canWrite} onClick={() => ui.dialog({ kind: "nameVersion" })}>
+        <Bookmark size={15} />{" "}{t("Đặt tên phiên bản hiện tại")}
+      </Button>
       {error && <p className="muted">{error}</p>}
-      {!entries && !error && <p className="muted">Đang tải…</p>}
-      {entries && groups.length === 0 && <p className="muted">Chưa có thay đổi nào.</p>}
+      {!entries && !error && <p className="muted">{t("Đang tải…")}</p>}
+      {entries && groups.length === 0 && <p className="muted">{t("Chưa có thay đổi nào.")}</p>}
       <div className="history">
         {groups.map((g) => (
-          <button key={g.to} type="button" className="history-item" onClick={() => ui.viewRevision(g.to)} title="Xem bảng tính ở thời điểm này">
+          <button key={g.to} type="button" className="history-item" onClick={() => ui.viewRevision(g.to)} title={t("Xem bảng tính ở thời điểm này")}>
             <span className="history-time">
-              {new Date(g.ts).toLocaleString("vi-VN", { dateStyle: "medium", timeStyle: "short" })}
+              {new Date(g.ts).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}
               {g.label && <em>{g.label}</em>}
             </span>
             <span className="history-who">
-              {g.author} · {g.to - g.from + 1} thay đổi
+              {g.author} · {g.to - g.from + 1}{" "}{t("thay đổi")}
             </span>
             <span className="history-what">
               {[...new Set([...g.kinds].map((k) => WHAT[k] ?? k))].slice(0, 4).join(", ")}
@@ -129,10 +131,10 @@ export function HistoryPanel({ ctx, onClose }: { ctx: EditorCtx; onClose: () => 
       </div>
       {entries && more && (
         <button type="button" className="linklike" onClick={() => void load(entries[entries.length - 1]?.rev)}>
-          Tải thêm
+          {t("Tải thêm")}
         </button>
       )}
-      <p className="muted small">Bấm vào một mốc để xem bảng tính lúc đó; từ đó có thể tạo bản sao.</p>
+      <p className="muted small">{t("Bấm vào một mốc để xem bảng tính lúc đó; từ đó có thể tạo bản sao.")}</p>
     </Panel>
   );
 }

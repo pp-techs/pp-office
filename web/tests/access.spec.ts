@@ -87,15 +87,15 @@ test("text editor: a commenter adds a comment others receive, a reader cannot", 
   await expect(reader.locator(".comment-mark")).not.toHaveCount(0);
   await expect(reader.getByLabel("Trả lời")).toHaveCount(0);
   // The menus are there, with what a reader may do; the rest is greyed out.
-  await reader.getByRole("button", { name: "Tệp", exact: true }).click();
+  await reader.getByRole("menuitem", { name: "Tệp", exact: true }).click();
   await expect(reader.getByRole("menuitem", { name: /Tải xuống/ })).toBeEnabled();
   await expect(reader.getByRole("menuitem", { name: /Thiết lập trang/ })).toHaveAttribute("aria-disabled", "true");
   await reader.keyboard.press("Escape");
-  await reader.getByRole("button", { name: "Chèn", exact: true }).click();
+  await reader.getByRole("menuitem", { name: "Chèn", exact: true }).click();
   await expect(reader.getByRole("menuitem", { name: /^Nhận xét/ })).toHaveAttribute("aria-disabled", "true");
   await reader.keyboard.press("Escape");
   // A greyed-out row does not open its submenu either.
-  await reader.getByRole("button", { name: "Định dạng", exact: true }).click();
+  await reader.getByRole("menuitem", { name: "Định dạng", exact: true }).click();
   await reader.getByRole("menuitem", { name: /Kiểu đoạn/ }).hover();
   await expect(reader.getByRole("menuitem", { name: /Tiêu đề 1/ })).toHaveCount(0);
   expect((await request.get(`${base}/api/docs/nope/snapshot`, { headers: key })).status()).toBe(404);

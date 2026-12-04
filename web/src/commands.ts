@@ -1,5 +1,6 @@
 // What the toolbar, the menus and the keyboard do, as ops on the selection.
 
+import { t } from "./i18n";
 import type { FilterValue } from "./extras";
 import type { GridView } from "./grid/grid-view";
 import { newId, type Session } from "./sync";
@@ -28,20 +29,20 @@ export function toggle(ctx: Ctx, key: "b" | "i" | "u" | "st") {
 }
 
 export const NUMBER_FORMATS: { label: string; fmt: string; sample: string }[] = [
-  { label: "Tự động", fmt: "general", sample: "" },
-  { label: "Số", fmt: "#,##0.00", sample: "1,000.12" },
-  { label: "Số nguyên", fmt: "#,##0", sample: "1,000" },
-  { label: "Phần trăm", fmt: "0.00%", sample: "10.12%" },
-  { label: "Khoa học", fmt: "0.00E+00", sample: "1.01E+03" },
-  { label: "Kế toán", fmt: '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)', sample: "(1,000.12)" },
-  { label: "Tiền tệ (₫)", fmt: '#,##0 "₫"', sample: "1,000 ₫" },
-  { label: "Tiền tệ ($)", fmt: '"$"#,##0.00', sample: "$1,000.12" },
-  { label: "Tiền tệ (€)", fmt: '"€"#,##0.00', sample: "€1,000.12" },
-  { label: "Ngày", fmt: "dd/mm/yyyy", sample: "26/09/2026" },
-  { label: "Ngày (ISO)", fmt: "yyyy-mm-dd", sample: "2026-09-26" },
-  { label: "Giờ", fmt: "hh:mm:ss", sample: "15:59:00" },
-  { label: "Ngày giờ", fmt: "dd/mm/yyyy hh:mm", sample: "26/09/2026 15:59" },
-  { label: "Văn bản", fmt: "@", sample: "" },
+  { label: t("Tự động"), fmt: "general", sample: "" },
+  { label: t("Số"), fmt: "#,##0.00", sample: "1,000.12" },
+  { label: t("Số nguyên"), fmt: "#,##0", sample: "1,000" },
+  { label: t("Phần trăm"), fmt: "0.00%", sample: "10.12%" },
+  { label: t("Khoa học"), fmt: "0.00E+00", sample: "1.01E+03" },
+  { label: t("Kế toán"), fmt: '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)', sample: "(1,000.12)" },
+  { label: t("Tiền tệ (₫)"), fmt: '#,##0 "₫"', sample: "1,000 ₫" },
+  { label: t("Tiền tệ ($)"), fmt: '"$"#,##0.00', sample: "$1,000.12" },
+  { label: t("Tiền tệ (€)"), fmt: '"€"#,##0.00', sample: "€1,000.12" },
+  { label: t("Ngày"), fmt: "dd/mm/yyyy", sample: "26/09/2026" },
+  { label: t("Ngày (ISO)"), fmt: "yyyy-mm-dd", sample: "2026-09-26" },
+  { label: t("Giờ"), fmt: "hh:mm:ss", sample: "15:59:00" },
+  { label: t("Ngày giờ"), fmt: "dd/mm/yyyy hh:mm", sample: "26/09/2026 15:59" },
+  { label: t("Văn bản"), fmt: "@", sample: "" },
 ];
 
 /** One decimal place more or fewer in the active cell's number format. */

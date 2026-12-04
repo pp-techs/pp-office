@@ -3,6 +3,7 @@
 // the document's `header` or `footer` fragment, and Escape goes back to the
 // body. Printing uses @page margin boxes instead (as crates/text/src/html.rs).
 
+import { t } from "../i18n";
 import type { Editor as Tiptap } from "@tiptap/react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from "react";
@@ -99,7 +100,7 @@ export function PageFrames({
     extensions: extensions(session, user, part),
     editable,
     editorProps: {
-      attributes: { class: "hf-body", role: "textbox", "aria-multiline": "true", "aria-label": part === "header" ? "Đầu trang" : "Chân trang", spellcheck: "true", lang: "vi" },
+      attributes: { class: "hf-body", role: "textbox", "aria-multiline": "true", "aria-label": part === "header" ? t("Đầu trang") : t("Chân trang"), spellcheck: "true", lang: "vi" },
       handleKeyDown: (_v: unknown, e: KeyboardEvent) => {
         if (e.key !== "Escape") return false;
         e.preventDefault();
@@ -254,7 +255,7 @@ export function PageFrames({
             hidden={!at}
             style={at ? { ...geometry(part, at), counterReset: `pp-page ${editing!.page + 1}` } : undefined}
           >
-            <span className="hf-label">{part === "header" ? "Đầu trang" : "Chân trang"}</span>
+            <span className="hf-label">{part === "header" ? t("Đầu trang") : t("Chân trang")}</span>
             <EditorContent editor={parts[part]} />
           </div>
         );
