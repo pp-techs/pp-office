@@ -35,6 +35,7 @@ Conventions, naming rules, tech stack versions, and development workflows.
 | ---- | ----------- |
 | [conventions.md](code-standard/conventions.md) | Rules that keep replicas equal, how to add features, style |
 | [development.md](code-standard/development.md) | Setup, build, test, configuration |
+| [deployment.md](code-standard/deployment.md) | Docker, compose, backup and restore |
 
 ## Project PDR
 

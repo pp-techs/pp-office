@@ -27,7 +27,7 @@ Dates and order of planned milestones are not committed. "Done" means implemente
 - [ ] Real use with company files for several days
 - [ ] Vietnamese IME (Telex/VNI) checked with a real input method
 - [ ] Close the security items in [known-gaps.md](known-gaps.md) — done 2026-12-03: cross-origin requests refused, no open server beyond loopback; token and session items remain
-- [x] Backup and restore procedure (2026-12-03; restore steps not rehearsed)
+- [x] Backup and restore procedure (2026-12-03); Docker image, compose with daily backups, restore rehearsed in containers (2026-12-04)
 - [ ] Browser tests in the repository — first formula, undo and two-person tests (2026-12-03); most of the editor is untested
 - [ ] Measure large and formula-heavy workbooks
 
@@ -35,7 +35,7 @@ Dates and order of planned milestones are not committed. "Done" means implemente
 
 - [x] Read, comment and write enforced from the token (2026-12-03)
 - [x] Comment threads through `.docx` and `.xlsx` threaded comments (2026-12-03); not opened in Word or Excel
-- [ ] Session revocation
+- [x] Session revocation (`POST /api/revoke`, 2026-12-04); PP Hub does not call it yet
 - [ ] Webhooks, embedding, management API
 - [ ] Protected ranges and sheets
 - [ ] `@` mentions

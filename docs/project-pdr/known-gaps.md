@@ -1,6 +1,6 @@
 # Known gaps and risks
 
-State as of 2026-12-03.
+State as of 2026-12-04.
 
 ## Security — resolve before shared use
 
@@ -21,7 +21,7 @@ No security review has been done.
 - Undo of a paste that carried conditional formatting is not exact.
 - HTTP/MCP writes are not idempotent on retry.
 - No restore from history in place: view an old revision and make a copy.
-- Backups are taken by hand (`pp-office-server backup`); nothing schedules or ships them.
+- The compose file takes daily backups onto the same machine; nothing ships them elsewhere.
 - Engine upgrades can break old snapshots and change how logs replay.
 
 ## Performance — unmeasured

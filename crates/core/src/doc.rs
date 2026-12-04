@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 
 use ironcalc_base::expressions::types::Area;
 use ironcalc_base::types::{Cell, Color, MergedCell};
-use ironcalc_base::{BorderArea, Model, UserModel, ROW_HEIGHT_FACTOR};
+use ironcalc_base::{BorderArea, Model, UserModel};
+#[cfg(feature = "xlsx")]
+use ironcalc_base::ROW_HEIGHT_FACTOR;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -33,6 +35,7 @@ pub struct ExtraItem {
     pub value: Value,
 }
 
+#[cfg(feature = "xlsx")]
 /// Lines a paragraph takes in `width` ems, wrapped between words.
 fn wrapped_lines(text: &str, width: f64) -> usize {
     let em = |c: char| match c {
@@ -166,6 +169,7 @@ impl Doc {
         Ok(Doc { um, extras: Extras::default() })
     }
 
+    #[cfg(feature = "xlsx")]
     /// Grows rows whose text takes more lines than the file's height shows.
     /// Files written by Google Sheets give every row a fixed height, and
     /// Google fits them again on opening. There are no font metrics here, so

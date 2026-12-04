@@ -10,3 +10,4 @@ data/
 .playwright-mcp/
 web/test-results/
 web/playwright-report/
+deploy/.env

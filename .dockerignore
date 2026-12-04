@@ -1,0 +1,12 @@
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!vendor
+!web
+!deploy/backup.sh
+web/node_modules
+web/dist
+web/src/wasm
+web/test-results
+web/playwright-report

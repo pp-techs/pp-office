@@ -1,0 +1,27 @@
+# docker compose -f deploy/compose.yml --env-file deploy/.env up -d --build
+services:
+  pp-office:
+    build: ..
+    image: pp-office:latest
+    restart: unless-stopped
+    # Loopback only: put a TLS proxy that keeps the Host header in front.
+    ports: ["127.0.0.1:${PP_OFFICE_PORT:-8787}:8787"]
+    environment:
+      PP_OFFICE_SECRET: ${PP_OFFICE_SECRET:?set PP_OFFICE_SECRET}
+      PP_OFFICE_API_KEY: ${PP_OFFICE_API_KEY:?set PP_OFFICE_API_KEY}
+      PP_OFFICE_EMBED_ORIGINS: ${PP_OFFICE_EMBED_ORIGINS:-}
+    volumes: ["data:/data"]
+  backup:
+    image: pp-office:latest
+    restart: unless-stopped
+    depends_on: [pp-office]
+    command: ["pp-office-backup"]
+    environment:
+      PP_OFFICE_BACKUP_EVERY: ${PP_OFFICE_BACKUP_EVERY:-86400}
+      PP_OFFICE_BACKUP_DAYS: ${PP_OFFICE_BACKUP_DAYS:-14}
+    volumes: ["data:/data", "backups:/backups"]
+    healthcheck:
+      disable: true
+volumes:
+  data:
+  backups:
