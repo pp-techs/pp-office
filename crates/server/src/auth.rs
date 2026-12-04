@@ -53,6 +53,8 @@ pub struct Identity {
     pub admin: bool,
     /// When the token stops counting, in seconds since 1970; `None` for the API key.
     pub expires: Option<i64>,
+    /// The token's `iat`, in seconds; what revocation goes by.
+    pub issued: Option<i64>,
 }
 
 impl Identity {
@@ -91,6 +93,7 @@ struct Claims {
     doc: Option<String>,
     mode: Option<String>,
     exp: Option<i64>,
+    iat: Option<i64>,
     admin: Option<bool>,
     download: Option<bool>,
 }
@@ -132,8 +135,10 @@ impl AuthConfig {
             user: claims.sub,
             doc: claims.doc.filter(|d| d != "*"),
             access: Access::from_mode(claims.mode.as_deref()),
-            admin: claims.admin.unwrap_or(false),
+            // Creating and deleting are writes: a reader's token never does them.
+            admin: claims.admin.unwrap_or(false) && Access::from_mode(claims.mode.as_deref()) == Access::Write,
             expires: claims.exp,
+            issued: claims.iat,
             download: claims.download.unwrap_or(true),
         })
     }
@@ -153,13 +158,13 @@ impl AuthConfig {
                 .or_else(|| x_user(headers))
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| "anonymous".to_string());
-            return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true, expires: None, download: true });
+            return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true, expires: None, issued: None, download: true });
         }
         let Some(given) = given else { return Err("missing credentials".into()) };
         if let Some(key) = &self.api_key {
             if constant_eq(key.as_bytes(), given.as_bytes()) {
                 let name = x_user(headers).unwrap_or_else(|| "api".to_string());
-                return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true, expires: None, download: true });
+                return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true, expires: None, issued: None, download: true });
             }
         }
         self.verify_jwt(given)
@@ -198,6 +203,10 @@ mod tests {
         for (claim, may) in [(serde_json::json!(false), false), (serde_json::json!(true), true), (serde_json::Value::Null, true)] {
             let t = sign("s3cret", serde_json::json!({"sub": "u1", "download": claim, "exp": exp}));
             assert_eq!(cfg.identify(&HeaderMap::new(), Some(&t), None).unwrap().download, may, "{claim}");
+        }
+        for (mode, admin) in [("write", true), ("comment", false), ("read", false)] {
+            let t = sign("s3cret", serde_json::json!({"sub": "u1", "mode": mode, "admin": true, "exp": exp}));
+            assert_eq!(cfg.identify(&HeaderMap::new(), Some(&t), None).unwrap().admin, admin, "{mode}");
         }
         let mut headers = HeaderMap::new();
         headers.insert("x-user", axum::http::HeaderValue::from_bytes("Nguyễn An".as_bytes()).unwrap());

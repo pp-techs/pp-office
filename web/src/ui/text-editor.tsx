@@ -4,7 +4,7 @@ import { useReportName } from "../embed";
 import { SaveState } from "./save-state";
 import { FileText, History, LoaderCircle, Lock, MessageSquare } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { api, apiUrl, credentials } from "../sync";
+import { api, apiFetch, apiUrl, credentials } from "../sync";
 import { allowed, COMMANDS, pressed, type Access } from "../text/commands";
 import { addThread, newCommentId, watchOpenThreads } from "../text/comments";
 import { extensions } from "../text/extensions";
@@ -195,7 +195,7 @@ function Writer({
 
   const downloadDocx = useCallback(async () => {
     try {
-      const res = await fetch(apiUrl(`/docs/${session.id}/export.docx`));
+      const res = await apiFetch(`/docs/${session.id}/export.docx`);
       if (!res.ok) throw new Error(`${res.status}`);
       const blob = await res.blob();
       const a = document.createElement("a");

@@ -61,6 +61,7 @@ async fn main() -> anyhow::Result<()> {
 
     let store = store::Store::open(&data.join("pp-office.db"), env("PP_OFFICE_FULLFSYNC").is_some()).map_err(anyhow::Error::msg)?;
     let rooms = rooms::Rooms::new(store);
+    let auth_open = auth.is_open();
     let app = api::App { rooms: rooms.clone(), auth };
 
     let api = Router::new()
@@ -68,6 +69,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/docs", get(api::list_docs).post(api::create))
         .route("/docs/import", post(api::import))
         .route("/me", get(api::me))
+        .route("/revoke", post(api::revoke))
         .route("/docs/{id}/copy", post(api::copy_doc))
         .route("/docs/{id}", get(api::get_doc).delete(api::delete_doc).patch(api::rename))
         .route("/docs/{id}/assets", post(api::upload_asset))
@@ -89,6 +91,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/docs/{id}/versions/{rev}/snapshot", get(api::version_snapshot))
         .route("/docs/{id}/versions/{rev}/copy", post(api::version_copy));
 
+    // Open and on loopback: only loopback names reach it, so a page cannot
+    // point its own domain here (DNS rebinding).
+    let local_only = auth_open && env("PP_OFFICE_ALLOW_OPEN").is_none();
     let framing = env("PP_OFFICE_EMBED_ORIGINS").and_then(|o| origin::frame_ancestors(&o));
     let router = Router::new()
         .nest("/api", api)
@@ -97,6 +102,7 @@ async fn main() -> anyhow::Result<()> {
         .layer(DefaultBodyLimit::max(64 << 20))
         .layer(CompressionLayer::new())
         .layer(axum::middleware::from_fn(origin::same_origin))
+        .layer(axum::middleware::from_fn_with_state(local_only, origin::local_host))
         .layer(axum::middleware::map_response(move |mut res: axum::response::Response| {
             let framing = framing.clone();
             async move {

@@ -65,6 +65,8 @@ pub enum Msg {
     Presence { peer: String, sel: Value },
     /// Runs on the room's thread with the workbook in hand.
     Job(Job),
+    /// Drops everybody connected as this user.
+    Kick { user: String },
     /// Saves and closes the room.
     Close,
 }
@@ -515,6 +517,12 @@ impl RoomState {
                 self.last_used = Instant::now();
                 job(Ok(self));
             }
+            Msg::Kick { user } => {
+                let gone: Vec<String> = self.conns.values().filter(|c| c.peer.user == user).map(|c| c.peer.id.clone()).collect();
+                for peer in gone {
+                    self.leave(&peer);
+                }
+            }
             Msg::Close => {
                 self.save();
                 self.broadcast(None, json!({"t": "reload", "reason": "closed"}).to_string());
@@ -672,6 +680,16 @@ impl Rooms {
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Disconnects a user from one open room, or from all of them.
+    pub fn kick(&self, user: &str, doc: Option<&str>) {
+        let Ok(open) = self.open.lock() else { return };
+        for (id, tx) in open.iter() {
+            if doc.is_none_or(|d| d == id) {
+                let _ = tx.send(Msg::Kick { user: user.to_string() });
+            }
         }
     }
 

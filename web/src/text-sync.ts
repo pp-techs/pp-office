@@ -8,7 +8,7 @@
 import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
 import { Connection, mayStill, type Status } from "./connection";
-import { apiUrl, socketUrl } from "./sync";
+import { apiFetch, apiUrl, socketUrl } from "./sync";
 import type { Peer } from "./types";
 
 /** Origin of changes that came from the server, so they are not sent back. */
@@ -125,7 +125,7 @@ export class TextSession {
 
   /** Merges the server's state into the replica; nothing local is lost. */
   private async load(path: string) {
-    const res = await fetch(apiUrl(path));
+    const res = await apiFetch(path);
     if (!res.ok) throw new Error(res.status === 404 ? "Không tìm thấy tài liệu này." : `Không tải được tài liệu (${res.status}).`);
     const kind = res.headers.get("x-kind");
     if (kind && kind !== "text") throw new Error("Đây không phải tài liệu văn bản.");
@@ -247,7 +247,7 @@ export class TextSession {
 
 /** Uploads an image into the document; returns the `src` its node keeps. */
 export async function uploadImage(id: string, file: Blob): Promise<string> {
-  const res = await fetch(apiUrl(`/docs/${id}/assets`), { method: "POST", body: file });
+  const res = await apiFetch(`/docs/${id}/assets`, { method: "POST", body: file });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error ?? `Không tải ảnh lên được (${res.status}).`);
   return body.src;

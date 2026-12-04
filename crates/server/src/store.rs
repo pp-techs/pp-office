@@ -171,6 +171,12 @@ impl Store {
                 ts INTEGER NOT NULL,
                 bytes BLOB NOT NULL,
                 PRIMARY KEY (doc_id, hash)
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS revoked (
+                user TEXT NOT NULL,
+                doc TEXT NOT NULL,
+                at INTEGER NOT NULL,
+                PRIMARY KEY (user, doc)
             ) WITHOUT ROWID;",
         )
         .map_err(e)?;
@@ -183,6 +189,25 @@ impl Store {
     fn with<T>(&self, f: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> Res<T> {
         let mut conn = self.conn.lock().map_err(|_| "store poisoned".to_string())?;
         f(&mut conn).map_err(e)
+    }
+
+    /// Refuses the tokens `user` holds so far, for one document or (`""`) all.
+    pub fn revoke(&self, user: &str, doc: &str, at: i64) -> Res<()> {
+        self.with(|c| c.execute("INSERT OR REPLACE INTO revoked (user, doc, at) VALUES (?1, ?2, ?3)", params![user, doc, at]).map(|_| ()))
+    }
+
+    /// Whether a token of `user` for `doc` (`None`: for all), issued at
+    /// `issued`, was revoked. One without `iat` cannot be told apart from a
+    /// newer one, so it is refused for an hour.
+    pub fn is_revoked(&self, user: &str, doc: Option<&str>, issued: Option<i64>, now: i64) -> Res<bool> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM revoked WHERE user = ?1 AND (doc = '' OR ?2 IS NULL OR doc = ?2)
+                   AND CASE WHEN ?3 IS NULL THEN ?4 - at < 3600 ELSE ?3 <= at END)",
+                params![user, doc, issued, now],
+                |r| r.get(0),
+            )
+        })
     }
 
     /// Creates a document from its first snapshot.

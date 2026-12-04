@@ -7,12 +7,12 @@ State as of 2026-12-03.
 No security review has been done.
 
 - **Open mode is the default**: without `PP_OFFICE_SECRET` or `PP_OFFICE_API_KEY`, anyone who can reach the server can read and edit everything.
-- Cross-origin browser requests are refused (`Origin` must match `Host`). DNS rebinding passes that check, so open mode stays for development only. A reverse proxy must pass `Host` through.
-- A token without `doc` covers every document; `admin` allows create, delete and import even with a read-only `mode`.
+- Cross-origin browser requests are refused (`Origin` must match `Host`); an open server on loopback also refuses other `Host` names (DNS rebinding). `PP_OFFICE_ALLOW_OPEN=1` turns that off. A reverse proxy must pass `Host` through.
+- A token without `doc` covers every document.
 - Comment authorship is the token's `name`, which need not be unique; writers can still change any comment.
 - In a text document, a commenter cannot comment on text that already has a comment: the change is refused and the page reloads.
-- Permissions are fixed when a socket connects: removed access ends only when the token expires; there is no immediate revocation.
-- Tokens may travel in the URL (`?token=`), where logs and history can keep them.
+- Permissions are fixed when a socket connects: removed access ends when the token expires, or when the host calls `POST /api/revoke`.
+- Images and downloads still carry the token in the URL (`?token=`), where logs and history can keep it; API calls and sockets send it in headers.
 - No range- or sheet-level permissions, rate limits or quotas.
 
 ## Correctness and data

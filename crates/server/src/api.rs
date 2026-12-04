@@ -59,9 +59,15 @@ type Q = Query<HashMap<String, String>>;
 
 impl App {
     pub fn who(&self, headers: &HeaderMap, q: &HashMap<String, String>) -> ApiResult<Identity> {
-        self.auth
+        let who = self
+            .auth
             .identify(headers, q.get("token").map(String::as_str), q.get("user").map(String::as_str))
-            .map_err(|e| ApiError(StatusCode::UNAUTHORIZED, e))
+            .map_err(|e| ApiError(StatusCode::UNAUTHORIZED, e))?;
+        // Only tokens expire, and only tokens are revoked.
+        if who.expires.is_some() && self.store().is_revoked(&who.user, who.doc.as_deref(), who.issued, crate::store::now_ms() / 1000).map_err(internal)? {
+            return Err(ApiError(StatusCode::UNAUTHORIZED, "token revoked".into()));
+        }
+        Ok(who)
     }
     /// Who is asking, refused when they have less than `needs` on `doc`.
     fn on(&self, headers: &HeaderMap, q: &HashMap<String, String>, doc: &str, needs: Access) -> ApiResult<Identity> {
@@ -234,10 +240,40 @@ pub async fn snapshot(State(app): State<App>, headers: HeaderMap, Path(id): Path
 }
 
 pub async fn socket(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, ws: WebSocketUpgrade) -> ApiResult<Response> {
+    // A browser cannot set headers on a socket, and a token in the address ends
+    // up in logs: it may come as a subprotocol, `bearer.<token>`.
+    let mut headers = headers;
+    let offered = headers.get("sec-websocket-protocol").and_then(|v| v.to_str().ok());
+    if let Some(token) = offered.and_then(|v| v.split(',').find_map(|p| p.trim().strip_prefix("bearer."))) {
+        if let Ok(value) = format!("Bearer {token}").parse() {
+            headers.insert(header::AUTHORIZATION, value);
+        }
+    }
     let who = app.on(&headers, &q, &id, Access::Read)?;
     let since = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
     let rooms = app.rooms.clone();
-    Ok(ws.max_message_size(16 << 20).on_upgrade(move |socket| crate::ws::serve(socket, rooms, id, who, since)))
+    Ok(ws.protocols(["pp-office"]).max_message_size(16 << 20).on_upgrade(move |socket| crate::ws::serve(socket, rooms, id, who, since)))
+}
+
+#[derive(Deserialize)]
+pub struct RevokeBody {
+    /// The `sub` of the tokens to refuse.
+    sub: String,
+    /// One document; every one when absent.
+    doc: Option<String>,
+}
+
+/// For the host: somebody has lost access and must not wait for their token to
+/// expire.
+pub async fn revoke(State(app): State<App>, headers: HeaderMap, Query(q): Q, Json(body): Json<RevokeBody>) -> ApiResult<Json<Value>> {
+    let who = app.who(&headers, &q)?;
+    // The API key only (or an open server): a token cannot lock others out.
+    if who.expires.is_some() {
+        return Err(ApiError(StatusCode::FORBIDDEN, "needs the API key".into()));
+    }
+    app.store().revoke(&body.sub, body.doc.as_deref().unwrap_or(""), crate::store::now_ms() / 1000).map_err(internal)?;
+    app.rooms.kick(&body.sub, body.doc.as_deref());
+    Ok(Json(json!({"ok": true})))
 }
 
 #[derive(Deserialize)]

@@ -59,3 +59,7 @@ The drive keeps a pointer entry (`type`, workbook id, name, folder, permissions)
 - An uploaded `.xlsx` stays an ordinary file. "Open with PP Office" creates a new workbook from it; the two do not sync.
 - Backups must copy PP Office data. `.xlsx` exports lose history and some objects.
 - A desktop sync client should write a shortcut, not an editable `.xlsx`.
+
+## Revoking access
+
+A token lasts until `exp`. To end it sooner, call `POST /api/revoke` with the API key: `{"sub": "<user>", "doc": "<id>"}` (omit `doc` for every document). Tokens of that user issued up to that moment are refused and their sockets close. Put `iat` in tokens: without it a revoked user is refused for an hour, newer tokens included. `admin` counts only on a `write` token.

@@ -37,6 +37,18 @@ export function credentials(): { token: string | null; user: string } {
   return { token: handed ?? q.get("token"), user };
 }
 
+/** `fetch` of the API with the token in a header, not in the address. */
+export function apiFetch(path: string, init: RequestInit = {}, extra: Record<string, string> = {}): Promise<Response> {
+  const { token, user } = credentials();
+  const q = new URLSearchParams(extra);
+  const headers = new Headers(init.headers);
+  if (token) headers.set("authorization", `Bearer ${token}`);
+  else q.set("user", user);
+  return fetch(`/api${path}?${q}`, { ...init, headers });
+}
+
+/** For what the browser loads by itself (images, downloads), which can only
+ * carry the token in the address. */
 export function apiUrl(path: string, extra: Record<string, string> = {}): string {
   const { token, user } = credentials();
   const q = new URLSearchParams(extra);
@@ -49,14 +61,19 @@ export function apiUrl(path: string, extra: Record<string, string> = {}): string
 export function socketUrl(id: string, since: number): string {
   const { token, user } = credentials();
   const q = new URLSearchParams({ since: String(since) });
-  if (token) q.set("token", token);
-  else q.set("user", user);
+  if (!token) q.set("user", user);
   const proto = location.protocol === "https:" ? "wss" : "ws";
   return `${proto}://${location.host}/api/docs/${id}/ws?${q}`;
 }
 
+/** The token goes with the socket as a subprotocol. */
+export function socketProtocols(): string[] {
+  const { token } = credentials();
+  return token ? ["pp-office", `bearer.${token}`] : [];
+}
+
 export async function api<T = any>(path: string, init?: RequestInit, extra?: Record<string, string>): Promise<T> {
-  const res = await fetch(apiUrl(path, extra), init);
+  const res = await apiFetch(path, init, extra);
   if (!res.ok) {
     let message = `${res.status}`;
     try {
@@ -171,7 +188,7 @@ export class Session {
   static async at(id: string, rev: number): Promise<Session> {
     const s = new Session(id, true);
     await loadWasm();
-    const res = await fetch(apiUrl(`/docs/${id}/versions/${rev}/snapshot`));
+    const res = await apiFetch(`/docs/${id}/versions/${rev}/snapshot`);
     if (!res.ok) throw new Error(`không tải được phiên bản ${rev}`);
     s.wb = new Workbook(new Uint8Array(await res.arrayBuffer()), rev, s.client);
     s.canWrite = false;
@@ -184,7 +201,7 @@ export class Session {
    * replaced that the server never confirmed are applied again to the new one.
    */
   private async load(): Promise<number> {
-    const res = await fetch(apiUrl(`/docs/${this.id}/snapshot`));
+    const res = await apiFetch(`/docs/${this.id}/snapshot`);
     if (!res.ok) {
       throw new Error(res.status === 404 ? "Không tìm thấy bảng tính này." : `Không tải được bảng tính (${res.status}).`);
     }

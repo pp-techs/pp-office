@@ -2,6 +2,7 @@
 // opening and reopening it, its status, who else is there, and what a `reload`
 // asks for. Each session keeps its own replica and decides what to send.
 
+import { socketProtocols } from "./sync";
 import type { Peer } from "./types";
 
 export type Status = "connecting" | "online" | "offline";
@@ -53,7 +54,7 @@ export class Connection {
   constructor(
     private on: Handlers,
     private env: { open: (url: string) => Socket; later: (fn: () => void, ms: number) => unknown } = {
-      open: (url) => new WebSocket(url) as unknown as Socket,
+      open: (url) => new WebSocket(url, socketProtocols()) as unknown as Socket,
       later: (fn, ms) => setTimeout(fn, ms),
     },
   ) {}
