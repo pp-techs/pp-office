@@ -2,7 +2,7 @@
 services:
   pp-office:
     build: ..
-    image: pp-office:latest
+    image: ${PP_OFFICE_IMAGE:-pp-office:latest}
     restart: unless-stopped
     # Loopback only: put a TLS proxy that keeps the Host header in front.
     ports: ["127.0.0.1:${PP_OFFICE_PORT:-8787}:8787"]
@@ -12,7 +12,7 @@ services:
       PP_OFFICE_EMBED_ORIGINS: ${PP_OFFICE_EMBED_ORIGINS:-}
     volumes: ["data:/data"]
   backup:
-    image: pp-office:latest
+    image: ${PP_OFFICE_IMAGE:-pp-office:latest}
     restart: unless-stopped
     depends_on: [pp-office]
     command: ["pp-office-backup"]
