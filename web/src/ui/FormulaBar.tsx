@@ -40,14 +40,18 @@ export function FormulaBar({ ctx }: { ctx: EditorCtx }) {
   const value = ed ? ed.text : (cell.input ?? "");
   const caret = ed?.source === "bar" ? ed.caret : -1;
 
+  // One line, so the grid below keeps its size whatever the cell holds. While
+  // typed in, it grows over the grid.
+  const [focused, setFocused] = useState(false);
   useEffect(() => {
     const el = bar.current;
     if (!el) return;
     if (el.value !== value) el.value = value;
     if (caret >= 0 && document.activeElement === el && el.selectionStart !== caret) el.setSelectionRange(caret, caret);
-    el.style.height = "auto";
-    el.style.height = `${Math.min(120, Math.max(22, el.scrollHeight))}px`;
-  }, [value, caret]);
+    el.style.height = "";
+    if (focused) el.style.height = `${Math.min(120, Math.max(26, el.scrollHeight))}px`;
+    else el.scrollTop = 0;
+  }, [value, caret, focused]);
 
   const label = selectionLabel(grid);
   return (
@@ -96,7 +100,9 @@ export function FormulaBar({ ctx }: { ctx: EditorCtx }) {
         rows={1}
         spellCheck={false}
         readOnly={!session.canWrite}
+        onBlur={() => setFocused(false)}
         onFocus={(e) => {
+          setFocused(true);
           if (!session.canWrite) return;
           grid.setEditText(e.target.value, e.target.selectionStart ?? e.target.value.length);
         }}

@@ -245,7 +245,8 @@ export class GridView {
     this.canvas.height = Math.round(h * dpr);
     this.canvas.style.width = `${w}px`;
     this.canvas.style.height = `${h}px`;
-    this.invalidate();
+    // Setting the size cleared the canvas: a frame later would show it blank.
+    this.draw();
   }
 
   get sx() {
@@ -335,14 +336,16 @@ export class GridView {
   // ---- drawing ----
 
   invalidate() {
-    if (this.raf) return;
-    this.raf = requestAnimationFrame(() => {
-      this.raf = 0;
-      this.refreshLayout();
-      render(this);
-      this.placeObjects();
-      this.placeEditor();
-    });
+    if (!this.raf) this.raf = requestAnimationFrame(() => this.draw());
+  }
+
+  private draw() {
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.refreshLayout();
+    render(this);
+    this.placeObjects();
+    this.placeEditor();
   }
 
   private placeObjects() {
@@ -734,6 +737,17 @@ export class GridView {
     return null;
   }
 
+  /** Shows the hidden rows next to `row`, when its arrow was clicked. */
+  private showHidden(row: number): boolean {
+    const step = row > 1 && this.rows.hidden(row - 1) ? -1 : row < MAX_ROW && this.rows.hidden(row + 1) ? 1 : 0;
+    if (!step) return false;
+    if (this.editing) this.commitEdit();
+    let end = row + step;
+    while (end + step >= 1 && end + step <= MAX_ROW && this.rows.hidden(end + step)) end += step;
+    this.session.apply([{ t: "hideRows", sheet: this.sheet, from: Math.min(row + step, end), to: Math.max(row + step, end), hidden: false }]);
+    return true;
+  }
+
   private onMouseDown(e: MouseEvent) {
     if (e.button !== 0) return;
     if (isMac && e.ctrlKey) return;
@@ -742,6 +756,8 @@ export class GridView {
     if (x >= this.scroller.clientWidth || y >= this.scroller.clientHeight) return;
     e.preventDefault();
     const h = this.hit(x, y);
+
+    if (h.inRowHeader && !h.inColHeader && x <= 15 && this.session.canWrite && this.showHidden(h.row)) return;
 
     if (h.resize) {
       if (this.editing) this.commitEdit();

@@ -47,6 +47,8 @@ pub struct Identity {
     /// The one workbook the token is for; `None` for all of them.
     pub doc: Option<String>,
     pub access: Access,
+    /// May take the document away as a file. Withheld only by `download: false`.
+    pub download: bool,
     /// May create, list and delete workbooks.
     pub admin: bool,
     /// When the token stops counting, in seconds since 1970; `None` for the API key.
@@ -90,6 +92,7 @@ struct Claims {
     mode: Option<String>,
     exp: Option<i64>,
     admin: Option<bool>,
+    download: Option<bool>,
 }
 
 fn constant_eq(a: &[u8], b: &[u8]) -> bool {
@@ -131,6 +134,7 @@ impl AuthConfig {
             access: Access::from_mode(claims.mode.as_deref()),
             admin: claims.admin.unwrap_or(false),
             expires: claims.exp,
+            download: claims.download.unwrap_or(true),
         })
     }
 
@@ -149,13 +153,13 @@ impl AuthConfig {
                 .or_else(|| x_user(headers))
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| "anonymous".to_string());
-            return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true, expires: None });
+            return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true, expires: None, download: true });
         }
         let Some(given) = given else { return Err("missing credentials".into()) };
         if let Some(key) = &self.api_key {
             if constant_eq(key.as_bytes(), given.as_bytes()) {
                 let name = x_user(headers).unwrap_or_else(|| "api".to_string());
-                return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true, expires: None });
+                return Ok(Identity { user: name.clone(), name, doc: None, access: Access::Write, admin: true, expires: None, download: true });
             }
         }
         self.verify_jwt(given)
@@ -191,6 +195,10 @@ mod tests {
         assert!(cfg.identify(&HeaderMap::new(), Some(&sign("s3cret", serde_json::json!({"sub": "u1", "exp": 5}))), None).is_err());
         assert!(cfg.identify(&HeaderMap::new(), None, Some("mallory")).is_err());
         assert!(cfg.identify(&HeaderMap::new(), Some("key"), None).unwrap().admin);
+        for (claim, may) in [(serde_json::json!(false), false), (serde_json::json!(true), true), (serde_json::Value::Null, true)] {
+            let t = sign("s3cret", serde_json::json!({"sub": "u1", "download": claim, "exp": exp}));
+            assert_eq!(cfg.identify(&HeaderMap::new(), Some(&t), None).unwrap().download, may, "{claim}");
+        }
         let mut headers = HeaderMap::new();
         headers.insert("x-user", axum::http::HeaderValue::from_bytes("Nguyễn An".as_bytes()).unwrap());
         assert_eq!(cfg.identify(&headers, Some("key"), None).unwrap().name, "Nguyễn An");

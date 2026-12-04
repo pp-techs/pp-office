@@ -34,6 +34,8 @@ No security review has been done.
 
 Sharing UI, pivot tables, filter views, slicers, moving rows/columns, CSV import, split to columns, print/PDF, touch UI, `@` mentions and notifications, scripting, several Google functions. `.xlsx` limits are in [xlsx-interchange.md](../architecture/xlsx-interchange.md).
 
+Imported sheets look larger than in Google Sheets (seen 2026-12-04: columns about 28% wider, rows about 17% taller), from the engine's unit factors. Formatting of parts of a cell's text can be shown and exported but not edited.
+
 ## Docs (text documents)
 
 - No limit on a whole document's size, only 4 MB per update.

@@ -1,5 +1,8 @@
+import { caps } from "../caps";
 import { EditorContent, useEditor, useEditorState, type Editor as Tiptap } from "@tiptap/react";
-import { Cloud, CloudOff, FileText, History, LoaderCircle, Lock, MessageSquare } from "lucide-react";
+import { useReportName } from "../embed";
+import { SaveState } from "./SaveState";
+import { FileText, History, LoaderCircle, Lock, MessageSquare } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, apiUrl, credentials } from "../sync";
 import { allowed, COMMANDS, pressed, type Access } from "../text/commands";
@@ -18,7 +21,7 @@ import { Dialog, keepFocus, MenuList, Popover, Prompt, type Anchor } from "./kit
 import { IndentDialog, PageSetupDialog, SpacingDialog, TableDialog } from "./TextDialogs";
 import { DocMenuBar, tableItems, type DocActions } from "./TextMenus";
 import { Ruler, VerticalRuler } from "./TextRuler";
-import { PageFrames, type FramesControl } from "./PageFrames";
+import { PageFrames, type FramesControl, type Reserve } from "./PageFrames";
 import { TextToolbar } from "./TextToolbar";
 import { FindBar, LinkBubble, OutlinePanel, ShortcutsDialog, SpecialCharsDialog, WordCountDialog } from "./TextTools";
 
@@ -170,6 +173,11 @@ function Writer({
     }
   }, []);
   const [page, setPage] = useState<PageSetup>(DEFAULT_PAGE);
+  // Room the header and footer take, and the margins that leaves for the text.
+  const [reserve, setReserve] = useState<Reserve>({ top: 0, bottom: 0 });
+  const onReserve = useCallback((r: Reserve) => setReserve((old) => (Math.abs(old.top - r.top) < 0.1 && Math.abs(old.bottom - r.bottom) < 0.1 ? old : r)), []);
+  const top = Math.max(page.top, reserve.top);
+  const bottom = Math.max(page.bottom, reserve.bottom);
   const [find, setFind] = useState<{ replace: boolean; n: number } | null>(null);
   const [outline, toggleOutline] = useLocalFlag("pp-doc-outline", false);
   // Print layout: the page shown as sheets of paper.
@@ -275,9 +283,9 @@ function Writer({
   useEffect(() => {
     if (!editor) return;
     editor.commands.setPageMetrics(
-      paged ? { height: px(page.height - page.top - page.bottom), top: px(page.top), right: px(page.right), bottom: px(page.bottom), left: px(page.left), zoom: zoom / 100 } : null,
+      paged ? { height: px(page.height - top - bottom), top: px(top), right: px(page.right), bottom: px(bottom), left: px(page.left), zoom: zoom / 100 } : null,
     );
-  }, [editor, paged, page, zoom]);
+  }, [editor, paged, page, top, bottom, zoom]);
 
   // Right-click in a table: Google Docs' table menu instead of the browser's.
   const tableMenu = (e: React.MouseEvent) => {
@@ -426,41 +434,19 @@ function Writer({
   });
 
   const peers = [...session.peers.values()];
+  useReportName(session.id, session.frozen ? null : name);
   const status = session.frozen ? null : session.status === "online" ? (session.pending > 0 ? "saving" : "saved") : session.status;
 
   return (
     <div className="app doc-app">
       <header className="titlebar">
-        <button type="button" className="logo doc-logo" onClick={onHome} title="Danh sách tài liệu" aria-label="Danh sách tài liệu">
+        <button type="button" className="logo doc-logo" onClick={onHome} disabled={!caps.admin} title="Danh sách tài liệu" aria-label="Danh sách tài liệu">
           <FileText size={22} />
         </button>
         <div className="title-col">
           <div className="title-row">
             <TitleInput name={name} label="Tên tài liệu" disabled={!editable} onRename={(n) => void rename(n)} onDone={() => editor?.commands.focus()} />
-            {status && (
-              <span className={`save-state ${status}`} title={status === "offline" ? "Thay đổi được giữ lại và gửi khi có kết nối" : undefined}>
-                {status === "saved" && (
-                  <>
-                    <Cloud size={14} /> Đã lưu
-                  </>
-                )}
-                {status === "saving" && (
-                  <>
-                    <LoaderCircle size={14} className="spin" /> Đang lưu…
-                  </>
-                )}
-                {status === "connecting" && (
-                  <>
-                    <LoaderCircle size={14} className="spin" /> Đang kết nối…
-                  </>
-                )}
-                {status === "offline" && (
-                  <>
-                    <CloudOff size={14} /> Mất kết nối{session.pending > 0 ? ` · ${session.pending} thay đổi chờ gửi` : ""}
-                  </>
-                )}
-              </span>
-            )}
+            {status && <SaveState status={status} pending={session.pending} />}
             {!session.canWrite && !session.frozen && (
               <span className="save-state">
                 <Lock size={13} /> {session.canComment ? "Chỉ nhận xét" : "Chỉ xem"}
@@ -480,10 +466,10 @@ function Writer({
           </div>
           {!session.frozen && (
             <>
-              <button type="button" className={`btn${panel === "comments" ? " on" : ""}`} onMouseDown={keepFocus} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
+              <button type="button" className={`btn${panel === "comments" ? " on" : ""}`} aria-pressed={panel === "comments"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
                 <MessageSquare size={15} /> Nhận xét
               </button>
-              <button type="button" className={`btn${panel === "history" ? " on" : ""}`} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
+              <button type="button" className={`btn${panel === "history" ? " on" : ""}`} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
                 <History size={15} /> Lịch sử
               </button>
             </>
@@ -501,20 +487,22 @@ function Writer({
       {session.frozen && (
         <div className="banner">
           Bạn đang xem phiên bản {revision}. Bản này chỉ để xem.
-          <button
-            type="button"
-            className="btn"
-            onClick={async () => {
-              try {
-                const made = await api<{ id: string }>(`/docs/${session.id}/versions/${revision}/copy`, { method: "POST" });
-                onOpen(made.id);
-              } catch (e) {
-                notice(String((e as Error).message));
-              }
-            }}
-          >
-            Tạo bản sao từ phiên bản này
-          </button>
+          {caps.admin && (
+            <button
+              type="button"
+              className="btn"
+              onClick={async () => {
+                try {
+                  const made = await api<{ id: string }>(`/docs/${session.id}/versions/${revision}/copy`, { method: "POST" });
+                  onOpen(made.id);
+                } catch (e) {
+                  notice(String((e as Error).message));
+                }
+              }}
+            >
+              Tạo bản sao từ phiên bản này
+            </button>
+          )}
           <button type="button" className="btn primary" onClick={() => viewRevision(null)}>
             Quay lại bản hiện tại
           </button>
@@ -537,13 +525,13 @@ function Writer({
               style={{
                 // The paper inside the border: text width plus the margins.
                 width: px(page.width - page.left - page.right),
-                padding: `${px(page.top)}px ${px(page.right)}px ${px(page.bottom)}px ${px(page.left)}px`,
+                padding: `${px(paged ? top : page.top)}px ${px(page.right)}px ${px(paged ? bottom : page.bottom)}px ${px(page.left)}px`,
                 zoom: zoom / 100,
                 background: page.color ?? undefined,
               }}
             >
               <EditorContent editor={editor} />
-              {editor && <PageFrames editor={editor} session={session} user={user} page={page} zoom={zoom} paged={paged} editable={editable} sheet={sheet} control={frames} onEditing={setPartEditor} />}
+              {editor && <PageFrames editor={editor} session={session} user={user} page={page} margins={{ top, bottom }} onReserve={onReserve} zoom={zoom} paged={paged} editable={editable} sheet={sheet} control={frames} onEditing={setPartEditor} />}
               <OpenComments session={session} />
             </div>
             <style>

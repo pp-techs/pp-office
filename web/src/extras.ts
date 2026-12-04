@@ -29,6 +29,14 @@ export interface ValidationValue {
   strict: boolean;
 }
 
+/** Formatting of parts of one cell's text (from `.xlsx`). A run holds only
+ * what differs from the cell's style. Applies while the cell shows `text`. */
+export interface RichValue {
+  rect: Rect;
+  text: string;
+  runs: { t: string; b?: boolean; i?: boolean; u?: boolean; st?: boolean; fc?: string; sz?: number; fn?: string }[];
+}
+
 export interface CommentItem {
   author: string;
   text: string;

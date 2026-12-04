@@ -83,6 +83,38 @@ pub async fn health() -> Json<Value> {
     Json(json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}))
 }
 
+/// What the caller may do beyond one document, for the editor's menus.
+pub async fn me(State(app): State<App>, headers: HeaderMap, Query(q): Q) -> ApiResult<Json<Value>> {
+    let who = app.who(&headers, &q)?;
+    Ok(Json(json!({"name": who.name, "admin": who.admin, "download": who.download})))
+}
+
+#[derive(Deserialize, Default)]
+pub struct CopyBody {
+    name: Option<String>,
+}
+
+/// A new document with the content and images of this one, without its history.
+pub async fn copy_doc(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q, body: Option<Json<CopyBody>>) -> ApiResult<Json<Value>> {
+    let who = app.admin(&headers, &q)?;
+    let meta = app.store().meta(&id).map_err(internal)?.ok_or(ApiError(StatusCode::NOT_FOUND, "document not found".into()))?;
+    let name = body.and_then(|b| b.0.name).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| meta.name.clone());
+    if name.chars().count() > 200 {
+        return Err(bad("a name has 1 to 200 characters"));
+    }
+    let snapshot = documents::in_room(&app, &id, |s| Ok(s.snapshot())).await?;
+    let to = documents::new_id();
+    // Images first, so the copy never points at one that is missing.
+    app.store().copy_assets(&id, &to).map_err(internal)?;
+    let mut made = documents::store_new(app.store(), &to, meta.kind, &name, &snapshot)?;
+    // A workbook keeps its name inside the workbook, as an edit.
+    if meta.kind == Kind::Sheet && name != meta.name {
+        documents::in_room(&app, &to, move |s| documents::apply_in(s, &who, None, vec![Op::WorkbookName { name }]).map(|_| ())).await?;
+        made = json!(app.store().meta(&to).map_err(internal)?);
+    }
+    Ok(Json(made))
+}
+
 pub async fn list_docs(State(app): State<App>, headers: HeaderMap, Query(q): Q) -> ApiResult<Json<Value>> {
     let who = app.who(&headers, &q)?;
     Ok(Json(json!({"docs": documents::list(&app, &who, None)?})))
@@ -241,7 +273,7 @@ pub async fn rename(State(app): State<App>, headers: HeaderMap, Path(id): Path<S
 
 /// A reader of a text document, for its exports.
 fn text_reader(app: &App, headers: &HeaderMap, q: &HashMap<String, String>, id: &str) -> ApiResult<()> {
-    app.on(headers, q, id, Access::Read)?;
+    documents::permit_download(&app.who(headers, q)?, id)?;
     Ok(documents::expect_kind(app, id, Kind::Text)?)
 }
 
@@ -373,7 +405,7 @@ pub async fn range(State(app): State<App>, headers: HeaderMap, Path(id): Path<St
 }
 
 pub async fn export_xlsx(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
-    app.on(&headers, &q, &id, Access::Read)?;
+    documents::permit_download(&app.who(&headers, &q)?, &id)?;
     let (name, bytes) = documents::in_room(&app, &id, |s| s.sheet().map(|doc| (doc.name(), pp_office_core::xlsx::export(doc))).map_err(Failure::Bad)).await?;
     let bytes = bytes.map_err(internal)?;
     let file: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || " -_.".contains(c) { c } else { '_' }).collect();

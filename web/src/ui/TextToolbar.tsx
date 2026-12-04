@@ -33,7 +33,7 @@ import { useEffect, useState } from "react";
 import { COMMANDS, tooltip, type CommandId } from "../text/commands";
 import { currentSize, DEFAULT_FONT, FONTS, setSize } from "../text/format";
 import { copyFormat, pasteFormat, type CopiedFormat } from "../text/paint";
-import { Btn, ColorGrid, Drop } from "./kit";
+import { Btn, ColorGrid, Drop, Toolbar, ToolGroup } from "./kit";
 import { headingLevel, spacingItems, STYLES, styleItems, tableItems, ZOOMS } from "./TextMenus";
 
 export function TextToolbar({
@@ -104,102 +104,112 @@ export function TextToolbar({
   }, [paint, editor]);
 
   return (
-    <div className="toolbar" role="toolbar" aria-label="Định dạng">
-      <Btn icon={<Undo2 size={17} />} {...cmd("undo")} disabled={!s.canUndo} />
-      <Btn icon={<Redo2 size={17} />} {...cmd("redo")} disabled={!s.canRedo} />
-      <Btn icon={<Printer size={17} />} {...cmd("print")} />
-      <Btn icon={<PaintRoller size={17} />} title="Sao chép định dạng" active={!!paint} onClick={() => setPaint(paint ? null : copyFormat(editor))} />
-      <Drop label={<>{zoom}%<ChevronDown size={14} /></>} title="Thu phóng" className="wide" items={() => ZOOMS.map((z) => ({ label: `${z}%`, checked: z === zoom, onClick: () => setZoom(z) }))} />
-      <span className="tb-sep" />
-      <Drop label={<>{styleLabel}<ChevronDown size={14} /></>} title="Kiểu đoạn" className="wide doc-style" items={() => styleItems(editor)} />
-      <span className="tb-sep" />
-      <Drop
-        label={<><span className="doc-font-name">{s.font}</span><ChevronDown size={14} /></>}
-        title="Phông chữ"
-        className="wide doc-font"
-        items={() => [
-          ...(FONTS.includes(s.font) ? [] : [{ label: s.font, checked: true, onClick: () => {} }, "sep" as const]),
-          ...FONTS.map((f) => ({
-            label: f,
-            checked: f === s.font,
-            onClick: () => (f === DEFAULT_FONT ? c().unsetFontFamily() : c().setFontFamily(f)).run(),
-          })),
-        ]}
-      />
-      <span className="tb-sep" />
-      <Btn icon={<Minus size={15} />} {...cmd("sizeDown")} />
-      <SizeInput size={s.size} onSet={(pt) => setSize(editor, pt)} />
-      <Btn icon={<Plus size={15} />} {...cmd("sizeUp")} />
-      <span className="tb-sep" />
-      <Btn icon={<Bold size={17} />} {...cmd("bold")} active={s.bold} />
-      <Btn icon={<Italic size={17} />} {...cmd("italic")} active={s.italic} />
-      <Btn icon={<Underline size={17} />} {...cmd("underline")} active={s.underline} />
-      <Drop
-        label={
-          <span className="tb-color">
-            <Baseline size={17} />
-            <i style={{ background: s.color ?? "#000" }} />
-          </span>
-        }
-        title="Màu chữ"
-      >
-        {(close) => (
-          <ColorGrid
-            value={s.color}
-            noneLabel="Mặc định"
-            onPick={(color) => {
-              (color ? c().setColor(color) : c().unsetColor()).run();
-              close();
-            }}
-          />
+    <Toolbar label="Định dạng">
+      <ToolGroup rank={0}>
+        <Btn icon={<Undo2 size={17} />} {...cmd("undo")} disabled={!s.canUndo} />
+        <Btn icon={<Redo2 size={17} />} {...cmd("redo")} disabled={!s.canRedo} />
+        <Btn icon={<Printer size={17} />} {...cmd("print")} />
+        <Btn icon={<PaintRoller size={17} />} title="Sao chép định dạng" active={!!paint} onClick={() => setPaint(paint ? null : copyFormat(editor))} />
+        <Drop label={<>{zoom}%<ChevronDown size={14} /></>} title="Thu phóng" className="wide" items={() => ZOOMS.map((z) => ({ label: `${z}%`, checked: z === zoom, onClick: () => setZoom(z) }))} />
+      </ToolGroup>
+      <ToolGroup rank={2}>
+        <Drop label={<>{styleLabel}<ChevronDown size={14} /></>} title="Kiểu đoạn" className="wide doc-style" items={() => styleItems(editor)} />
+      </ToolGroup>
+      <ToolGroup rank={3}>
+        <Drop
+          label={<><span className="doc-font-name">{s.font}</span><ChevronDown size={14} /></>}
+          title="Phông chữ"
+          className="wide doc-font"
+          items={() => [
+            ...(FONTS.includes(s.font) ? [] : [{ label: s.font, checked: true, onClick: () => {} }, "sep" as const]),
+            ...FONTS.map((f) => ({
+              label: f,
+              checked: f === s.font,
+              onClick: () => (f === DEFAULT_FONT ? c().unsetFontFamily() : c().setFontFamily(f)).run(),
+            })),
+          ]}
+        />
+      </ToolGroup>
+      <ToolGroup rank={3}>
+        <Btn icon={<Minus size={15} />} {...cmd("sizeDown")} />
+        <SizeInput size={s.size} onSet={(pt) => setSize(editor, pt)} />
+        <Btn icon={<Plus size={15} />} {...cmd("sizeUp")} />
+      </ToolGroup>
+      <ToolGroup rank={1}>
+        <Btn icon={<Bold size={17} />} {...cmd("bold")} active={s.bold} />
+        <Btn icon={<Italic size={17} />} {...cmd("italic")} active={s.italic} />
+        <Btn icon={<Underline size={17} />} {...cmd("underline")} active={s.underline} />
+        <Drop
+          label={
+            <span className="tb-color">
+              <Baseline size={17} />
+              <i style={{ background: s.color ?? "#000" }} />
+            </span>
+          }
+          title="Màu chữ"
+        >
+          {(close) => (
+            <ColorGrid
+              value={s.color}
+              noneLabel="Mặc định"
+              onPick={(color) => {
+                (color ? c().setColor(color) : c().unsetColor()).run();
+                close();
+              }}
+            />
+          )}
+        </Drop>
+        <Drop
+          label={
+            <span className="tb-color">
+              <Highlighter size={17} />
+              <i style={{ background: s.highlight ?? "transparent" }} />
+            </span>
+          }
+          title="Màu tô sáng"
+        >
+          {(close) => (
+            <ColorGrid
+              value={s.highlight}
+              onPick={(color) => {
+                (color ? c().setHighlight({ color }) : c().unsetHighlight()).run();
+                close();
+              }}
+            />
+          )}
+        </Drop>
+      </ToolGroup>
+      <ToolGroup rank={5}>
+        <Btn icon={<Link size={17} />} title={tooltip("link")} active={s.link} onClick={onLink} />
+        <Btn icon={<MessageSquarePlus size={17} />} title={tooltip("comment")} onClick={onComment} />
+        <Btn icon={<ImageIcon size={17} />} title="Chèn ảnh" onClick={onImage} />
+        {s.table ? (
+          <>
+            <Drop label={<Table size={17} />} title="Bảng" className="on" items={() => tableItems(editor, onTableProps)} />
+            <Btn icon={<TableProperties size={17} />} title="Thuộc tính bảng" onClick={onTableProps} />
+          </>
+        ) : (
+          <Btn icon={<Table size={17} />} title="Chèn bảng" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run()} />
         )}
-      </Drop>
-      <Drop
-        label={
-          <span className="tb-color">
-            <Highlighter size={17} />
-            <i style={{ background: s.highlight ?? "transparent" }} />
-          </span>
-        }
-        title="Màu tô sáng"
-      >
-        {(close) => (
-          <ColorGrid
-            value={s.highlight}
-            onPick={(color) => {
-              (color ? c().setHighlight({ color }) : c().unsetHighlight()).run();
-              close();
-            }}
-          />
-        )}
-      </Drop>
-      <span className="tb-sep" />
-      <Btn icon={<Link size={17} />} title={tooltip("link")} active={s.link} onClick={onLink} />
-      <Btn icon={<MessageSquarePlus size={17} />} title={tooltip("comment")} onClick={onComment} />
-      <Btn icon={<ImageIcon size={17} />} title="Chèn ảnh" onClick={onImage} />
-      {s.table ? (
-        <>
-          <Drop label={<Table size={17} />} title="Bảng" className="on" items={() => tableItems(editor, onTableProps)} />
-          <Btn icon={<TableProperties size={17} />} title="Thuộc tính bảng" onClick={onTableProps} />
-        </>
-      ) : (
-        <Btn icon={<Table size={17} />} title="Chèn bảng" onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run()} />
-      )}
-      <span className="tb-sep" />
-      <Btn icon={<AlignLeft size={17} />} {...cmd("alignLeft")} active={s.align === "left"} />
-      <Btn icon={<AlignCenter size={17} />} {...cmd("alignCenter")} active={s.align === "center"} />
-      <Btn icon={<AlignRight size={17} />} {...cmd("alignRight")} active={s.align === "right"} />
-      <Btn icon={<AlignJustify size={17} />} {...cmd("alignJustify")} active={s.align === "justify"} />
-      <Drop label={<UnfoldVertical size={17} />} title="Giãn dòng và đoạn" items={() => spacingItems(editor, onSpacing)} />
-      <span className="tb-sep" />
-      <Btn icon={<ListChecks size={17} />} {...cmd("taskList")} active={s.task} />
-      <Btn icon={<List size={17} />} {...cmd("bulletList")} active={s.bullet} />
-      <Btn icon={<ListOrdered size={17} />} {...cmd("orderedList")} active={s.ordered} />
-      <Btn icon={<IndentDecrease size={17} />} {...cmd("outdent")} />
-      <Btn icon={<IndentIncrease size={17} />} {...cmd("indent")} />
-      <span className="tb-sep" />
-      <Btn icon={<RemoveFormatting size={17} />} {...cmd("clearFormatting")} />
-    </div>
+      </ToolGroup>
+      <ToolGroup rank={4}>
+        <Btn icon={<AlignLeft size={17} />} {...cmd("alignLeft")} active={s.align === "left"} />
+        <Btn icon={<AlignCenter size={17} />} {...cmd("alignCenter")} active={s.align === "center"} />
+        <Btn icon={<AlignRight size={17} />} {...cmd("alignRight")} active={s.align === "right"} />
+        <Btn icon={<AlignJustify size={17} />} {...cmd("alignJustify")} active={s.align === "justify"} />
+        <Drop label={<UnfoldVertical size={17} />} title="Giãn dòng và đoạn" items={() => spacingItems(editor, onSpacing)} />
+      </ToolGroup>
+      <ToolGroup rank={6}>
+        <Btn icon={<ListChecks size={17} />} {...cmd("taskList")} active={s.task} />
+        <Btn icon={<List size={17} />} {...cmd("bulletList")} active={s.bullet} />
+        <Btn icon={<ListOrdered size={17} />} {...cmd("orderedList")} active={s.ordered} />
+        <Btn icon={<IndentDecrease size={17} />} {...cmd("outdent")} />
+        <Btn icon={<IndentIncrease size={17} />} {...cmd("indent")} />
+      </ToolGroup>
+      <ToolGroup rank={7}>
+        <Btn icon={<RemoveFormatting size={17} />} {...cmd("clearFormatting")} />
+      </ToolGroup>
+    </Toolbar>
   );
 }
 

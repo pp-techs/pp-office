@@ -5,10 +5,15 @@ PP Office is meant to run alone or inside a host application (the first one plan
 ## Implemented today
 
 - **No user store.** The host signs an HS256 JWT with the shared secret: `sub`, `name`, `exp` (required), `doc` (one workbook; absent or `*` means all), `mode` (`write` or `rw`, `comment`, otherwise read-only, also when absent), `admin` (create, list, import, delete).
+- `download: false` refuses the export routes and MCP `export_csv`. The person still reads the content, so copying and printing stay possible.
+- A token without `admin` sees no menus for new, import, copy or the document list. `GET /api/me` says what the caller may do.
+- `POST /api/docs/{id}/copy` `{name?}` (admin): a new document with the same content and images, without history.
 - A static API key for server-side callers, with `X-User` naming the author.
 - Credentials arrive as `Authorization: Bearer` or `?token=`.
 - Embedding: frame `/d/{id}?embed=<host origin>`. The editor posts `{type: "pp-office:ready"}`; the host answers `{type: "pp-office:token", token}` and posts a newer one before the old expires. The token stays out of the frame's address, but the editor's own API and socket requests still carry `?token=`.
 - A socket closes when its token expires and reopens with the newest one. To take access away, stop issuing tokens: it ends within one token lifetime, so keep it short (minutes). There is no immediate revocation.
+- Rename: when the document's name changes (here, by another person or by an agent) the editor posts `{type: "pp-office:renamed", id, name}`. Every open editor that may see the change posts it, so handle it as idempotent. A host that must not trust the page should read the name from `GET /api/docs/{id}`. Renames made while nobody has it open are not reported.
+- Theme: the host may post `{type: "pp-office:theme", theme}` at any time; send it before the token to avoid a flash of the default look. Names: `brand`, `brandInk`, `brandSoft`, `line`, `lineStrong`, `hover`, `toolbarBg`, `controlActive`, `radius`, `font`. `null` restores one; unknown names and values CSS refuses are ignored. A font must already be available to the editor's page (an installed one). The grid, the page and dark mode are not themed.
 - `PP_OFFICE_EMBED_ORIGINS` (space or comma separated) limits which pages may frame the editor; unset, any page may.
 - With neither secret nor key configured the server is **open** to anyone who can reach it.
 

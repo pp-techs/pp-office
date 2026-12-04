@@ -1,4 +1,7 @@
-import { Cloud, CloudOff, FileSpreadsheet, History, LoaderCircle, Lock } from "lucide-react";
+import { caps } from "../caps";
+import { useReportName } from "../embed";
+import { SaveState } from "./SaveState";
+import { FileSpreadsheet, History, LoaderCircle, Lock } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import * as cmd from "../commands";
 import type { Ctx } from "../commands";
@@ -323,6 +326,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
 
   const info = session.info();
   const peers = [...session.peers.values()];
+  useReportName(session.id, session.frozen ? null : info.name);
   const status = session.frozen ? null : session.status === "online" ? (session.pending > 0 ? "saving" : "saved") : session.status;
   const bar = ctx ? menuBar(ctx) : [];
   const p = grid?.usedRanges()[grid.sel.ranges.length - 1];
@@ -332,36 +336,13 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
   return (
     <div className="app">
       <header className="titlebar">
-        <button type="button" className="logo" onClick={onHome} title="Danh sách bảng tính" aria-label="Danh sách bảng tính">
+        <button type="button" className="logo" onClick={onHome} disabled={!caps.admin} title="Danh sách bảng tính" aria-label="Danh sách bảng tính">
           <FileSpreadsheet size={22} />
         </button>
         <div className="title-col">
           <div className="title-row">
             <TitleInput name={info.name} disabled={!session.canWrite} onRename={(n) => session.apply([{ t: "workbookName", name: n }])} onDone={() => grid?.focus()} />
-            {status && (
-              <span className={`save-state ${status}`} title={status === "offline" ? "Thay đổi được giữ lại và gửi khi có kết nối" : undefined}>
-                {status === "saved" && (
-                  <>
-                    <Cloud size={14} /> Đã lưu
-                  </>
-                )}
-                {status === "saving" && (
-                  <>
-                    <LoaderCircle size={14} className="spin" /> Đang lưu…
-                  </>
-                )}
-                {status === "connecting" && (
-                  <>
-                    <LoaderCircle size={14} className="spin" /> Đang kết nối…
-                  </>
-                )}
-                {status === "offline" && (
-                  <>
-                    <CloudOff size={14} /> Mất kết nối{session.pending > 0 ? ` · ${session.pending} thay đổi chờ gửi` : ""}
-                  </>
-                )}
-              </span>
-            )}
+            {status && <SaveState status={status} pending={session.pending} />}
             {!session.canWrite && !session.frozen && (
               <span className="save-state">
                 <Lock size={13} /> {session.canComment ? "Chỉ nhận xét" : "Chỉ xem"}
@@ -414,7 +395,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
             {peers.length > 6 && <span className="avatar more">+{peers.length - 6}</span>}
           </div>
           {!session.frozen && (
-            <button type="button" className="btn" onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
+            <button type="button" className={`btn${panel === "history" ? " on" : ""}`} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
               <History size={15} /> Lịch sử
             </button>
           )}
@@ -423,20 +404,22 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
       {session.frozen && (
         <div className="banner">
           Bạn đang xem phiên bản {revision}. Bản này chỉ để xem.
-          <button
-            type="button"
-            className="btn"
-            onClick={async () => {
-              try {
-                const made = await api<{ id: string }>(`/docs/${session.id}/versions/${revision}/copy`, { method: "POST" });
-                onOpen(made.id);
-              } catch (e) {
-                notice(String((e as Error).message));
-              }
-            }}
-          >
-            Tạo bản sao từ phiên bản này
-          </button>
+          {caps.admin && (
+            <button
+              type="button"
+              className="btn"
+              onClick={async () => {
+                try {
+                  const made = await api<{ id: string }>(`/docs/${session.id}/versions/${revision}/copy`, { method: "POST" });
+                  onOpen(made.id);
+                } catch (e) {
+                  notice(String((e as Error).message));
+                }
+              }}
+            >
+              Tạo bản sao từ phiên bản này
+            </button>
+          )}
           <button type="button" className="btn primary" onClick={() => viewRevision(null)}>
             Quay lại bản hiện tại
           </button>
@@ -650,12 +633,14 @@ export function TitleInput({ name, disabled, onRename, onDone, label = "Tên b�
     cancelled.current = false;
   };
   return (
+    // As wide as its text, so what follows sits right after the name.
+    <span className="title-box" data-value={value ?? name}>
     <input
       className="title-input"
       aria-label={label}
       value={value ?? name}
       disabled={disabled}
-      size={Math.max(8, Math.min(50, (value ?? name).length + 1))}
+      size={1}
       onFocus={() => setValue(name)}
       onChange={(e) => setValue(e.target.value)}
       onBlur={commit}
@@ -670,6 +655,7 @@ export function TitleInput({ name, disabled, onRename, onDone, label = "Tên b�
         }
       }}
     />
+    </span>
   );
 }
 

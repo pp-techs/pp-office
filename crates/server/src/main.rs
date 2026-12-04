@@ -67,6 +67,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/health", get(api::health))
         .route("/docs", get(api::list_docs).post(api::create))
         .route("/docs/import", post(api::import))
+        .route("/me", get(api::me))
+        .route("/docs/{id}/copy", post(api::copy_doc))
         .route("/docs/{id}", get(api::get_doc).delete(api::delete_doc).patch(api::rename))
         .route("/docs/{id}/assets", post(api::upload_asset))
         .route("/docs/{id}/assets/{hash}", get(api::get_asset))

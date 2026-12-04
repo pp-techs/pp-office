@@ -1,7 +1,7 @@
 // Small building blocks: popovers, menus, dialogs, a colour picker.
 
-import { Check, ChevronRight, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Check, ChevronRight, EllipsisVertical, X } from "lucide-react";
+import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 /** Keeps the keyboard where it is (in the sheet) when a control is pressed. */
@@ -59,7 +59,9 @@ export function Popover({
     if (!modal) return;
     const down = (e: MouseEvent) => {
       const t = e.target as Element | null;
-      if (t?.closest(".popover")) return;
+      // A press in this one or one opened from it (later in the page) keeps it.
+      const hit = t?.closest(".popover");
+      if (hit && ref.current && (hit === ref.current || ref.current.compareDocumentPosition(hit) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
       onClose();
     };
     const key = (e: KeyboardEvent) => {
@@ -192,6 +194,113 @@ export function Drop({
         </Popover>
       )}
     </>
+  );
+}
+
+/** Controls that stay together on a toolbar. The higher the `rank`, the
+ * sooner the group moves behind "⋮"; rank 0 always stays. */
+export function ToolGroup({ children }: { rank: number; children: ReactNode }) {
+  return <>{children}</>;
+}
+
+/** A separator with its margins, and the "⋮" button, in pixels. */
+const SEP = 13;
+const MORE = 30;
+
+/** One row of `ToolGroup`s. Those that do not fit are shown in a row of their
+ * own under the "⋮" button. */
+export function Toolbar({ label, children }: { label: string; children: ReactNode }) {
+  const groups = Children.toArray(children).filter(isValidElement) as ReactElement<{ rank: number }>[];
+  const bar = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLDivElement>(null);
+  /** Each group's width as last drawn, here or under "⋮". */
+  const widths = useRef<number[]>([]);
+  const [room, setRoom] = useState(Infinity);
+  const [hidden, setHidden] = useState("");
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
+  const closedAt = useRef(0);
+
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const read = () => {
+      const css = getComputedStyle(el);
+      setRoom(el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight));
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    for (const root of [bar.current, row.current]) {
+      root?.querySelectorAll<HTMLElement>(":scope > [data-group]").forEach((g) => {
+        if (g.offsetWidth) widths.current[Number(g.dataset.group)] = g.offsetWidth;
+      });
+    }
+    const width = (i: number) => (widths.current[i] ?? 0) + SEP;
+    const out: number[] = [];
+    if (groups.reduce((sum, _, i) => sum + width(i), -SEP) > room) {
+      let used = MORE;
+      let full = false;
+      for (const i of groups.map((_, i) => i).sort((a, b) => groups[a].props.rank - groups[b].props.rank || a - b)) {
+        full ||= groups[i].props.rank > 0 && used + width(i) > room;
+        if (full) out.push(i);
+        else used += width(i);
+      }
+    }
+    const next = out.sort((a, b) => a - b).join(",");
+    if (next !== hidden) setHidden(next);
+    if (!next && anchor) setAnchor(null);
+  });
+
+  const out = new Set(hidden ? hidden.split(",").map(Number) : []);
+  const draw = (inside: boolean) =>
+    groups
+      .map((g, i) => ({ g, i }))
+      .filter(({ i }) => out.has(i) === inside)
+      .flatMap(({ g, i }, n) => [
+        n > 0 && <span key={`sep${i}`} className="tb-sep" />,
+        <div key={i} className="tb-group" data-group={i}>
+          {g}
+        </div>,
+      ]);
+
+  return (
+    <div ref={bar} className="toolbar" role="toolbar" aria-label={label}>
+      {draw(false)}
+      {out.size > 0 && (
+        <button
+          type="button"
+          className={`tb-btn tb-more${anchor ? " active" : ""}`}
+          title="Thêm"
+          aria-label="Thêm"
+          aria-expanded={!!anchor}
+          onMouseDown={keepFocus}
+          onClick={(e) => {
+            if (Date.now() - closedAt.current < 250) return;
+            setAnchor(anchor ? null : anchorOf(e.currentTarget));
+          }}
+        >
+          <EllipsisVertical size={17} />
+        </button>
+      )}
+      {anchor && out.size > 0 && (
+        <Popover
+          anchor={anchor}
+          className="tb-overflow"
+          onClose={() => {
+            closedAt.current = Date.now();
+            setAnchor(null);
+          }}
+        >
+          <div ref={row} className="tb-overflow-row" role="toolbar" aria-label={`${label}: thêm`} onMouseDown={(e) => (e.target as Element).closest("input,select,textarea") || e.preventDefault()}>
+            {draw(true)}
+          </div>
+        </Popover>
+      )}
+    </div>
   );
 }
 

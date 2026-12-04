@@ -32,6 +32,8 @@ interface Gap {
   rest: number;
   /** How far the block after it is indented from the text's left edge. */
   inset: number;
+  /** The space above that block, left out at the top of the new page. */
+  cut: number;
 }
 
 interface PagesState {
@@ -74,6 +76,8 @@ function gapWidget(m: PageMetrics, g: Gap) {
     next.className = "page-rest";
     next.style.height = `${m.top}px`;
     el.append(rest, band, next);
+    // Cancels the block's own margin: the two collapse to nothing.
+    if (g.cut) el.style.marginBottom = `${-g.cut}px`;
     return el;
   };
 }
@@ -81,7 +85,7 @@ function gapWidget(m: PageMetrics, g: Gap) {
 function decorate(doc: PMNode, s: Omit<PagesState, "decorations">) {
   const m = s.metrics;
   if (!m) return DecorationSet.empty;
-  const decos = s.gaps.map((g) => Decoration.widget(g.pos, gapWidget(m, g), { side: -1, key: `gap:${g.pos}:${Math.round(g.rest)}:${Math.round(g.inset)}`, ignoreSelection: true }));
+  const decos = s.gaps.map((g) => Decoration.widget(g.pos, gapWidget(m, g), { side: -1, key: `gap:${g.pos}:${Math.round(g.rest)}:${Math.round(g.inset)}:${Math.round(g.cut)}`, ignoreSelection: true }));
   const end = document.createElement("div");
   end.className = "page-end";
   end.style.height = `${Math.max(0, s.end)}px`;
@@ -121,14 +125,17 @@ export interface Measured {
   /** Top of its margin box, and bottom of its box. */
   top: number;
   bottom: number;
-  /** Its margin below. */
+  /** Its margins above and below. */
+  before?: number;
   after: number;
   inset: number;
   breaks: boolean;
 }
 
-/** Where the gaps go, for pages with `height` for text. A page starts at the
- * margin above its first block and ends at the margin below its last. */
+/** Where the gaps go, for pages with `height` for text. A page ends at the
+ * margin below its last block. After a page that filled up, the margin above
+ * the next block is left out, as Word and Google Docs do; after a manual page
+ * break it stays. */
 export function paginate(blocks: Measured[], height: number, docEnd: number): { gaps: Gap[]; end: number } {
   const gaps: Gap[] = [];
   let pageTop = 0;
@@ -137,8 +144,9 @@ export function paginate(blocks: Measured[], height: number, docEnd: number): { 
   let broken = false; // a page break ended the page
   for (const b of blocks) {
     if (broken || (b.bottom - pageTop > height + 0.5 && b.top > pageTop + 0.5)) {
-      gaps.push({ pos: b.pos, rest: pageTop + height - used, inset: b.inset });
-      pageTop = b.top;
+      const cut = broken ? 0 : (b.before ?? 0);
+      gaps.push({ pos: b.pos, rest: pageTop + height - used, inset: b.inset, cut });
+      pageTop = b.top + cut;
       broken = false;
     }
     used = b.bottom + b.after;
@@ -146,7 +154,7 @@ export function paginate(blocks: Measured[], height: number, docEnd: number): { 
   }
   // A page break at the very end still starts a page.
   if (broken) {
-    gaps.push({ pos: docEnd, rest: pageTop + height - used, inset: 0 });
+    gaps.push({ pos: docEnd, rest: pageTop + height - used, inset: 0, cut: 0 });
     pageTop = used;
   }
   return { gaps, end: pageTop + height - used };
@@ -158,7 +166,7 @@ function measure(view: EditorView, m: PageMetrics): { gaps: Gap[]; end: number }
   const zoom = m.zoom || 1;
   const gapEls = [...view.dom.querySelectorAll<HTMLElement>(".page-gap")].map((g) => {
     const r = g.getBoundingClientRect();
-    return { top: r.top, height: r.height / zoom };
+    return { top: r.top, height: r.height / zoom + px(getComputedStyle(g).marginBottom) };
   });
   const y = (clientY: number) => {
     let shift = 0;
@@ -170,7 +178,7 @@ function measure(view: EditorView, m: PageMetrics): { gaps: Gap[]; end: number }
     const r = u.el.getBoundingClientRect();
     if (!r.height && !u.breaks) continue;
     const css = getComputedStyle(u.el);
-    blocks.push({ pos: u.pos, top: y(r.top) - px(css.marginTop), bottom: y(r.bottom), after: px(css.marginBottom), inset: (r.left - root.left) / zoom - px(css.marginLeft), breaks: u.breaks });
+    blocks.push({ pos: u.pos, top: y(r.top) - px(css.marginTop), before: px(css.marginTop), bottom: y(r.bottom), after: px(css.marginBottom), inset: (r.left - root.left) / zoom - px(css.marginLeft), breaks: u.breaks });
   }
   return paginate(blocks, m.height, view.state.doc.content.size);
 }
@@ -205,7 +213,7 @@ export function pageNumberAt(state: EditorState, pos: number): number | null {
   return s?.metrics ? 1 + s.gaps.filter((g) => g.pos <= pos).length : null;
 }
 
-const same = (a: Gap[], b: Gap[]) => a.length === b.length && a.every((g, i) => g.pos === b[i].pos && Math.abs(g.rest - b[i].rest) < 1 && Math.abs(g.inset - b[i].inset) < 1);
+const same = (a: Gap[], b: Gap[]) => a.length === b.length && a.every((g, i) => g.pos === b[i].pos && Math.abs(g.rest - b[i].rest) < 1 && Math.abs(g.inset - b[i].inset) < 1 && Math.abs(g.cut - b[i].cut) < 1);
 
 export const Pages = Extension.create({
   name: "pages",

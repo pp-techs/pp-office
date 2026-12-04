@@ -21,8 +21,15 @@ export interface FramesControl {
 }
 
 /** How far a part sits from the paper's edge: Word's and Google Docs' half inch,
- * or half the margin when that is smaller. */
-const distance = (margin: number) => Math.min(px(12.7), margin / 2);
+ * or the whole margin when that is smaller. */
+const distance = (margin: number) => Math.min(px(12.7), margin);
+
+/** How tall each part needs its margin to be, in millimetres: 0 when empty. A
+ * part taller than its margin pushes the text away, as in Word. */
+export interface Reserve {
+  top: number;
+  bottom: number;
+}
 
 const sameSheets = (a: Sheet[], b: Sheet[]) => a.length === b.length && a.every((s, i) => Math.abs(s.top - b[i].top) < 0.5 && Math.abs(s.bottom - b[i].bottom) < 0.5);
 
@@ -58,17 +65,21 @@ export function PageFrames({
   session,
   user,
   page,
+  margins,
   zoom,
   paged,
   editable,
   sheet,
   control,
   onEditing,
+  onReserve,
 }: {
   editor: Tiptap;
   session: TextSession;
   user: { name: string; color: string };
   page: PageSetup;
+  /** The page's top and bottom margins once the parts have their room. */
+  margins: Reserve;
   zoom: number;
   paged: boolean;
   editable: boolean;
@@ -76,6 +87,7 @@ export function PageFrames({
   control: RefObject<FramesControl | null>;
   /** The part's editor while one is edited, for the toolbar. */
   onEditing: (e: Tiptap | null) => void;
+  onReserve: (r: Reserve) => void;
 }) {
   const [editing, setEditing] = useState<{ part: Part; page: number } | null>(null);
   const stop = useCallback(() => {
@@ -141,6 +153,19 @@ export function PageFrames({
     };
   }, [editor, sheet, paged, zoom, page]);
 
+  // The height of what the parts show, read from the first sheet's copies.
+  useLayoutEffect(() => {
+    const el = sheet.current;
+    if (!el) return;
+    const need = (part: Part, margin: number) => {
+      const copy = el.querySelector<HTMLElement>(`.page-${part}`);
+      if (!copy || !copy.textContent?.trim()) return 0;
+      const height = [...copy.children].reduce((sum, c) => sum + (c as HTMLElement).offsetHeight, 0);
+      return (distance(px(margin)) + height) / px(1);
+    };
+    onReserve({ top: need("header", page.top), bottom: need("footer", page.bottom) });
+  }, [sheet, sheets, html, page, onReserve]);
+
   // Back to the body when it is clicked, or when the sheets go away.
   useEffect(() => {
     const leave = () => setEditing(null);
@@ -194,8 +219,8 @@ export function PageFrames({
   const textWidth = px(page.width - page.left - page.right);
   const geometry = (part: Part, s: Sheet): React.CSSProperties =>
     part === "header"
-      ? { top: s.top, left: px(page.left), width: textWidth, height: px(page.top), paddingTop: distance(px(page.top)) }
-      : { top: s.bottom - px(page.bottom), left: px(page.left), width: textWidth, height: px(page.bottom), paddingBottom: distance(px(page.bottom)) };
+      ? { top: s.top, left: px(page.left), width: textWidth, height: px(margins.top), paddingTop: distance(px(page.top)) }
+      : { top: s.bottom - px(margins.bottom), left: px(page.left), width: textWidth, height: px(margins.bottom), paddingBottom: distance(px(page.bottom)) };
 
   const print = [marginContent(header) && { edge: "top", ...marginContent(header)! }, marginContent(footer) && { edge: "bottom", ...marginContent(footer)! }]
     .filter((b): b is { edge: string; side: string; content: string } => !!b)

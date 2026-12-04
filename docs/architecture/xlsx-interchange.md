@@ -13,6 +13,13 @@
 | Comments | threaded comments with replies, authors, times and resolved; else legacy notes (no timestamp) | threaded comments plus a note for older programs; one thread per cell (open threads joined, else the last resolved) |
 | Data validation | list (typed or from a range), checkbox, whole, decimal, text length, date; also Excel's `x14` extension | same, as standard `dataValidation` |
 | Filter | the sheet's `autoFilter`, value lists | same |
+| Formatting of parts of a cell's text | runs of rich shared strings: bold, italic, underline, strikethrough, RGB colour, size, font (a `rich` object) | rich shared strings, while the cell still holds the same text |
+
+A `rich` object is dropped from view as soon as the cell's text changes; copying, filling or sorting does not take it along, and it cannot be edited. Theme and indexed run colours become the cell's colour.
+
+## Row heights on import
+
+A row whose wrapped or multi-line text needs more room than the file's height is made taller (up to 400 px), as Google Sheets does on opening. Widths are estimated, merged cells are left alone, and the new height is what an export writes.
 
 ## Not carried
 

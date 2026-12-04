@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use ironcalc_base::expressions::types::Area;
 use ironcalc_base::types::{Cell, Color, MergedCell};
-use ironcalc_base::{BorderArea, Model, UserModel};
+use ironcalc_base::{BorderArea, Model, UserModel, ROW_HEIGHT_FACTOR};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -31,6 +31,34 @@ pub struct ExtraItem {
     pub kind: String,
     pub id: String,
     pub value: Value,
+}
+
+/// Lines a paragraph takes in `width` ems, wrapped between words.
+fn wrapped_lines(text: &str, width: f64) -> usize {
+    let em = |c: char| match c {
+        'i' | 'j' | 'l' | 'I' | '.' | ',' | ':' | ';' | '\'' | '!' | '|' | ' ' => 0.27,
+        'f' | 't' | 'r' | '(' | ')' | '-' | '/' => 0.37,
+        'm' | 'w' | 'M' | 'W' | '@' => 0.85,
+        c if c.is_uppercase() => 0.66,
+        c if c.is_ascii_digit() => 0.6,
+        _ => 0.54,
+    };
+    let (mut lines, mut used) = (1, 0.0);
+    for word in text.split_inclusive(char::is_whitespace) {
+        let size: f64 = word.chars().map(em).sum();
+        let seen: f64 = word.trim_end().chars().map(em).sum();
+        if used > 0.0 && used + seen > width {
+            lines += 1;
+            used = 0.0;
+        }
+        used += size;
+        // A word longer than the line is broken where it must be.
+        while used > width && width > 1.0 && seen > width {
+            lines += 1;
+            used -= width;
+        }
+    }
+    lines
 }
 
 fn extra_key(sheet: SheetId, kind: &str, id: &str) -> String {
@@ -136,6 +164,56 @@ impl Doc {
         let name: &'static str = Box::leak(name.to_string().into_boxed_str());
         let um = UserModel::new_empty(name, "en", "UTC", "en")?;
         Ok(Doc { um, extras: Extras::default() })
+    }
+
+    /// Grows rows whose text takes more lines than the file's height shows.
+    /// Files written by Google Sheets give every row a fixed height, and
+    /// Google fits them again on opening. There are no font metrics here, so
+    /// widths are estimated. Merged cells are left alone.
+    pub(crate) fn fit_wrapped_rows(&mut self) {
+        for sheet in self.sheet_ids() {
+            let Some(idx) = self.sheet_index(sheet) else { continue };
+            let merges = self.merges(idx);
+            let mut heights: BTreeMap<i32, f64> = BTreeMap::new();
+            {
+                let model = self.model();
+                let Ok(ws) = model.workbook.worksheet(idx) else { continue };
+                // Hidden rows too: they are to fit once shown.
+                for row in ws.sheet_data.rows() {
+                    for col in ws.sheet_data.columns_in_row(row) {
+                        if merges.iter().any(|m| m.contains(row, col)) {
+                            continue;
+                        }
+                        let text = model.get_formatted_cell_value(idx, row, col).unwrap_or_default();
+                        if text.is_empty() {
+                            continue;
+                        }
+                        let Ok(style) = model.get_style_for_cell(idx, row, col) else { continue };
+                        let wrap = style.alignment.as_ref().is_some_and(|a| a.wrap_text);
+                        // The page's sizes: see `fontOf` and the row fitting in the web client.
+                        let px = f64::from(style.font.sz) * 13.0 / 12.0;
+                        let width = model.get_column_width(idx, col).unwrap_or(0.0) - 8.0;
+                        if width <= 0.0 {
+                            continue;
+                        }
+                        let lines: usize = text.split('\n').map(|p| if wrap { wrapped_lines(p, width / px) } else { 1 }).sum();
+                        if lines < 2 {
+                            continue;
+                        }
+                        let height = (lines as f64 * (px * 1.3).round() + 6.0).min(400.0);
+                        let best = heights.entry(row).or_insert(0.0);
+                        *best = best.max(height);
+                    }
+                }
+                // The file's own height, which a hidden row also has.
+                let own = |row: i32| ws.rows.iter().find(|r| r.r == row).map_or(0.0, |r| r.height * ROW_HEIGHT_FACTOR);
+                heights.retain(|&row, h| *h > own(row).max(model.get_row_height(idx, row).unwrap_or(0.0)));
+            }
+            for (row, height) in heights {
+                // A row the engine refuses keeps the file's height.
+                let _ = self.um.set_rows_height(idx, row, row, height);
+            }
+        }
     }
 
     pub fn from_model(model: Model<'static>) -> Doc {

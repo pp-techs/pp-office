@@ -1,5 +1,6 @@
 // The menu bar and the right-click menus.
 
+import { caps } from "../caps";
 import { importFile } from "./importFile";
 import {
   ArrowDownAZ,
@@ -78,45 +79,52 @@ export function menuBar(ctx: EditorCtx): { label: string; items: MenuItem[] }[] 
   const filter = cmd.filterOf(ctx);
 
   const file: MenuItem[] = [
-    {
-      label: "Bảng tính mới",
-      icon: <FilePlus size={15} />,
-      onClick: async () => {
-        try {
-          const made = await api<{ id: string }>("/docs", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-          ui.open(made.id);
-        } catch (e) {
-          ui.notice(String((e as Error).message));
-        }
-      },
-    },
-    { label: "Nhập tệp .xlsx hoặc .docx…", icon: <Upload size={15} />, onClick: () => importFile(ui.open, ui.notice) },
-    {
-      label: "Tạo bản sao",
-      icon: <Copy size={15} />,
-      onClick: async () => {
-        try {
-          const made = await api<{ id: string }>(`/docs/${session.id}/versions/${session.wb.rev()}/copy`, { method: "POST" });
-          ui.open(made.id);
-        } catch (e) {
-          ui.notice(String((e as Error).message));
-        }
-      },
-    },
-    "sep",
-    {
-      label: "Tải xuống",
-      icon: <Download size={15} />,
-      children: [
-        { label: "Microsoft Excel (.xlsx)", onClick: () => download(exportUrl(session, "xlsx")) },
-        { label: "CSV (trang tính hiện tại)", onClick: () => download(exportUrl(session, "csv", grid.sheet)) },
-      ],
-    },
-    "sep",
+    ...(caps.admin
+      ? ([
+        {
+          label: "Bảng tính mới",
+          icon: <FilePlus size={15} />,
+          onClick: async () => {
+            try {
+              const made = await api<{ id: string }>("/docs", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+              ui.open(made.id);
+            } catch (e) {
+              ui.notice(String((e as Error).message));
+            }
+          },
+        },
+        { label: "Nhập tệp .xlsx hoặc .docx…", icon: <Upload size={15} />, onClick: () => importFile(ui.open, ui.notice) },
+        {
+          label: "Tạo bản sao",
+          icon: <Copy size={15} />,
+          onClick: async () => {
+            try {
+              const made = await api<{ id: string }>(`/docs/${session.id}/versions/${session.wb.rev()}/copy`, { method: "POST" });
+              ui.open(made.id);
+            } catch (e) {
+              ui.notice(String((e as Error).message));
+            }
+          },
+        },
+        "sep",
+        ] as MenuItem[])
+      : []),
+    ...(caps.download
+      ? ([
+        {
+          label: "Tải xuống",
+          icon: <Download size={15} />,
+          children: [
+            { label: "Microsoft Excel (.xlsx)", onClick: () => download(exportUrl(session, "xlsx")) },
+            { label: "CSV (trang tính hiện tại)", onClick: () => download(exportUrl(session, "csv", grid.sheet)) },
+          ],
+        },
+        "sep",
+        ] as MenuItem[])
+      : []),
     { label: "Lịch sử phiên bản", icon: <History size={15} />, disabled: session.frozen, onClick: () => ui.panel("history") },
     { label: "Đặt tên phiên bản hiện tại…", disabled: ro, onClick: () => ui.dialog({ kind: "nameVersion" }) },
-    "sep",
-    { label: "Về danh sách bảng tính", icon: <House size={15} />, onClick: ui.home },
+    ...(caps.admin ? (["sep", { label: "Về danh sách bảng tính", icon: <House size={15} />, onClick: ui.home }] as MenuItem[]) : []),
   ];
 
   const edit: MenuItem[] = [

@@ -69,6 +69,17 @@ pub fn permit_admin(who: &Identity) -> Outcome<()> {
     }
 }
 
+/// Refuses somebody who may not take this document away as a file. They can
+/// still read it, so this is not a way to keep its content from them.
+pub fn permit_download(who: &Identity, id: &str) -> Outcome<()> {
+    permit(who, id, Access::Read)?;
+    if who.download {
+        Ok(())
+    } else {
+        Err(Failure::Forbidden("downloading is not allowed"))
+    }
+}
+
 /// Refuses a document that is missing or of another kind, before opening it.
 pub fn expect_kind(app: &App, id: &str, kind: Kind) -> Outcome<()> {
     let meta = app.rooms.store().meta(id).map_err(Failure::Internal)?.ok_or(Failure::NotFound)?;
@@ -157,7 +168,7 @@ pub async fn read_range(app: &App, who: &Identity, id: &str, reference: String, 
 
 /// A sheet (the first when not named) as CSV.
 pub async fn export_csv(app: &App, who: &Identity, id: &str, sheet: Option<String>) -> Outcome<String> {
-    permit(who, id, Access::Read)?;
+    permit_download(who, id)?;
     in_room(app, id, move |s| {
         let doc = s.sheet().map_err(Failure::Bad)?;
         Ok(doc.csv(sheet_named(doc, sheet.as_deref()).map_err(Failure::Bad)?))
@@ -328,7 +339,7 @@ mod tests {
     }
 
     fn who(access: Access, admin: bool) -> Identity {
-        Identity { user: "u".into(), name: "Binh".into(), doc: None, access, admin, expires: None }
+        Identity { user: "u".into(), name: "Binh".into(), doc: None, access, admin, expires: None, download: true }
     }
 
     fn made(app: &App, kind: Kind) -> String {

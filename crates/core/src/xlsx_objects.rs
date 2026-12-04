@@ -1,7 +1,7 @@
 //! What an `.xlsx` holds beside cells, which the library neither reads into the
 //! workbook nor writes back: pictures, comments, data validation, the filter.
-//! In a workbook these are the `image`, `comment`, `validation` and `filter`
-//! objects of a sheet.
+//! Also the formatting of parts of a cell's text. In a workbook these are the
+//! `image`, `comment`, `validation`, `filter` and `rich` objects of a sheet.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Cursor, Read, Write};
@@ -138,6 +138,7 @@ pub(crate) fn import(bytes: &[u8], book: &mut Doc) {
     let Ok(mut zip) = ZipArchive::new(Cursor::new(bytes)) else { return };
     let mut found = Found { total: 0, count: 0 };
     let persons = persons(&mut zip);
+    let strings = rich_strings(&mut zip);
     for (name, part) in sheets(&mut zip) {
         let Some(sheet) = book.sheet_id_by_name(&name) else { continue };
         let rels = relationships(&mut zip, &part);
@@ -162,6 +163,7 @@ pub(crate) fn import(bytes: &[u8], book: &mut Doc) {
             }
         }
         let Some(xml) = text(&mut zip, &part) else { continue };
+        import_rich(&xml, &strings, book, sheet, &mut found);
         // Most sheets have neither, and their XML can be large.
         if !xml.contains("dataValidation") && !xml.contains("autoFilter") {
             continue;
@@ -345,6 +347,162 @@ fn import_comments(xml: &str, book: &mut Doc, sheet: SheetId, found: &mut Found,
             .unwrap_or("");
         // The file does not say when it was written.
         found.add(book, sheet, "comment", json!({"anchor": {"r": at.r1, "c": at.c1}, "items": [{"author": author, "text": words, "ts": 0}]}));
+    }
+}
+
+// ---- formatting inside a cell ----
+
+/// One run of a rich string: its text and its font as the file gives it.
+struct Run {
+    text: String,
+    b: bool,
+    i: bool,
+    u: bool,
+    st: bool,
+    fc: Option<String>,
+    sz: Option<f64>,
+    name: Option<String>,
+}
+
+fn run(node: Node) -> Run {
+    let props = child(node, "rPr");
+    let prop = |name: &str| props.and_then(|p| child(p, name));
+    let on = |name: &str| prop(name).is_some_and(|n| !matches!(n.attribute("val"), Some("0" | "false" | "none")));
+    let text = child(node, "t").map(deep_text).unwrap_or_default().replace("_x000D_", "").replace("\r\n", "\n");
+    // Theme and indexed colours are left to the cell's own colour.
+    let fc = prop("color")
+        .and_then(|c| c.attribute("rgb"))
+        .filter(|c| c.len() == 8 && c.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|c| format!("#{}", c[2..].to_ascii_uppercase()));
+    Run {
+        text,
+        b: on("b"),
+        i: on("i"),
+        u: on("u"),
+        st: on("strike"),
+        fc,
+        sz: prop("sz").and_then(|n| n.attribute("val")?.parse().ok()),
+        name: prop("rFont").and_then(|n| n.attribute("val")).map(str::to_string),
+    }
+}
+
+/// The shared strings formatted in parts, by their index.
+fn rich_strings(zip: &mut Zip) -> HashMap<usize, Vec<Run>> {
+    let Some(xml) = text(zip, "xl/sharedStrings.xml") else { return HashMap::new() };
+    if !xml.contains("rPr") {
+        return HashMap::new();
+    }
+    let Ok(parsed) = Document::parse(&xml) else { return HashMap::new() };
+    parsed
+        .root_element()
+        .children()
+        .filter(|n| n.tag_name().name() == "si")
+        .enumerate()
+        .filter_map(|(index, si)| {
+            let runs: Vec<Run> = si.children().filter(|n| n.tag_name().name() == "r").map(run).filter(|r| !r.text.is_empty()).collect();
+            // One look throughout is the cell's style, not formatting of a part.
+            let look = |r: &Run| (r.b, r.i, r.u, r.st, r.fc.clone(), r.sz.map(f64::to_bits), r.name.clone());
+            runs.windows(2).any(|w| look(&w[0]) != look(&w[1])).then_some((index, runs))
+        })
+        .collect()
+}
+
+/// Keeps, for each such cell, what each run says differently from the cell, so
+/// formatting the whole cell later still shows where the runs are silent. The
+/// object holds the text it belongs to; once the cell says something else it
+/// no longer applies.
+fn import_rich(xml: &str, strings: &HashMap<usize, Vec<Run>>, book: &mut Doc, sheet: SheetId, found: &mut Found) {
+    if strings.is_empty() {
+        return;
+    }
+    let Ok(parsed) = Document::parse(xml) else { return };
+    let Some(idx) = book.sheet_index(sheet) else { return };
+    for cell in parsed.descendants().filter(|n| n.tag_name().name() == "c" && n.attribute("t") == Some("s")) {
+        let Some(runs) = child(cell, "v").and_then(|v| v.text()?.trim().parse::<usize>().ok()).and_then(|i| strings.get(&i)) else { continue };
+        let Some(at) = cell.attribute("r").and_then(parse_rect) else { continue };
+        let Ok(style) = book.model().get_style_for_cell(idx, at.r1, at.c1) else { continue };
+        let font = style.font;
+        let list: Vec<Value> = runs
+            .iter()
+            .map(|r| {
+                let mut v = json!({"t": r.text});
+                for (key, run, cell) in [("b", r.b, font.b), ("i", r.i, font.i), ("u", r.u, font.u), ("st", r.st, font.strike)] {
+                    if run != cell {
+                        v[key] = json!(run);
+                    }
+                }
+                if let Some(fc) = &r.fc {
+                    v["fc"] = json!(fc);
+                }
+                if let Some(sz) = r.sz.filter(|sz| (1.0..=409.0).contains(sz) && *sz != f64::from(font.sz)) {
+                    v["sz"] = json!(sz);
+                }
+                if let Some(name) = r.name.as_ref().filter(|n| **n != font.name) {
+                    v["fn"] = json!(name);
+                }
+                v
+            })
+            .collect();
+        let words: String = runs.iter().map(|r| r.text.as_str()).collect();
+        found.add(book, sheet, "rich", json!({"rect": Rect::cell(at.r1, at.c1), "text": words, "runs": list}));
+    }
+}
+
+/// The rich strings to add after the `first` shared strings the library wrote.
+struct Rich {
+    first: usize,
+    added: Vec<String>,
+}
+
+/// Points those cells at rich strings, where they still hold the text their
+/// runs were made for.
+fn write_rich(book: &Doc, sheet: SheetId, xml: &mut String, strings: &mut Rich) {
+    let Some(idx) = book.sheet_index(sheet) else { return };
+    let model = book.model();
+    let mut cells: HashMap<String, (Rect, &Vec<Value>)> = HashMap::new();
+    for value in objects(book, sheet, "rich") {
+        let (Some(rect), Some(words), Some(runs)) = (rect_of(value), value.get("text").and_then(Value::as_str), value.get("runs").and_then(Value::as_array)) else { continue };
+        if model.get_formatted_cell_value(idx, rect.r1, rect.c1).ok().as_deref() == Some(words) {
+            cells.insert(cell_name(rect.r1, rect.c1), (rect, runs));
+        }
+    }
+    if cells.is_empty() {
+        return;
+    }
+    let Ok(parsed) = Document::parse(xml) else { return };
+    let mut edits = Vec::new();
+    for node in parsed.descendants().filter(|n| n.tag_name().name() == "c") {
+        let Some((name, (rect, runs))) = node.attribute("r").and_then(|r| Some((r, cells.get(r)?))) else { continue };
+        if child(node, "f").is_some() || node.attribute("t") != Some("s") {
+            continue;
+        }
+        let Ok(style) = model.get_style_for_cell(idx, rect.r1, rect.c1) else { continue };
+        let font = style.font;
+        let mut out = String::new();
+        for r in runs.iter() {
+            let flag = |key: &str, cell: bool| r.get(key).and_then(Value::as_bool).unwrap_or(cell);
+            let mut props = String::new();
+            for (key, tag, cell) in [("b", "b", font.b), ("i", "i", font.i), ("st", "strike", font.strike), ("u", "u", font.u)] {
+                if flag(key, cell) {
+                    props.push_str(&format!("<{tag}/>"));
+                }
+            }
+            if let Some(c) = r.get("fc").and_then(Value::as_str).and_then(|c| c.strip_prefix('#')) {
+                props.push_str(&format!("<color rgb=\"FF{}\"/>", escape(c)));
+            }
+            let sz = r.get("sz").and_then(Value::as_f64).unwrap_or(f64::from(font.sz));
+            let face = r.get("fn").and_then(Value::as_str).unwrap_or(&font.name);
+            props.push_str(&format!("<sz val=\"{sz}\"/><rFont val=\"{}\"/>", escape(face)));
+            let words = escape(r.get("t").and_then(Value::as_str).unwrap_or("")).replace("&#10;", "\n");
+            out.push_str(&format!("<r><rPr>{props}</rPr><t xml:space=\"preserve\">{words}</t></r>"));
+        }
+        let s = node.attribute("s").map(|s| format!(" s=\"{}\"", escape(s))).unwrap_or_default();
+        edits.push((node.range(), format!("<c r=\"{name}\"{s} t=\"s\"><v>{}</v></c>", strings.first + strings.added.len())));
+        strings.added.push(format!("<si>{out}</si>"));
+    }
+    // From the end, so earlier ranges stay where they are.
+    for (range, cell) in edits.into_iter().rev() {
+        xml.replace_range(range, &cell);
     }
 }
 
@@ -596,6 +754,8 @@ fn insert(xml: &mut String, name: &str, element: &str) {
 struct Additions {
     elements: Vec<(&'static str, String)>,
     rels: String,
+    /// The sheet, when some of its cells are formatted in parts.
+    rich: Option<SheetId>,
 }
 
 #[derive(Default)]
@@ -932,7 +1092,8 @@ pub(crate) fn export(book: &Doc, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         }
         write_pictures(book, sheet, number, &mut package, &mut adds);
         write_comments(book, sheet, number, &mut package, &mut adds);
-        if !adds.elements.is_empty() {
+        adds.rich = objects(book, sheet, "rich").next().map(|_| sheet);
+        if !adds.elements.is_empty() || adds.rich.is_some() {
             sheets.insert(format!("xl/worksheets/sheet{number}.xml"), adds);
         }
     }
@@ -973,6 +1134,20 @@ pub(crate) fn export(book: &Doc, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         rels.insert(path.to_string(), old.replace("</Relationships>", &format!("{link}</Relationships>")));
     }
 
+    // Sheets with rich cells are edited first: what they add goes into the
+    // shared strings, wherever that part comes in the file.
+    let first = text(&mut zip, "xl/sharedStrings.xml").map_or(0, |x| x.matches("<si>").count());
+    let mut strings = Rich { first, added: Vec::new() };
+    let mut written: HashMap<String, String> = HashMap::new();
+    for (part, adds) in &sheets {
+        if let Some(sheet) = adds.rich {
+            let mut xml = String::new();
+            zip.by_name(part).map_err(fail)?.read_to_string(&mut xml).map_err(|e| e.to_string())?;
+            write_rich(book, sheet, &mut xml, &mut strings);
+            written.insert(part.clone(), xml);
+        }
+    }
+
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default();
     let put = |out: &mut ZipWriter<Cursor<Vec<u8>>>, name: &str, data: &[u8]| -> Result<(), String> {
@@ -986,11 +1161,25 @@ pub(crate) fn export(book: &Doc, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         }
         let edited = if let Some(adds) = sheets.get(&name) {
             let mut xml = String::new();
-            zip.by_index(i).map_err(fail)?.read_to_string(&mut xml).map_err(|e| e.to_string())?;
+            match written.remove(&name) {
+                Some(done) => xml = done,
+                None => {
+                    zip.by_index(i).map_err(fail)?.read_to_string(&mut xml).map_err(|e| e.to_string())?;
+                }
+            }
             for (element, content) in &adds.elements {
                 insert(&mut xml, element, content);
             }
             Some(xml)
+        } else if name == "xl/sharedStrings.xml" && !strings.added.is_empty() {
+            let mut xml = String::new();
+            zip.by_index(i).map_err(fail)?.read_to_string(&mut xml).map_err(|e| e.to_string())?;
+            let total = strings.first + strings.added.len();
+            for count in ["count", "uniqueCount"] {
+                let old = format!(" {count}=\"{}\"", strings.first);
+                xml = xml.replacen(&old, &format!(" {count}=\"{total}\""), 1);
+            }
+            Some(xml.replace("</sst>", &format!("{}</sst>", strings.added.concat())))
         } else if name == "[Content_Types].xml" {
             let mut xml = String::new();
             zip.by_index(i).map_err(fail)?.read_to_string(&mut xml).map_err(|e| e.to_string())?;

@@ -64,3 +64,28 @@ fn objects_round_trip() {
         std::fs::write(path, xlsx::export(&back).unwrap()).unwrap();
     }
 }
+
+#[test]
+fn formatting_inside_a_cell_round_trips_and_wrapped_rows_grow() {
+    let mut doc = Doc::new("t").unwrap();
+    let sheet = doc.sheet_ids()[0];
+    let rich = json!({"rect": {"r1": 1, "c1": 1, "r2": 1, "c2": 1}, "text": "thường <đỏ>\nđậm", "runs": [{"t": "thường "}, {"t": "<đỏ>\n", "fc": "#FF0000"}, {"t": "đậm", "b": true}]});
+    // Left over from a text the cell no longer holds.
+    let stale = json!({"rect": {"r1": 2, "c1": 1, "r2": 2, "c2": 1}, "text": "cũ", "runs": [{"t": "c", "b": true}, {"t": "ũ"}]});
+    let extra = |id: &str, value: &Value| Op::Extra { sheet, kind: "rich".into(), id: id.into(), value: Some(value.clone()) };
+    let input = serde_json::from_value(json!({"t": "input", "sheet": sheet, "cells": [[1, 1, "thường <đỏ>\nđậm"], [2, 1, "mới"], [3, 1, "một\nhai\nba\nbốn"]]})).unwrap();
+    let hide = serde_json::from_value(json!({"t": "hideRows", "sheet": sheet, "from": 3, "to": 3, "hidden": true})).unwrap();
+    doc.apply(&[input, extra("a", &rich), extra("b", &stale), hide]).unwrap();
+
+    let back = xlsx::import(&xlsx::export(&doc).unwrap(), "t").unwrap();
+    let sheet2 = back.sheet_ids()[0];
+    assert_eq!(of(&back, sheet2, "rich"), vec![rich]);
+    let idx = back.sheet_index(sheet2).unwrap();
+    assert_eq!(back.model().get_formatted_cell_value(idx, 2, 1).unwrap(), "mới");
+    // The hidden row stays hidden, and fits once shown.
+    let mut back = back;
+    assert_eq!(back.model().get_row_height(idx, 3).unwrap(), 0.0);
+    back.apply(&[serde_json::from_value(json!({"t": "hideRows", "sheet": sheet2, "from": 3, "to": 3, "hidden": false})).unwrap()]).unwrap();
+    let height = |row| back.model().get_row_height(idx, row).unwrap();
+    assert!(height(3) > height(2) * 2.0, "{} {}", height(3), height(2));
+}

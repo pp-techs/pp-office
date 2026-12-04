@@ -1,6 +1,6 @@
 // Drawing a sheet on the canvas.
 
-import type { CommentValue, FilterValue, ValidationValue } from "../extras";
+import type { CommentValue, FilterValue, RichValue, ValidationValue } from "../extras";
 import { colName, MAX_COL, MAX_ROW, type BorderSpec, type Rect, type RStyle, type VCell } from "../types";
 import type { GridView } from "./GridView";
 
@@ -83,6 +83,34 @@ export function wrapLines(ctx: CanvasRenderingContext2D, text: string, width: nu
     if (line.trim() !== "" || out.length === 0) out.push(line.trimEnd());
   }
   return out;
+}
+
+/** A rich cell's lines, as pieces of text each with its style. Lines are
+ * wrapped by the cell's own font, then cut where the runs change. */
+function richLines(rich: RichValue, lines: string[], st: RStyle): { text: string; st: RStyle }[][] {
+  const styles = rich.runs.map((run) => {
+    const { t, b, i, u, st: strike, ...rest } = run;
+    const out: RStyle = { ...st, ...rest };
+    if (b !== undefined) out.b = b ? 1 : undefined;
+    if (i !== undefined) out.i = i ? 1 : undefined;
+    if (u !== undefined) out.u = u ? 1 : undefined;
+    if (strike !== undefined) out.st = strike ? 1 : undefined;
+    return { length: t.length, st: out };
+  });
+  let at = 0;
+  return lines.map((line) => {
+    const from = Math.max(at, rich.text.indexOf(line, at));
+    at = from + line.length;
+    const pieces: { text: string; st: RStyle }[] = [];
+    let start = 0;
+    for (const run of styles) {
+      const a = Math.max(from, start);
+      const b = Math.min(at, start + run.length);
+      if (a < b) pieces.push({ text: rich.text.slice(a, b), st: run.st });
+      start += run.length;
+    }
+    return pieces;
+  });
 }
 
 function borderLine(ctx: CanvasRenderingContext2D, spec: BorderSpec, x1: number, y1: number, x2: number, y2: number) {
@@ -254,6 +282,12 @@ function drawPane(g: GridView, p: Pane) {
   const filters = session.extrasOf(g.sheet, "filter").map((e) => e.value as FilterValue);
   const filterHead = (r: number, c: number) => filters.find((f) => f.rect && r === f.rect.r1 && c >= f.rect.c1 && c <= f.rect.c2);
 
+  const rich = new Map<number, RichValue>();
+  for (const e of session.extrasOf(g.sheet, "rich")) {
+    const v = e.value as RichValue;
+    if (v.rect && v.runs) rich.set(v.rect.r1 * 20000 + v.rect.c1, v);
+  }
+
   // Text.
   let lastFont = "";
   for (const cell of vp.cells) {
@@ -374,6 +408,31 @@ function drawPane(g: GridView, p: Pane) {
     ctx.textBaseline = "middle";
     ctx.textAlign = align === "l" ? "left" : align === "r" ? "right" : "center";
     const tx = align === "l" ? b.x + leftPad : align === "r" ? b.x + b.w - rightPad : b.x + leftPad + avail / 2;
+    const parts = rich.get(key);
+    if (parts && parts.text === text && shown === text) {
+      ctx.textAlign = "left";
+      richLines(parts, lines, st).forEach((pieces, i) => {
+        const ly = Math.round(y0 + i * lineH + lineH / 2);
+        const widths = pieces.map((piece) => {
+          ctx.font = fontOf(piece.st, z);
+          return ctx.measureText(piece.text).width;
+        });
+        const total = widths.reduce((a, w) => a + w, 0);
+        let x = align === "l" ? tx : align === "r" ? tx - total : tx - total / 2;
+        pieces.forEach((piece, n) => {
+          const size = (piece.st.sz ?? 12) * FONT_SCALE * z;
+          ctx.font = fontOf(piece.st, z);
+          ctx.fillStyle = piece.st.fc ?? color;
+          ctx.fillText(piece.text, x, ly);
+          if (piece.st.u) ctx.fillRect(x, ly + size * 0.5, widths[n], Math.max(1, size / 14));
+          if (piece.st.st) ctx.fillRect(x, ly, widths[n], Math.max(1, size / 14));
+          x += widths[n];
+        });
+      });
+      lastFont = "";
+      ctx.restore();
+      continue;
+    }
     for (let i = 0; i < lines.length; i++) {
       const ly = Math.round(y0 + i * lineH + lineH / 2);
       ctx.fillText(lines[i], tx, ly);
@@ -710,6 +769,9 @@ function drawHeaders(g: GridView, panes: Pane[]) {
       }
       ctx.fillStyle = s === 2 ? "#fff" : s === 1 ? "#174ea6" : HEADER_TEXT;
       if (h > 9) ctx.fillText(String(r), HW / 2, y + h / 2 + 0.5);
+      // Arrows beside hidden rows; a click on one shows them (GridView).
+      if (h > 9 && r > 1 && g.rowH(r - 1) <= 0) ctx.fillText("▼", 8, y + h / 2 + 0.5);
+      if (h > 9 && r < MAX_ROW && g.rowH(r + 1) <= 0) ctx.fillText("▲", 8, y + h / 2 + 0.5);
       ctx.fillStyle = HEADER_LINE;
       ctx.fillRect(0, Math.round(y + h) - 1, HW, 1);
     }

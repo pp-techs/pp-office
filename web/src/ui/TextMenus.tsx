@@ -1,5 +1,6 @@
 // The document's menu bar: Tệp, Chỉnh sửa, Xem, Chèn, Định dạng.
 
+import { caps } from "../caps";
 import type { Editor } from "@tiptap/react";
 import { useRef, useState } from "react";
 import { allowed, COMMANDS, hint, type Access, type Command, type CommandHost, type CommandId } from "../text/commands";
@@ -171,19 +172,27 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
     {
       label: "Tệp",
       items: () => [
-        { label: "Tài liệu mới", onClick: a.newDoc },
-        { label: "Mở danh sách tài liệu", onClick: a.home },
-        { label: "Nhập tệp .docx hoặc .xlsx", onClick: a.importFile },
-        "sep",
-        {
-          label: "Tải xuống",
-          children: [
-            { label: "Word (.docx)", onClick: () => a.download("docx") },
-            { label: "Markdown (.md)", onClick: () => a.download("md") },
-            { label: "Trang web (.html)", onClick: () => a.download("html") },
-            { label: "PDF (in thành PDF)", onClick: () => window.print() },
-          ],
-        },
+        ...(caps.admin
+          ? ([
+              { label: "Tài liệu mới", onClick: a.newDoc },
+              { label: "Mở danh sách tài liệu", onClick: a.home },
+              { label: "Nhập tệp .docx hoặc .xlsx", onClick: a.importFile },
+              "sep",
+            ] as MenuItem[])
+          : []),
+        ...(caps.download
+          ? ([
+              {
+                label: "Tải xuống",
+                children: [
+                  { label: "Word (.docx)", onClick: () => a.download("docx") },
+                  { label: "Markdown (.md)", onClick: () => a.download("md") },
+                  { label: "Trang web (.html)", onClick: () => a.download("html") },
+                  { label: "PDF (in thành PDF)", onClick: () => window.print() },
+                ],
+              },
+            ] as MenuItem[])
+          : []),
         { label: "Lịch sử phiên bản", onClick: a.history },
         "sep",
         { label: "Thiết lập trang…", disabled: ro, onClick: a.pageSetup },
