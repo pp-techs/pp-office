@@ -1,0 +1,27 @@
+/* Tailwind utilities for new markup. Preflight is left out: styles.css and the
+ * document pages (whose line breaks follow Google's) rely on browser defaults.
+ * Classes take the `tw:` prefix: `grid` and `outline` are already ours.
+ * Utilities sit in a cascade layer, so any rule in styles.css wins over them. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme) prefix(tw);
+@import "tailwindcss/utilities.css" layer(utilities) prefix(tw);
+
+/* The app's tokens by their Tailwind names. `inline` keeps the var() in each
+ * utility, so a host's theme (theme.ts) still applies. */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--text);
+  --color-muted: var(--muted);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --color-select: var(--select);
+  --color-danger: var(--danger);
+  --color-hover: var(--hover);
+  --color-toolbar: var(--toolbar-bg);
+  --color-control-active: var(--control-active);
+  --radius-control: var(--radius);
+}

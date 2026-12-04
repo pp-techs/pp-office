@@ -11,6 +11,8 @@ cd web && bun install && bun run wasm && bun run build
 cd .. && cargo run --release -p pp-office-server     # http://127.0.0.1:8787
 ```
 
+The web client is built with Vite+ (`vp`), which needs Node 22.18+, 24.11+ or 26+ besides Bun.
+
 Web development: `cd web && bun run dev` (port 5183, proxies `/api` and `/mcp`; set `PP_OFFICE_SERVER` to point elsewhere). After changing `crates/core` or `crates/wasm`, run `bun run wasm` again. After rebuilding the server, restart it and reload the page.
 
 Stop a server by its process id. Pattern-based `pkill` can hit another instance.

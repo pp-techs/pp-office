@@ -43,4 +43,5 @@ Keep patches minimal and list every one in `vendor/README.md`.
 - Comments say why, or what a caller must know.
 - The tree is **not** `rustfmt`-formatted: do not run `cargo fmt` over it inside a feature change. Match the surrounding style.
 - TypeScript is `strict`; `bun run build` type-checks.
+- Styles: new markup may use Tailwind utilities with the `tw:` prefix and the app's tokens (`tw:bg-surface`, `tw:text-muted`); existing rules stay in `styles.css` until their component is reworked. Preflight is off (`web/src/tailwind.css`).
 - Wire and JSON names are camelCase.
