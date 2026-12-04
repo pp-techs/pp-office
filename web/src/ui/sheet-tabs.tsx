@@ -3,7 +3,7 @@ import { useState } from "react";
 import * as cmd from "../commands";
 import type { SheetInfo } from "../types";
 import { anchorOf, ColorGrid, keepFocus, MenuList, Popover, type Anchor, type MenuItem } from "./kit";
-import type { EditorCtx } from "./Editor";
+import type { EditorCtx } from "./editor";
 
 export function SheetTabs({ ctx }: { ctx: EditorCtx }) {
   const { session, grid, ui } = ctx;

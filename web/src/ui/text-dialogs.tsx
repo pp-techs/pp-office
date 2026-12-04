@@ -6,7 +6,7 @@ import { useState } from "react";
 import { columnWidths, DEFAULT_BORDER, DEFAULT_LINE_HEIGHT } from "../text/format";
 import { DEFAULT_PAGE, MIN_TEXT, PAPER_MAX, PAPER_MIN, PAPERS, type PageSetup } from "../text/page";
 import { Dialog } from "./kit";
-import { cellBackground, paragraphAttrs } from "./TextMenus";
+import { cellBackground, paragraphAttrs } from "./text-menus";
 
 const cm = (mm: number) => String(Math.round(mm * 100) / 1000).replace(".", ",");
 const mm = (text: string) => {

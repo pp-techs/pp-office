@@ -33,7 +33,7 @@ import {
 import { useState } from "react";
 import * as cmd from "../commands";
 import { Btn, ColorGrid, Drop, keepFocus, ToolGroup, Toolbar as Bar, type MenuItem } from "./kit";
-import type { EditorCtx } from "./Editor";
+import type { EditorCtx } from "./editor";
 
 export const FONTS = ["Inter", "Arial", "Helvetica", "Times New Roman", "Georgia", "Courier New", "Roboto Mono", "Verdana", "Tahoma", "Trebuchet MS"];
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];

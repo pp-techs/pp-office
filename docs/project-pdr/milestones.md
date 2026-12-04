@@ -73,7 +73,7 @@ Versions checked on 2026-12-02: `yrs` 0.28.2, `yjs` 13.6.33, Tiptap 3.35.1 (`@ti
 ### D2 — Collaborative editor (done 2026-12-02)
 
 - [x] Tiptap 3: StarterKit, Table, Image, Link, Underline, TextAlign, Highlight/Color, Placeholder, TaskList, Collaboration, CollaborationCaret
-- [x] `textSync.ts` provider over the existing socket: unacknowledged updates resent on reconnect
+- [x] `text-sync.ts` provider over the existing socket: unacknowledged updates resent on reconnect
 - [x] `/d/{id}` opens the sheet or text editor by `kind`; home list shows the kind and "Tài liệu mới"
 - [x] Image upload into `assets` (paste, drop, toolbar); rename; word count
 - [x] Undo with `Y.UndoManager` (own edits only)

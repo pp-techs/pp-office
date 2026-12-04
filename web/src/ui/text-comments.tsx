@@ -2,8 +2,8 @@ import type { Editor } from "@tiptap/react";
 import { Check, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useReducer, useState } from "react";
 import { commentsOf, readThreads, removeThread, reply, setResolved, type Thread } from "../text/comments";
-import type { TextSession } from "../textSync";
-import { initials } from "./Editor";
+import type { TextSession } from "../text-sync";
+import { initials } from "./editor";
 import { Panel } from "./kit";
 
 /** Where each thread's text starts, so threads list in reading order. */

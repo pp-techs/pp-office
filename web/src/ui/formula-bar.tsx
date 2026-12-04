@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { selectionLabel } from "../commands";
 import { colName, parseRect } from "../types";
-import type { EditorCtx } from "./Editor";
+import type { EditorCtx } from "./editor";
 
 /** Splits `'My sheet'!A1:B2` into the sheet's name and the range. */
 export function splitRef(ref: string): { sheet: string | null; range: string } {

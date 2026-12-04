@@ -2,7 +2,7 @@ import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { parseRect, rectName } from "../types";
 import { Panel } from "./kit";
-import type { EditorCtx } from "./Editor";
+import type { EditorCtx } from "./editor";
 
 type Kind =
   | "notBlank"

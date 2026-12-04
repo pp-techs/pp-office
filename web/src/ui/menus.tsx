@@ -1,7 +1,7 @@
 // The menu bar and the right-click menus.
 
 import { caps } from "../caps";
-import { importFile } from "./importFile";
+import { importFile } from "./import-file";
 import {
   ArrowDownAZ,
   ArrowUpZA,
@@ -32,9 +32,9 @@ import {
 import * as cmd from "../commands";
 import { api, newId } from "../sync";
 import { cellName, colName, MAX_COL, MAX_ROW, type Op } from "../types";
-import { exportUrl, type EditorCtx } from "./Editor";
+import { exportUrl, type EditorCtx } from "./editor";
 import type { MenuItem } from "./kit";
-import { FUNCTIONS, ZOOMS } from "./Toolbar";
+import { FUNCTIONS, ZOOMS } from "./toolbar";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const K = isMac ? "⌘" : "Ctrl+";

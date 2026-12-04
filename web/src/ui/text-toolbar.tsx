@@ -34,7 +34,7 @@ import { COMMANDS, tooltip, type CommandId } from "../text/commands";
 import { currentSize, DEFAULT_FONT, FONTS, setSize } from "../text/format";
 import { copyFormat, pasteFormat, type CopiedFormat } from "../text/paint";
 import { Btn, ColorGrid, Drop, Toolbar, ToolGroup } from "./kit";
-import { headingLevel, spacingItems, STYLES, styleItems, tableItems, ZOOMS } from "./TextMenus";
+import { headingLevel, spacingItems, STYLES, styleItems, tableItems, ZOOMS } from "./text-menus";
 
 export function TextToolbar({
   editor,

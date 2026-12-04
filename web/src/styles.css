@@ -1951,7 +1951,7 @@ kbd {
   outline: 2px solid var(--select);
 }
 
-/* The ruler (TextRuler.tsx): lined up with the sheet below it. */
+/* The ruler (text-ruler.tsx): lined up with the sheet below it. */
 .ruler-bar {
   position: relative;
   flex: none;
@@ -2638,7 +2638,7 @@ kbd {
   }
 }
 
-/* Headers and footers (ui/PageFrames.tsx): a copy on every sheet's margins,
+/* Headers and footers (ui/page-frames.tsx): a copy on every sheet's margins,
    one live editor where it is being edited. */
 .page-frames {
   position: absolute;

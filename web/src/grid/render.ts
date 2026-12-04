@@ -2,7 +2,7 @@
 
 import type { CommentValue, FilterValue, RichValue, ValidationValue } from "../extras";
 import { colName, MAX_COL, MAX_ROW, type BorderSpec, type Rect, type RStyle, type VCell } from "../types";
-import type { GridView } from "./GridView";
+import type { GridView } from "./grid-view";
 
 export const FONT_SCALE = 13 / 12;
 const GRID = "#e1e3e6";

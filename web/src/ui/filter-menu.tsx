@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import * as cmd from "../commands";
 import type { FilterValue } from "../extras";
 import { Popover, type Anchor } from "./kit";
-import type { EditorCtx } from "./Editor";
+import type { EditorCtx } from "./editor";
 
 export function FilterMenu({ ctx, id, col, anchor, onClose }: { ctx: EditorCtx; id: string; col: number; anchor: Anchor; onClose: () => void }) {
   const { session, grid } = ctx;

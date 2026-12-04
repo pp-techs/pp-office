@@ -5,9 +5,9 @@ import { useState } from "react";
 import type { CommentValue } from "../extras";
 import { credentials, newId } from "../sync";
 import { cellName } from "../types";
-import { goTo } from "./FormulaBar";
+import { goTo } from "./formula-bar";
 import { Popover } from "./kit";
-import type { EditorCtx } from "./Editor";
+import type { EditorCtx } from "./editor";
 
 export function CellCard({
   ctx,

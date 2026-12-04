@@ -1,26 +1,26 @@
 import { caps } from "../caps";
 import { useReportName } from "../embed";
-import { SaveState } from "./SaveState";
+import { SaveState } from "./save-state";
 import { FileSpreadsheet, History, LoaderCircle, Lock } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import * as cmd from "../commands";
 import type { Ctx } from "../commands";
 import type { ValidationValue } from "../extras";
-import { GridView } from "../grid/GridView";
+import { GridView } from "../grid/grid-view";
 import { api, apiUrl, credentials, newId, Session } from "../sync";
 import { MAX_COL, MAX_ROW, rectName, type Op } from "../types";
-import { CellCard } from "./CellCard";
-import { CondFormatPanel } from "./CondFormat";
+import { CellCard } from "./cell-card";
+import { CondFormatPanel } from "./cond-format";
 import { ChartDialog, LinkDialog, NamesDialog, ShortcutsDialog, SortDialog, ValidationDialog } from "./dialogs";
-import { FilterMenu } from "./FilterMenu";
-import { FindBox } from "./FindBox";
-import { FormulaBar } from "./FormulaBar";
-import { HistoryPanel } from "./HistoryPanel";
+import { FilterMenu } from "./filter-menu";
+import { FindBox } from "./find-box";
+import { FormulaBar } from "./formula-bar";
+import { HistoryPanel } from "./history-panel";
 import { Dialog, MenuList, Popover, Prompt, keepFocus, type Anchor, type MenuItem } from "./kit";
 import { menuBar, contextItems } from "./menus";
-import { Objects, readImage } from "./Objects";
-import { SheetTabs } from "./SheetTabs";
-import { Toolbar } from "./Toolbar";
+import { Objects, readImage } from "./objects";
+import { SheetTabs } from "./sheet-tabs";
+import { Toolbar } from "./toolbar";
 
 export type DialogState =
   | { kind: "link" }

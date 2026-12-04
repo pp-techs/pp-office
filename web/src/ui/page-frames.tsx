@@ -11,7 +11,7 @@ import { extensions } from "../text/extensions";
 import { addPageNumber, withPageNumber, type Part } from "../text/headers";
 import { px, type PageSetup } from "../text/page";
 import { measureSheets, type Sheet } from "../text/pages";
-import type { TextSession } from "../textSync";
+import type { TextSession } from "../text-sync";
 
 /** What the menus can do with the parts. */
 export interface FramesControl {

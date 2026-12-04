@@ -14,7 +14,7 @@ import TextAlign from "@tiptap/extension-text-align";
 import { Color, FontSize, TextStyle } from "@tiptap/extension-text-style";
 import { CharacterCount, Placeholder } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
-import { FIELD, imageUrl, type TextSession } from "../textSync";
+import { FIELD, imageUrl, type TextSession } from "../text-sync";
 import { DocFontFamily, DocTable, DocTableCell, DocTableHeader, TextCaseCommand, PageBreak, ParagraphLayout, Subscript, Superscript } from "./format";
 import { CommandKeys } from "./commands";
 import { Find } from "./find";

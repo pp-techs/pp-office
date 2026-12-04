@@ -1,6 +1,6 @@
 // Headers and footers: every page shows the same two, kept in the document's
 // `header` and `footer` fragments (crates/text/src/lib.rs `HEADER`, `FOOTER`)
-// and edited by small editors of their own (ui/PageFrames.tsx). A page number
+// and edited by small editors of their own (ui/page-frames.tsx). A page number
 // is an inline node that shows the number of the page it is printed on.
 
 import { Node } from "@tiptap/core";

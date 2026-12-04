@@ -1,11 +1,11 @@
 import { LoaderCircle } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { api } from "./sync";
-import { Home } from "./ui/Home";
+import { Home } from "./ui/home";
 
 // Each editor loads only when a document of its kind is opened.
-const Editor = lazy(() => import("./ui/Editor").then((m) => ({ default: m.Editor })));
-const TextEditor = lazy(() => import("./ui/TextEditor").then((m) => ({ default: m.TextEditor })));
+const Editor = lazy(() => import("./ui/editor").then((m) => ({ default: m.Editor })));
+const TextEditor = lazy(() => import("./ui/text-editor").then((m) => ({ default: m.TextEditor })));
 
 function docId(): string | null {
   return /^\/d\/([A-Za-z0-9_-]+)/.exec(location.pathname)?.[1] ?? null;

@@ -1,7 +1,7 @@
 import { FileSpreadsheet, FileText, LayoutGrid, LoaderCircle, Plus, Search, Trash2, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../sync";
-import { importFile } from "./importFile";
+import { importFile } from "./import-file";
 
 interface DocMeta {
   id: string;

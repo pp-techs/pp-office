@@ -1,7 +1,7 @@
 // What the toolbar, the menus and the keyboard do, as ops on the selection.
 
 import type { FilterValue } from "./extras";
-import type { GridView } from "./grid/GridView";
+import type { GridView } from "./grid/grid-view";
 import { newId, type Session } from "./sync";
 import { MAX_COL, MAX_ROW, rectName, type Op, type Rect } from "./types";
 

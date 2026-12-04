@@ -4,9 +4,9 @@ import * as cmd from "../commands";
 import { describe, type ChartType, type ChartValue, type ValidationType, type ValidationValue } from "../extras";
 import { newId } from "../sync";
 import { colName, parseRect, rectName, type Op, type Rect } from "../types";
-import { goTo } from "./FormulaBar";
+import { goTo } from "./formula-bar";
 import { Dialog } from "./kit";
-import type { EditorCtx } from "./Editor";
+import type { EditorCtx } from "./editor";
 
 function Foot({ onClose, onOk, ok = "Lưu", disabled }: { onClose: () => void; onOk: () => void; ok?: string; disabled?: boolean }) {
   return (

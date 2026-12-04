@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChartValue, ImageValue } from "../extras";
 import type { Extra } from "../types";
-import type { EditorCtx } from "./Editor";
+import type { EditorCtx } from "./editor";
 
 Chart.register(...registerables);
 
