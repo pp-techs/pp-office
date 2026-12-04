@@ -2,6 +2,7 @@
   "name": "pp-office-web",
   "private": true,
   "version": "0.1.0",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "wasm": "wasm-pack build ../crates/wasm --target web --release --out-dir ../../web/src/wasm --out-name pp_office",

@@ -27,6 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
  && useradd --system --uid 10001 pp && install -d -o pp /data /backups
 COPY --from=rust /src/target/release/pp-office-server /usr/local/bin/
 COPY --from=web /src/web/dist /srv/web
+COPY LICENSE vendor/README.md /usr/share/doc/pp-office/
 COPY deploy/backup.sh /usr/local/bin/pp-office-backup
 ENV PP_OFFICE_ADDR=0.0.0.0:8787 PP_OFFICE_DATA=/data PP_OFFICE_WEB_DIR=/srv/web
 USER pp

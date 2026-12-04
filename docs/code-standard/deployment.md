@@ -15,7 +15,7 @@ Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, which publishes `gh
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-The package is private: on the host, `docker login ghcr.io` with a token that has `read:packages`, set `PP_OFFICE_IMAGE=ghcr.io/pp-techs/pp-office:0.1.0` in `deploy/.env`, then
+The image is public. On the host, set `PP_OFFICE_IMAGE=ghcr.io/pp-techs/pp-office:0.1.0` in `deploy/.env`, then
 
 ```sh
 c="docker compose -f deploy/compose.yml --env-file deploy/.env"

@@ -20,3 +20,9 @@ Docker and compose, with daily backups: [deployment](docs/code-standard/deployme
 ## Documentation
 
 Start at [docs/SUMMARY.md](docs/SUMMARY.md). Progress and plans: [milestones](docs/project-pdr/milestones.md); limits and risks: [known gaps](docs/project-pdr/known-gaps.md).
+
+## License
+
+[GNU Affero General Public License v3.0](LICENSE). If you run a modified
+pp-office as a service for other people, you must offer them its source.
+The vendored crates in `vendor/` and the bundled fonts keep their own licences.
