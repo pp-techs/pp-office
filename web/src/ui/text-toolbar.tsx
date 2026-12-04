@@ -32,7 +32,8 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { COMMANDS, tooltip, type CommandId } from "../text/commands";
-import { currentSize, DEFAULT_FONT, FONTS, setSize } from "../text/format";
+import { currentSize, DEFAULT_FONT, setSize } from "../text/format";
+import { FontPicker } from "./font-picker";
 import { copyFormat, pasteFormat, type CopiedFormat } from "../text/paint";
 import { Btn, ColorGrid, Drop, Toolbar, ToolGroup } from "./kit";
 import { headingLevel, spacingItems, STYLES, styleItems, tableItems, ZOOMS } from "./text-menus";
@@ -70,6 +71,7 @@ export function TextToolbar({
       task: e.isActive("taskList"),
       table: e.isActive("table"),
       font: (e.getAttributes("textStyle").fontFamily as string | undefined) ?? (e.isActive("code") || e.isActive("codeBlock") ? "Courier New" : DEFAULT_FONT),
+      weight: (e.getAttributes("textStyle").fontWeight as number | undefined) ?? null,
       size: currentSize(e),
       color: (e.getAttributes("textStyle").color as string | undefined) ?? null,
       highlight: (e.getAttributes("highlight").color as string | undefined) ?? null,
@@ -117,18 +119,14 @@ export function TextToolbar({
         <Drop label={<>{styleLabel}<ChevronDown size={14} /></>} title={t("Kiểu đoạn")} className="wide doc-style" items={() => styleItems(editor)} />
       </ToolGroup>
       <ToolGroup rank={3}>
-        <Drop
-          label={<><span className="doc-font-name">{s.font}</span><ChevronDown size={14} /></>}
-          title={t("Phông chữ")}
-          className="wide doc-font"
-          items={() => [
-            ...(FONTS.includes(s.font) ? [] : [{ label: s.font, checked: true, onClick: () => {} }, "sep" as const]),
-            ...FONTS.map((f) => ({
-              label: f,
-              checked: f === s.font,
-              onClick: () => (f === DEFAULT_FONT ? c().unsetFontFamily() : c().setFontFamily(f)).run(),
-            })),
-          ]}
+        <FontPicker
+          current={s.font}
+          weight={s.weight}
+          onPick={(f, w) => {
+            const chain = c().setMark("textStyle", { fontFamily: f === DEFAULT_FONT ? null : f, fontWeight: w });
+            // A chosen weight replaces bold.
+            (w ? chain.unsetBold() : chain).removeEmptyTextStyle().run();
+          }}
         />
       </ToolGroup>
       <ToolGroup rank={3}>

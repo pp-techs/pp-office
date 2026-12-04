@@ -4,6 +4,7 @@ import { loadCaps } from "./caps";
 import { embedded } from "./embed";
 import { lang } from "./i18n";
 import { startTheme } from "./theme";
+import "./fonts.css";
 import "./tailwind.css";
 import "./styles.css";
 

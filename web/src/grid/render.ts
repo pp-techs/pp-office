@@ -1,6 +1,7 @@
 // Drawing a sheet on the canvas.
 
 import type { CommentValue, FilterValue, RichValue, ValidationValue } from "../extras";
+import { DEFAULT_SHEET_FONT, ensureFont, stack } from "../fonts";
 import { colName, MAX_COL, MAX_ROW, type BorderSpec, type Rect, type RStyle, type VCell } from "../types";
 import type { GridView } from "./grid-view";
 
@@ -51,8 +52,9 @@ interface Pane {
 
 export function fontOf(st: RStyle | undefined, zoom: number): string {
   const px = (st?.sz ?? 12) * FONT_SCALE * zoom;
-  const family = st?.fn && st.fn !== "Inter" ? `"${st.fn}", Inter, system-ui, sans-serif` : "Inter, system-ui, sans-serif";
-  return `${st?.i ? "italic " : ""}${st?.b ? "600 " : ""}${px}px ${family}`;
+  const font = `${st?.i ? "italic " : ""}${st?.b ? "600 " : ""}${px}px ${stack(st?.fn ?? DEFAULT_SHEET_FONT)}`;
+  ensureFont(font);
+  return font;
 }
 
 export function wrapLines(ctx: CanvasRenderingContext2D, text: string, width: number): string[] {

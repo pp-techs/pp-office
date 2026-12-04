@@ -3,6 +3,7 @@
 // crates/text/src/yjs.rs reads.
 
 import { t } from "../i18n";
+import { stack } from "../fonts";
 import { Extension, Mark, Node, mergeAttributes, type Attribute, type Editor } from "@tiptap/core";
 import { Table, TableCell, TableHeader } from "@tiptap/extension-table";
 import { FontFamily } from "@tiptap/extension-text-style";
@@ -59,7 +60,6 @@ export const INDENT_STEP = 36;
  * Word and Google Docs; CSS counts in the font size. */
 export const LINE_FACTOR = 1.15;
 
-export const FONTS = ["Arial", "Times New Roman", "Calibri", "Cambria", "Georgia", "Verdana", "Tahoma", "Roboto", "Courier New", "Comic Sans MS"];
 export const SIZES = [8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48, 60, 72, 96];
 export const LINE_HEIGHTS: { label: string; value: number }[] = [
   { label: t("Đơn"), value: 1 },
@@ -239,7 +239,6 @@ export const PageBreak = Node.create({
   },
 });
 
-const SERIF = /times|serif|cambria|georgia|garamond|book|roman|minion|palatino|mincho|song|ming/i;
 
 /** The first family of a CSS list, unquoted: what the document keeps. */
 export function firstFamily(css: string): string | null {
@@ -247,8 +246,13 @@ export function firstFamily(css: string): string | null {
   return first || null;
 }
 
-/** Fonts by name; one this computer lacks falls back to its kind (serif or not)
- * rather than the browser's default. The document keeps only the name. */
+const weight = (v: string | null | undefined) => {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 100 && n <= 900 && n !== 400 ? n : null;
+};
+
+/** Fonts by name, and the weight within a family. The document keeps only
+ * the name; `stack` says what draws it. */
 export const DocFontFamily = FontFamily.extend({
   addGlobalAttributes() {
     return [
@@ -258,11 +262,14 @@ export const DocFontFamily = FontFamily.extend({
           fontFamily: {
             default: null,
             parseHTML: (el) => (el.style.fontFamily ? firstFamily(el.style.fontFamily) : null),
-            renderHTML: (a) => {
-              const f = typeof a.fontFamily === "string" ? a.fontFamily.replace(/["';{}<>]/g, "") : "";
-              if (!f) return {};
-              return { style: `font-family: "${f}", ${SERIF.test(f) ? '"Times New Roman", serif' : "Arial, sans-serif"}` };
-            },
+            renderHTML: (a) => (typeof a.fontFamily === "string" && a.fontFamily ? { style: `font-family: ${stack(a.fontFamily)}` } : {}),
+          },
+          // Written as a data attribute and styled by CSS: an inline
+          // `font-weight: 500` would paste back as bold.
+          fontWeight: {
+            default: null,
+            parseHTML: (el) => weight(el.getAttribute("data-weight")),
+            renderHTML: (a) => (weight(String(a.fontWeight)) ? { "data-weight": String(a.fontWeight) } : {}),
           },
         },
       },

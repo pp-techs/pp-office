@@ -4,7 +4,7 @@ import { caps } from "../caps";
 import { EditorContent, useEditor, useEditorState, type Editor as Tiptap } from "@tiptap/react";
 import { useReportName } from "../embed";
 import { SaveState } from "./save-state";
-import { FileText, History, LoaderCircle, Lock, MessageSquare } from "lucide-react";
+import { FileText, History, LoaderCircle, Lock, MessageSquareText } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, apiFetch, apiUrl, credentials } from "../sync";
 import { allowed, COMMANDS, pressed, type Access } from "../text/commands";
@@ -468,11 +468,11 @@ function Writer({
           </div>
           {!session.frozen && (
             <>
-              <Button variant="outline" className={`btn${panel === "comments" ? " on" : ""}`} aria-pressed={panel === "comments"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
-                <MessageSquare size={15} />{" "}{t("Nhận xét")}
+              <Button variant="ghost" size="icon" className={`btn side-icon${panel === "history" ? " on" : ""}`} title={t("Lịch sử")} aria-label={t("Lịch sử")} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
+                <History size={20} />
               </Button>
-              <Button variant="outline" className={`btn${panel === "history" ? " on" : ""}`} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
-                <History size={15} />{" "}{t("Lịch sử")}
+              <Button variant="ghost" size="icon" className={`btn side-icon${panel === "comments" ? " on" : ""}`} title={t("Nhận xét")} aria-label={t("Nhận xét")} aria-pressed={panel === "comments"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
+                <MessageSquareText size={20} />
               </Button>
             </>
           )}

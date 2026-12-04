@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 
 use crate::ops::*;
 use crate::transform::Shift;
+use crate::view::DEFAULT_FONT;
 
 const MAGIC: &[u8; 4] = b"PPO1";
 
@@ -165,8 +166,12 @@ fn invalid<T>(msg: impl Into<String>) -> Result<T, OpError> {
 impl Doc {
     pub fn new(name: &str) -> Result<Doc, String> {
         let name: &'static str = Box::leak(name.to_string().into_boxed_str());
-        let um = UserModel::new_empty(name, "en", "UTC", "en")?;
-        Ok(Doc { um, extras: Extras::default() })
+        let mut model = Model::new_empty(name, "en", "UTC", "en")?;
+        // Google Sheets' default, where the engine's is Inter.
+        for font in &mut model.workbook.styles.fonts {
+            font.name = DEFAULT_FONT.to_string();
+        }
+        Ok(Doc { um: UserModel::from_model(model), extras: Extras::default() })
     }
 
     #[cfg(feature = "xlsx")]

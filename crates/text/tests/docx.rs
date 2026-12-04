@@ -483,3 +483,15 @@ fn comment_threads_go_out_and_come_back() {
         .collect();
     assert_eq!(marked, vec![("100".to_string(), back[0].id.clone()), ("thứ hai".to_string(), back[1].id.clone())]);
 }
+
+#[test]
+fn a_weight_survives_docx_in_the_face_name() {
+    let run = |family: &str, weight| Inline::Text(family.into(), Marks { font_family: Some(family.into()), font_weight: weight, ..Marks::default() });
+    // `Arial Black` is a font of its own, not a weight of Arial.
+    let blocks = vec![Block::paragraph(vec![run("Roboto", Some(300)), run("Open Sans", Some(600)), run("Arial Black", None)])];
+    let (bytes, _) = docx::export("f", &blocks, &PageSetup::default(), &images).unwrap();
+    let (back, _, _) = docx::import(&bytes, &mut store()).unwrap();
+    assert_eq!(back, blocks);
+    // And through the shared document.
+    assert_eq!(TextDoc::from_blocks(blocks.clone()).blocks(), blocks);
+}

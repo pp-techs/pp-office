@@ -5,6 +5,17 @@
 //! written into the Yjs document must satisfy that schema, or the editor drops
 //! it: [`normalize`] makes a tree valid before it is written.
 
+/// Families that come in more than normal and bold, as the web client's
+/// catalog (`web/src/fonts-catalog.ts`) has them. Word has no weights: such
+/// text is written with the face's own name, `Roboto Medium`.
+pub const WEIGHTED_FONTS: &[&str] = &[
+    "Be Vietnam Pro", "Barlow", "Comfortaa", "Dancing Script", "EB Garamond", "Fira Sans", "IBM Plex Mono", "IBM Plex Sans", "Inconsolata", "Inter",
+    "Josefin Sans", "Lora", "Merriweather", "Montserrat", "Mulish", "Noto Sans", "Noto Serif", "Nunito", "Open Sans", "Oswald", "Playfair Display",
+    "Quicksand", "Raleway", "Roboto", "Roboto Mono", "Source Sans 3", "Source Serif 4", "Work Sans",
+];
+
+pub const WEIGHT_NAMES: &[(u32, &str)] = &[(300, "Light"), (500, "Medium"), (600, "SemiBold"), (800, "ExtraBold")];
+
 /// Inline formatting of a run of text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Marks {
@@ -22,6 +33,8 @@ pub struct Marks {
     pub comment: Option<String>,
     /// A font family name, as CSS writes it (`Arial`).
     pub font_family: Option<String>,
+    /// A weight within the family (300, 500), when neither normal nor bold.
+    pub font_weight: Option<u32>,
     /// A font size in points.
     pub font_size: Option<u32>,
     pub superscript: bool,

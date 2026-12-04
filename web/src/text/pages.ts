@@ -11,6 +11,7 @@
 // are (`measureSheets`) and which page a position is on (`pageNumberAt`).
 
 import { Extension } from "@tiptap/core";
+import { fontsLoaded } from "../fonts";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
@@ -273,6 +274,11 @@ export const Pages = Extension.create({
           });
           resize.observe(view.dom);
           view.dom.addEventListener("load", schedule, true);
+          // A web font may move lines without changing the height observed.
+          const unwatch = fontsLoaded(() => {
+            streak = 0;
+            schedule();
+          });
           schedule();
           return {
             update(v, prev) {
@@ -283,6 +289,7 @@ export const Pages = Extension.create({
               cancelAnimationFrame(frame);
               resize.disconnect();
               view.dom.removeEventListener("load", schedule, true);
+              unwatch();
             },
           };
         },

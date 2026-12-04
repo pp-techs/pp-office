@@ -10,7 +10,7 @@ use zip::write::SimpleFileOptions;
 
 use crate::docx_comments;
 use crate::edit::Thread;
-use crate::model::{hex_color, normalize, Block, Cell, Inline, Item, Layout, ListKind, Marks, PageSetup, TableLook};
+use crate::model::{hex_color, normalize, Block, Cell, Inline, Item, Layout, ListKind, Marks, PageSetup, TableLook, WEIGHTED_FONTS, WEIGHT_NAMES};
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -209,7 +209,13 @@ impl<'a> Writer<'a> {
         }
         let font = if m.code { Some("Consolas") } else { m.font_family.as_deref() };
         if let Some(f) = font {
-            let f = esc(f.trim_matches(['"', '\'']));
+            let mut f = f.trim_matches(['"', '\'']).to_string();
+            if !m.bold && WEIGHTED_FONTS.contains(&f.as_str()) {
+                if let Some((_, face)) = WEIGHT_NAMES.iter().find(|(w, _)| Some(*w) == m.font_weight) {
+                    f = format!("{f} {face}");
+                }
+            }
+            let f = esc(&f);
             p.push_str(&format!("<w:rFonts w:ascii=\"{f}\" w:hAnsi=\"{f}\" w:eastAsia=\"{f}\" w:cs=\"{f}\"/>"));
         }
         if m.bold {
@@ -769,6 +775,15 @@ struct StyleInfo {
     color: Option<String>,
 }
 
+/// `Roboto Medium` as its family and weight, for the families we know to have
+/// weights; `Arial Black` and the like stay names of their own.
+fn weighted_face(name: &str) -> Option<(&'static str, u32)> {
+    WEIGHT_NAMES.iter().find_map(|(weight, face)| {
+        let family = name.strip_suffix(face)?.strip_suffix(' ')?;
+        WEIGHTED_FONTS.iter().find(|f| **f == family).map(|f| (*f, *weight))
+    })
+}
+
 /// The theme's body and heading fonts, which `asciiTheme` points at.
 #[derive(Default)]
 struct ThemeFonts {
@@ -1031,6 +1046,9 @@ impl<'a> Reader<'a> {
         if let Some(f) = self.theme.font(rpr) {
             if MONOSPACE.contains(&f.to_ascii_lowercase().as_str()) {
                 m.code = true;
+            } else if let Some((family, weight)) = weighted_face(&f) {
+                m.font_family = Some(family.to_string());
+                m.font_weight = Some(weight);
             } else {
                 m.font_family = Some(f);
             }

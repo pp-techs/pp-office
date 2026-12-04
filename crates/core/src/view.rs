@@ -11,7 +11,9 @@ use crate::ops::{Rect, SheetId, MAX_COL, MAX_ROW};
 
 pub const DEFAULT_COL_WIDTH: f64 = 90.0;
 pub const DEFAULT_ROW_HEIGHT: f64 = 25.0;
-pub const DEFAULT_FONT: &str = "Inter";
+/// What the web client draws a cell without a font in; new workbooks start in
+/// it, older ones name `Inter` and stay so.
+pub const DEFAULT_FONT: &str = "Arial";
 pub const DEFAULT_FONT_SIZE: i32 = 12;
 
 impl Doc {

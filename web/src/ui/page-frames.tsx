@@ -260,7 +260,7 @@ export function PageFrames({
           </div>
         );
       })}
-      {print && <style>{`@page{font:9pt Arial,Helvetica,sans-serif;white-space:pre-wrap;${print}}`}</style>}
+      {print && <style>{`@page{font:9pt Arial,Helvetica,Arimo,sans-serif;white-space:pre-wrap;${print}}`}</style>}
     </div>
   );
 }

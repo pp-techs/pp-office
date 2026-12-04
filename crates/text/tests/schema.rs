@@ -36,6 +36,7 @@ fn everything() -> Vec<Block> {
         comment: Some("c1".into()),
         font_family: Some("Arial".into()),
         font_size: Some(14),
+        font_weight: Some(300),
         superscript: true,
         subscript: true,
     };

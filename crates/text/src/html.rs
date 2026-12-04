@@ -51,6 +51,9 @@ fn run(text: &str, m: &Marks) -> String {
     if let Some(f) = &m.font_family {
         style.push_str(&format!("font-family:{};", esc(&f.replace(';', ""))));
     }
+    if let (Some(w), false) = (m.font_weight, m.bold) {
+        style.push_str(&format!("font-weight:{w};"));
+    }
     if let Some(pt) = m.font_size {
         style.push_str(&format!("font-size:{pt}pt;"));
     }

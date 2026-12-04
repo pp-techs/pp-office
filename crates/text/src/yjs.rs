@@ -82,6 +82,17 @@ fn field(v: &Any, key: &str) -> Option<String> {
     }
 }
 
+/// `textStyle.fontWeight`: a number from the editor, or its digits.
+fn weight(value: &Any) -> Option<u32> {
+    let Any::Map(m) = value else { return None };
+    let n = match m.get("fontWeight")? {
+        Any::Number(n) => n.as_f64()?,
+        Any::String(s) => s.parse().ok()?,
+        _ => return None,
+    };
+    (n >= 100.0 && n <= 900.0 && n != 400.0).then_some(n as u32)
+}
+
 /// A CSS font size (`14pt`, `14px`, `14`) in whole points.
 fn points(s: &str) -> Option<u32> {
     let s = s.trim();
@@ -116,6 +127,7 @@ fn marks_of(attrs: Option<&Attrs>) -> Marks {
                 m.color = field(value, "color");
                 m.font_family = field(value, "fontFamily");
                 m.font_size = field(value, "fontSize").and_then(|s| points(&s));
+                m.font_weight = weight(value);
             }
             "superscript" => m.superscript = true,
             "subscript" => m.subscript = true,
@@ -320,6 +332,9 @@ pub fn attrs_of(m: &Marks) -> Attrs {
     }
     if let Some(f) = &m.font_family {
         style.push(("fontFamily", s(f)));
+    }
+    if let Some(w) = m.font_weight {
+        style.push(("fontWeight", Any::Number(f64::from(w).into())));
     }
     if let Some(pt) = m.font_size {
         style.push(("fontSize", s(&format!("{pt}pt"))));

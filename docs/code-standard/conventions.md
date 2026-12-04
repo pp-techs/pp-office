@@ -44,6 +44,7 @@ Keep patches minimal and list every one in `vendor/README.md`.
 - The tree is **not** `rustfmt`-formatted: do not run `cargo fmt` over it inside a feature change. Match the surrounding style.
 - Web strings: write Vietnamese inside `t("…")` (`web/src/i18n`), with `{}` for each value, and add the English to `en.ts`; `bun run test` fails when one is missing. New colours go through the variables in `styles.css`, with a dark value.
 - UI outside the sheet and the page uses shadcn components (`web/src/components/ui`, Base UI, `tw:` prefix); style them by variant there, not with CSS in `styles.css`. Add one with `bunx shadcn add`.
+- Fonts are self-hosted from `@fontsource` packages: the list is in `web/scripts/fonts.ts` (`bun run fonts` writes `fonts.css`, `fonts-catalog.ts` and the licences); a family with more than normal and bold also goes in `WEIGHTED_FONTS` (`crates/text/src/model.rs`). Documents keep only a family's name; `stack()` (`web/src/fonts.ts`) says what draws it.
 - TypeScript file names are kebab-case (`text-editor.tsx`); the names inside them keep their usual case.
 - TypeScript is `strict`; `bun run build` type-checks.
 - Styles: new markup may use Tailwind utilities with the `tw:` prefix and the app's tokens (`tw:bg-surface`, `tw:text-muted`); existing rules stay in `styles.css` until their component is reworked. Preflight is off (`web/src/tailwind.css`).

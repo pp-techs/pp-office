@@ -2,6 +2,7 @@
 // and one text box that is both the keyboard's target and the cell editor.
 
 import { t } from "../i18n";
+import { fontsLoaded } from "../fonts";
 import { fits, type FilterValue, type ValidationValue } from "../extras";
 import type { Session, Shift } from "../sync";
 import { cellName, colName, inRect, MAX_COL, MAX_ROW, parseRect, rectName, rectOf, type Layout, type Op, type Rect } from "../types";
@@ -180,6 +181,8 @@ export class GridView {
     this.cleanup.push(session.on("peers", () => this.invalidate()));
     this.cleanup.push(session.on("reloaded", () => this.onChange()));
     void document.fonts?.ready.then(() => this.invalidate());
+    // A web font arrives after the first drawing.
+    this.cleanup.push(fontsLoaded(() => this.invalidate()));
 
     this.resize();
     this.announce();

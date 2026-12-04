@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { DEFAULT_SHEET_FONT } from "../fonts";
 import { locale, t } from "../i18n";
 import { caps } from "../caps";
 import { useReportName } from "../embed";
@@ -240,7 +241,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
         ["font.strike", st.st ? "true" : "false"],
         ["font.color", st.fc ?? "#000000"],
         ["font.size", String(st.sz ?? 12)],
-        ["font.name", st.fn ?? "Inter"],
+        ["font.name", st.fn ?? DEFAULT_SHEET_FONT],
         ["fill.color", st.bg ?? ""],
         ["num_fmt", src.numFmt ?? "general"],
         ["alignment.horizontal", st.ha === "l" ? "left" : st.ha === "c" ? "center" : st.ha === "r" ? "right" : "general"],
@@ -376,8 +377,8 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
             {peers.length > 6 && <span className="avatar more">+{peers.length - 6}</span>}
           </div>
           {!session.frozen && (
-            <Button variant="outline" className={`btn${panel === "history" ? " on" : ""}`} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
-              <History size={15} />{" "}{t("Lịch sử")}
+            <Button variant="ghost" size="icon" className={`btn side-icon${panel === "history" ? " on" : ""}`} title={t("Lịch sử")} aria-label={t("Lịch sử")} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
+              <History size={20} />
             </Button>
           )}
         </div>

@@ -1,0 +1,36 @@
+// Written by scripts/fonts.ts.
+
+export type FontCategory = "sans" | "serif" | "mono" | "display" | "handwriting";
+
+export const CATALOG: { name: string; category: FontCategory; weights: number[] }[] = [
+  { name: "Be Vietnam Pro", category: "sans", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Barlow", category: "sans", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Comfortaa", category: "display", weights: [300, 400, 500, 600, 700] },
+  { name: "Dancing Script", category: "handwriting", weights: [400, 500, 600, 700] },
+  { name: "EB Garamond", category: "serif", weights: [400, 500, 600, 700, 800] },
+  { name: "Fira Sans", category: "sans", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "IBM Plex Mono", category: "mono", weights: [300, 400, 500, 600, 700] },
+  { name: "IBM Plex Sans", category: "sans", weights: [300, 400, 500, 600, 700] },
+  { name: "Inconsolata", category: "mono", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Inter", category: "sans", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Josefin Sans", category: "sans", weights: [300, 400, 500, 600, 700] },
+  { name: "Lobster", category: "display", weights: [400] },
+  { name: "Lora", category: "serif", weights: [400, 500, 600, 700] },
+  { name: "Merriweather", category: "serif", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Montserrat", category: "sans", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Mulish", category: "sans", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Noto Sans", category: "sans", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Noto Serif", category: "serif", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Nunito", category: "sans", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Open Sans", category: "sans", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Oswald", category: "sans", weights: [300, 400, 500, 600, 700] },
+  { name: "Pacifico", category: "handwriting", weights: [400] },
+  { name: "Playfair Display", category: "serif", weights: [400, 500, 600, 700, 800] },
+  { name: "Quicksand", category: "sans", weights: [300, 400, 500, 600, 700] },
+  { name: "Raleway", category: "sans", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Roboto", category: "sans", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Roboto Mono", category: "mono", weights: [300, 400, 500, 600, 700] },
+  { name: "Source Sans 3", category: "sans", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Source Serif 4", category: "serif", weights: [300, 400, 500, 600, 700, 800] },
+  { name: "Work Sans", category: "sans", weights: [300, 400, 500, 600, 700, 800] },
+];

@@ -130,12 +130,17 @@ export type MenuItem =
   | "sep"
   | {
       label: string;
+      /** CSS `font-family` and weight to write the label in. */
+      font?: string;
+      weight?: number;
       icon?: ReactNode;
       hint?: string;
       onClick?: () => void;
       disabled?: boolean;
       checked?: boolean;
       danger?: boolean;
+      /** With `onClick` too, a click on the row does that and closes the menu;
+       * hovering (or →) still opens these. */
       children?: MenuItem[];
       /** Free content instead of a row (a colour grid, for instance). */
       render?: (close: () => void) => ReactNode;
@@ -149,6 +154,7 @@ export function MenuItems({ items }: { items: MenuItem[] }) {
     held.current?.focus({ preventScroll: true });
     onClick?.();
   };
+  const closer = useRef<HTMLDivElement>(null);
   const hasIcons = items.some((i) => i !== "sep" && (i.icon || i.checked !== undefined));
   return (
     <>
@@ -158,14 +164,24 @@ export function MenuItems({ items }: { items: MenuItem[] }) {
         const body = (
           <>
             {hasIcons && <span className="menu-icon">{item.checked ? <Check size={15} /> : item.icon}</span>}
-            <span className="menu-label">{item.label}</span>
+            <span className="menu-label" style={item.font ? { fontFamily: item.font, fontWeight: item.weight } : undefined}>{item.label}</span>
             {item.hint && <span className="menu-hint">{item.hint}</span>}
           </>
         );
         if (item.children || item.render)
           return (
             <DropdownMenuSub key={i}>
-              <DropdownMenuSubTrigger className="menu-item" disabled={item.disabled}>
+              <DropdownMenuSubTrigger
+                className="menu-item"
+                disabled={item.disabled}
+                onClick={(e) => {
+                  // A finger cannot hover: its tap has to open the submenu.
+                  if (!item.onClick || (e.nativeEvent as PointerEvent).pointerType === "touch") return;
+                  e.preventBaseUIHandler();
+                  pick(item.onClick);
+                  closer.current?.click();
+                }}
+              >
                 {body}
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="menu">{item.children ? <MenuItems items={item.children} /> : <CustomItem render={item.render!} />}</DropdownMenuSubContent>
@@ -177,6 +193,7 @@ export function MenuItems({ items }: { items: MenuItem[] }) {
           </DropdownMenuItem>
         );
       })}
+      {items.some((i) => i !== "sep" && i.children && i.onClick) && <DropdownMenuItem ref={closer} className="tw:hidden" aria-hidden />}
     </>
   );
 }

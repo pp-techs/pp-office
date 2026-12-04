@@ -1,4 +1,6 @@
 import { t } from "../i18n";
+import { DEFAULT_SHEET_FONT } from "../fonts";
+import { FontPicker } from "./font-picker";
 import {
   AlignCenter,
   AlignLeft,
@@ -36,7 +38,6 @@ import * as cmd from "../commands";
 import { Btn, ColorGrid, Drop, keepFocus, ToolGroup, Toolbar as Bar, type MenuItem } from "./kit";
 import type { EditorCtx } from "./editor";
 
-export const FONTS = ["Inter", "Arial", "Helvetica", "Times New Roman", "Georgia", "Courier New", "Roboto Mono", "Verdana", "Tahoma", "Trebuchet MS"];
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
 export const ZOOMS = [50, 75, 90, 100, 125, 150, 200];
 export const FUNCTIONS = ["SUM", "AVERAGE", "COUNT", "MAX", "MIN"];
@@ -115,7 +116,7 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
   const st = cell.style ?? {};
   const ro = !session.canWrite;
   const size = st.sz ?? 12;
-  const font = st.fn ?? "Inter";
+  const font = st.fn ?? DEFAULT_SHEET_FONT;
   const hasMerge = cmd.selectionHasMerge(ctx);
   const filter = cmd.filterOf(ctx);
   const hAlign = st.ha ?? "";
@@ -164,17 +165,7 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
         />
       </ToolGroup>
       <ToolGroup rank={2}>
-        <Drop
-          className="wide font"
-          title={t("Phông chữ")}
-          disabled={ro}
-          label={
-            <>
-              <span className="tb-ellipsis">{font}</span> <ChevronDown size={12} />
-            </>
-          }
-          items={FONTS.map((f) => ({ label: f, checked: f === font, onClick: () => cmd.setStyle(ctx, "font.name", f) }))}
-        />
+        <FontPicker current={font} disabled={ro} onPick={(f) => cmd.setStyle(ctx, "font.name", f)} />
       </ToolGroup>
       <ToolGroup rank={2}>
         <Btn icon={<Minus size={14} />} title={t("Giảm cỡ chữ")} onClick={() => cmd.setStyle(ctx, "font.size", String(Math.max(6, size - 1)))} disabled={ro} />
