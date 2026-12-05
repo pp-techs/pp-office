@@ -41,7 +41,7 @@ export function PageSetupDialog({ setup, onSave, onClose }: { setup: PageSetup; 
   const save = () => {
     if (!fits) return;
     onClose();
-    onSave({ width: w!, height: h!, top: values.top!, right: values.right!, bottom: values.bottom!, left: values.left!, color });
+    onSave({ width: w!, height: h!, top: values.top!, right: values.right!, bottom: values.bottom!, left: values.left!, color, firstPage: setup.firstPage, evenPages: setup.evenPages });
   };
   const enter = (e: React.KeyboardEvent) => e.key === "Enter" && (e.preventDefault(), save());
   const margin = (key: keyof typeof margins, label: string) => (

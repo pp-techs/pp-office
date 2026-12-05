@@ -8,6 +8,7 @@ license.workspace = true
 ironcalc_base.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+regex-lite = "0.1"
 thiserror.workspace = true
 # Reading and writing what the xlsx library leaves out.
 zip = { version = "9.0.5", features = ["deflate"], default-features = false, optional = true }

@@ -35,6 +35,12 @@ pub const PAGE: &str = "page";
 /// editor (`web/src/text/headers.ts`) edits them like the body.
 pub const HEADER: &str = "header";
 pub const FOOTER: &str = "footer";
+/// Those of a first page that differs (`firstPage` in the page map).
+pub const FIRST_HEADER: &str = "firstHeader";
+pub const FIRST_FOOTER: &str = "firstFooter";
+/// Those of even pages that differ (`evenPages` in the page map).
+pub const EVEN_HEADER: &str = "evenHeader";
+pub const EVEN_FOOTER: &str = "evenFooter";
 
 /// The largest update accepted in one piece. Images are stored outside the
 /// document, so ordinary edits are far below this.
@@ -145,6 +151,12 @@ impl TextDoc {
     pub fn page(&self) -> model::PageSetup {
         let mut setup = self.paper();
         (setup.header, setup.footer) = (self.part(HEADER), self.part(FOOTER));
+        if setup.first_page {
+            (setup.first_header, setup.first_footer) = (self.part(FIRST_HEADER), self.part(FIRST_FOOTER));
+        }
+        if setup.even_pages {
+            (setup.even_header, setup.even_footer) = (self.part(EVEN_HEADER), self.part(EVEN_FOOTER));
+        }
         setup
     }
 
@@ -166,6 +178,8 @@ impl TextDoc {
         if setup.width < 50.0 || setup.height < 50.0 {
             return model::PageSetup::default();
         }
+        setup.first_page = matches!(map.get(&txn, "firstPage"), Some(Out::Any(Any::Bool(true))));
+        setup.even_pages = matches!(map.get(&txn, "evenPages"), Some(Out::Any(Any::Bool(true))));
         setup.color = match map.get(&txn, "color") {
             Some(Out::Any(Any::String(s))) => model::hex_color(&s).filter(|c| c != "#ffffff"),
             _ => None,
@@ -184,8 +198,14 @@ impl TextDoc {
         if let Some(c) = &setup.color {
             map.insert(&mut txn, "color", Any::String(c.as_str().into()));
         }
+        if setup.first_page {
+            map.insert(&mut txn, "firstPage", Any::Bool(true));
+        }
+        if setup.even_pages {
+            map.insert(&mut txn, "evenPages", Any::Bool(true));
+        }
         drop(txn);
-        for (name, blocks) in [(HEADER, &setup.header), (FOOTER, &setup.footer)] {
+        for (name, blocks) in [(HEADER, &setup.header), (FOOTER, &setup.footer), (FIRST_HEADER, &setup.first_header), (FIRST_FOOTER, &setup.first_footer), (EVEN_HEADER, &setup.even_header), (EVEN_FOOTER, &setup.even_footer)] {
             let fragment = self.doc.get_or_insert_xml_fragment(name);
             let mut txn = self.doc.transact_mut();
             let len = fragment.len(&txn);

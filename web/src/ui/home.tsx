@@ -75,7 +75,7 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
             <Plus size={16} />{" "}{t("Bảng tính mới")}
           </Button>
           <Button variant="outline" className="btn" onClick={() => importFile(onOpen, setError)}>
-            <Upload size={16} />{" "}{t("Nhập tệp .xlsx hoặc .docx")}
+            <Upload size={16} />{" "}{t("Nhập tệp .xlsx, .docx hoặc .csv")}
           </Button>
         </div>
         {error && (
@@ -88,7 +88,7 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
             <LoaderCircle size={16} className="spin" />{" "}{t("Đang tải…")}
           </p>
         )}
-        {docs && shown.length === 0 && <p className="muted">{docs.length === 0 ? t("Chưa có gì ở đây. Tạo tài liệu hoặc bảng tính mới, hoặc nhập tệp .xlsx hay .docx để bắt đầu.") : t("Không có mục nào khớp.")}</p>}
+        {docs && shown.length === 0 && <p className="muted">{docs.length === 0 ? t("Chưa có gì ở đây. Tạo tài liệu hoặc bảng tính mới, hoặc nhập tệp .xlsx, .docx hay .csv để bắt đầu.") : t("Không có mục nào khớp.")}</p>}
         {shown.length > 0 && (
           <table className="home-list">
             <thead>

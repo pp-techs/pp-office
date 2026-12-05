@@ -142,3 +142,25 @@ fn one_replica_alone() {
         run(seed, 1, 120);
     }
 }
+
+#[test]
+fn seeds_that_once_differed() {
+    // Formulas and merges under merged cells, met when taking edits back.
+    for seed in [67, 436, 963, 1251, 2650] {
+        run(seed, 3, 160);
+    }
+}
+
+/// A rebased undo can write a cell outside the rectangles it clears; taking it
+/// out again has to bring that cell back too.
+#[test]
+fn a_restore_is_taken_back_whole() {
+    let mut doc = Doc::new("t").unwrap();
+    let ops = |v: serde_json::Value| -> Vec<Op> { serde_json::from_value(v).unwrap() };
+    let sheet = doc.sheet_ids()[0];
+    doc.apply(&ops(serde_json::json!([{"t": "style", "sheet": sheet, "rect": {"r1": 6, "c1": 5, "r2": 6, "c2": 5}, "path": "fill.color", "value": "#00FF00"}]))).unwrap();
+    let before = doc.dump();
+    let receipt = doc.apply(&ops(serde_json::json!([{"t": "restore", "sheet": sheet, "rects": [{"r1": 6, "c1": 3, "r2": 6, "c2": 4}], "cells": [{"r": 6, "c": 5}]}]))).unwrap();
+    doc.revert(receipt);
+    assert_eq!(doc.dump(), before);
+}

@@ -382,7 +382,14 @@ impl Doc {
             let model = self.um.model_mut();
             // Setting a formula may pick a number format; the cell keeps its own.
             let style = model.workbook.worksheet(idx).ok().and_then(|ws| ws.cell(*r, *c).map(|_| ws.get_style(*r, *c)));
-            if model.set_user_input(idx, *r, *c, text.clone()).is_ok() {
+            // A cell under a merge takes no input, but its formula must come
+            // back too: the merges step aside while it is written.
+            let Ok(merges) = model.workbook.worksheet_mut(idx).map(|ws| std::mem::take(&mut ws.merged_cells)) else { continue };
+            let written = model.set_user_input(idx, *r, *c, text.clone()).is_ok();
+            if let Ok(ws) = model.workbook.worksheet_mut(idx) {
+                ws.merged_cells = merges;
+            }
+            if written {
                 if let Ok(ws) = model.workbook.worksheet_mut(idx) {
                     let _ = ws.set_cell_style(*r, *c, style.unwrap_or(0));
                 }
@@ -476,7 +483,13 @@ impl Doc {
             Op::Cells { sheet, cells } => Some(cells_of(*sheet, cells.iter().map(|w| Rect::cell(w.r, w.c)).collect())),
             Op::Restore { sheet, rects, merges, col_styles, row_styles, .. } => {
                 let model = self.model();
-                let mut before = self.capture(*sheet, idx, rects, merges.is_some());
+                // A rebase can leave a written cell outside the cleared rectangles.
+                let mut touched = rects.clone();
+                if let Op::Restore { cells, .. } = op {
+                    let outside = cells.iter().filter(|w| !rects.iter().any(|a| (a.r1..=a.r2).contains(&w.r) && (a.c1..=a.c2).contains(&w.c)));
+                    touched.extend(outside.map(|w| Rect::cell(w.r, w.c)));
+                }
+                let mut before = self.capture(*sheet, idx, &touched, merges.is_some());
                 if let Op::Restore { col_styles: cs, row_styles: rs, .. } = &mut before {
                     *cs = col_styles.iter().map(|(c, _)| (*c, model.get_column_style(idx, *c).ok().flatten())).collect();
                     *rs = row_styles.iter().map(|(r, _)| (*r, model.get_row_style(idx, *r).ok().flatten())).collect();
@@ -597,6 +610,8 @@ impl Doc {
             }
             Op::InsertRows { at, n, .. } => self.um.insert_rows(idx, *at, *n)?,
             Op::DeleteRows { at, n, .. } => self.um.delete_rows(idx, *at, *n)?,
+            Op::MoveRows { at, n, to, .. } => self.um.move_rows_exact(idx, *at, *n, move_delta(*at, *n, *to))?,
+            Op::MoveCols { at, n, to, .. } => self.um.move_columns_exact(idx, *at, *n, move_delta(*at, *n, *to))?,
             Op::InsertCols { at, n, .. } => self.um.insert_columns(idx, *at, *n)?,
             Op::DeleteCols { at, n, .. } => self.um.delete_columns(idx, *at, *n)?,
             Op::RowHeight { from, to, height, .. } => self.um.set_rows_height(idx, *from, *to, *height)?,
@@ -776,6 +791,13 @@ impl Doc {
                 }
                 span_ok(*at, *at + *n - 1, MAX_COL)
             }
+            Op::MoveRows { at, n, to, .. } | Op::MoveCols { at, n, to, .. } => {
+                let max = if matches!(op, Op::MoveRows { .. }) { MAX_ROW } else { MAX_COL };
+                if *n < 1 || (*to > *at && *to < *at + *n) {
+                    return invalid("rows or columns cannot move into themselves");
+                }
+                span_ok(*at, at.saturating_add(*n - 1), max).and(span_ok(*to, *to, max))
+            }
             Op::RowHeight { from, to, height, .. } => {
                 if !(*height >= 0.0 && *height <= 2000.0) {
                     return invalid("row height out of bounds");
@@ -832,6 +854,17 @@ impl Doc {
                 write_cell(model, idx, w, false)?;
             }
             if let Some(merges) = merges {
+                // An undo carried over other people's edits can name a merge
+                // that would now hide something of theirs: it stays apart.
+                let ws = model.workbook.worksheet(idx)?;
+                let hides = |r: &Rect| {
+                    (r.r1..=r.r2.min(r.r1.saturating_add(4096))).any(|row| {
+                        ws.sheet_data.cells_in_row_between(row, r.c1, r.c2).any(|(col, cell)| {
+                            (row, col) != (r.r1, r.c1) && !matches!(*cell, Cell::EmptyCell { .. })
+                        })
+                    })
+                };
+                let merges: Vec<&Rect> = merges.iter().filter(|r| !hides(r)).collect();
                 model.workbook.worksheet_mut(idx)?.merged_cells = merges
                     .iter()
                     .map(|r| MergedCell { row: r.r1, column: r.c1, width: r.width(), height: r.height() })
@@ -1072,6 +1105,7 @@ impl Doc {
             }
             Op::InsertRows { at, n, .. } => Plan::Ops(vec![Op::DeleteRows { sheet, at: *at, n: *n }]),
             Op::InsertCols { at, n, .. } => Plan::Ops(vec![Op::DeleteCols { sheet, at: *at, n: *n }]),
+            Op::MoveRows { .. } | Op::MoveCols { .. } => Plan::Ops(vec![op.reversed_move().expect("a move")]),
             Op::DeleteRows { at, n, .. } => {
                 let band = Rect { r1: *at, c1: 1, r2: *at + *n - 1, c2: dim.max_column.max(1) };
                 let mut ops = vec![Op::InsertRows { sheet, at: *at, n: *n }, self.capture(sheet, idx, &[band], true)];
@@ -1377,4 +1411,13 @@ fn write_cell(model: &mut Model, idx: u32, w: &CellWrite, keep: bool) -> Result<
         None => {}
     }
     Ok(())
+}
+
+/// How far a block moves to land before index `to`.
+fn move_delta(at: i32, n: i32, to: i32) -> i32 {
+    if to > at {
+        (to - at - n).max(0)
+    } else {
+        to - at
+    }
 }

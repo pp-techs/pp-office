@@ -157,6 +157,12 @@ pub async fn import(State(app): State<App>, headers: HeaderMap, Query(q): Q, bod
     if looks_like_docx(&given, &body) {
         return import_docx(app, &given, body).await;
     }
+    if let Some(name) = [".csv", ".tsv"].iter().find_map(|ext| {
+        let cut = given.len().checked_sub(ext.len())?;
+        given.get(cut..)?.eq_ignore_ascii_case(ext).then(|| given[..cut].trim().to_string())
+    }) {
+        return import_csv(app, name, body).await;
+    }
     let name = Some(given).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Imported spreadsheet".into());
     let name = name.trim_end_matches(".xlsx").to_string();
     let n = name.clone();
@@ -165,6 +171,17 @@ pub async fn import(State(app): State<App>, headers: HeaderMap, Query(q): Q, bod
         .await
         .map_err(|e| internal(e.to_string()))?
         .map_err(|e| bad(format!("cannot read this file as .xlsx: {e}")))?;
+    Ok(Json(documents::store_new(app.store(), &documents::new_id(), Kind::Sheet, &name, &doc.snapshot())?))
+}
+
+/// A spreadsheet from a `.csv` or `.tsv`.
+async fn import_csv(app: App, name: String, body: Bytes) -> ApiResult<Json<Value>> {
+    let name = if name.is_empty() { "Imported spreadsheet".to_string() } else { name };
+    let n = name.clone();
+    let doc = tokio::task::spawn_blocking(move || pp_office_core::Doc::from_csv(&n, &body))
+        .await
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(|e| bad(format!("cannot read this file as .csv: {e}")))?;
     Ok(Json(documents::store_new(app.store(), &documents::new_id(), Kind::Sheet, &name, &doc.snapshot())?))
 }
 

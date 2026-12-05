@@ -65,8 +65,6 @@ left! {
     UnreadImage => "images that could not be read",
     UnstoredImage => "images that could not be stored",
     PageCount => "total page counts (kept as text)",
-    FirstPageHeader => "first-page headers and footers (left out)",
-    EvenPageHeader => "even-page headers and footers (left out)",
 }
 
 /// What a conversion did not carry, by kind, with counts.
@@ -278,6 +276,7 @@ impl<'a> Writer<'a> {
                 Inline::Break => out.push_str("<w:r><w:br/></w:r>"),
                 // Word fills the field in on every page; the 1 is what shows before it does.
                 Inline::PageNumber => out.push_str("<w:fldSimple w:instr=\" PAGE \"><w:r><w:t>1</w:t></w:r></w:fldSimple>"),
+                Inline::PageCount => out.push_str("<w:fldSimple w:instr=\" NUMPAGES \"><w:r><w:t>1</w:t></w:r></w:fldSimple>"),
                 Inline::Text(t, m) => {
                     let mut runs = Self::text_run(&Self::run_props(m), t);
                     if let Some(thread) = &m.comment {
@@ -594,8 +593,12 @@ pub fn export_with_comments(title: &str, blocks: &[Block], setup: &PageSetup, th
     let mut w = Writer { body: String::new(), rels: vec![], media: vec![], nums: vec![], image, report: Report::default(), next_pic: 0, text_width, toc: crate::model::headings(blocks) };
     // The header and footer are parts of their own, with their own links.
     let mut parts = vec![];
-    for (kind, tag, blocks) in [("header", "hdr", &setup.header), ("footer", "ftr", &setup.footer)] {
-        if blocks.is_empty() {
+    let every = [("header", "hdr", "default", 1, "rId4", &setup.header), ("footer", "ftr", "default", 1, "rId5", &setup.footer)];
+    // An empty part of a first page is simply not referred to, and shows blank.
+    let first = [("header", "hdr", "first", 2, "rId8", &setup.first_header), ("footer", "ftr", "first", 2, "rId9", &setup.first_footer)];
+    let even = [("header", "hdr", "even", 3, "rId10", &setup.even_header), ("footer", "ftr", "even", 3, "rId11", &setup.even_footer)];
+    for (kind, tag, shown_on, number, id, blocks) in every.into_iter().chain(first).chain(even) {
+        if blocks.is_empty() || (shown_on == "first" && !setup.first_page) || (shown_on == "even" && !setup.even_pages) {
             continue;
         }
         for b in blocks {
@@ -603,7 +606,7 @@ pub fn export_with_comments(title: &str, blocks: &[Block], setup: &PageSetup, th
         }
         let body = docx_comments::write(std::mem::take(&mut w.body), &[]).body;
         let rels = std::mem::take(&mut w.rels);
-        parts.push((kind, format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{tag} xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{WP}" xmlns:a="{A}" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">{body}</w:{tag}>"#), part_rels(&rels)));
+        parts.push((Part { kind, shown_on, number, id }, format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{tag} xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{WP}" xmlns:a="{A}" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">{body}</w:{tag}>"#), part_rels(&rels)));
     }
     for b in blocks {
         w.block(b, 0, 0);
@@ -614,10 +617,11 @@ pub fn export_with_comments(title: &str, blocks: &[Block], setup: &PageSetup, th
         w.report.add(Left::LostComment);
     }
     let tw = |mm: f64| (mm * TWIPS_PER_MM).round() as i64;
-    let references: String = parts.iter().map(|(kind, _, _)| format!("<w:{kind}Reference w:type=\"default\" r:id=\"{}\"/>", part_id(kind))).collect();
+    let references: String = parts.iter().map(|(p, _, _)| format!("<w:{}Reference w:type=\"{}\" r:id=\"{}\"/>", p.kind, p.shown_on, p.id)).collect();
+    let title_page = if setup.first_page { "<w:titlePg/>" } else { "" };
     let orient = if setup.width > setup.height { " w:orient=\"landscape\"" } else { "" };
     let sect = format!(
-        "<w:sectPr>{references}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr>",
+        "<w:sectPr>{references}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/>{title_page}</w:sectPr>",
         tw(setup.width),
         tw(setup.height),
         tw(setup.top),
@@ -631,12 +635,12 @@ pub fn export_with_comments(title: &str, blocks: &[Block], setup: &PageSetup, th
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}" xmlns:wp="{WP}" xmlns:a="{A}" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">{background}<w:body>{}{sect}</w:body></w:document>"#,
         w.body
     );
-    let settings = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="{W}">{}</w:settings>"#, if setup.color.is_some() { "<w:displayBackgroundShape/>" } else { "" });
+    let settings = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="{W}">{}</w:settings>"#, format!("{}{}", if setup.color.is_some() { "<w:displayBackgroundShape/>" } else { "" }, if setup.even_pages { "<w:evenAndOddHeaders/>" } else { "" }));
     let mut rels = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>"#
     );
-    for (kind, _, _) in &parts {
-        rels.push_str(&format!("<Relationship Id=\"{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}\" Target=\"{kind}1.xml\"/>", part_id(kind)));
+    for (Part { kind, number, id, .. }, _, _) in &parts {
+        rels.push_str(&format!("<Relationship Id=\"{id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}\" Target=\"{kind}{number}.xml\"/>"));
     }
     rels.push_str(&relationships(&w.rels));
     if comments.files.is_some() {
@@ -647,7 +651,7 @@ pub fn export_with_comments(title: &str, blocks: &[Block], setup: &PageSetup, th
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{}</dc:title></cp:coreProperties>"#,
         esc(title)
     );
-    let overrides: String = parts.iter().map(|(kind, _, _)| format!("<Override PartName=\"/word/{kind}1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml\"/>")).collect();
+    let overrides: String = parts.iter().map(|(Part { kind, number, .. }, _, _)| format!("<Override PartName=\"/word/{kind}{number}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml\"/>")).collect();
     let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>"#.to_string() + &overrides + &comments.files.as_ref().map_or(String::new(), |_| format!("<Override PartName=\"/word/comments.xml\" ContentType=\"{}\"/><Override PartName=\"/word/commentsExtended.xml\" ContentType=\"{}\"/>", docx_comments::TYPE_COMMENTS, docx_comments::TYPE_EXTENDED)) + "</Types>";
     let package_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>"#;
 
@@ -669,10 +673,10 @@ pub fn export_with_comments(title: &str, blocks: &[Block], setup: &PageSetup, th
         put("word/comments.xml", list.as_bytes())?;
         put("word/commentsExtended.xml", extended.as_bytes())?;
     }
-    for (kind, xml, rels) in &parts {
-        put(&format!("word/{kind}1.xml"), xml.as_bytes())?;
+    for (Part { kind, number, .. }, xml, rels) in &parts {
+        put(&format!("word/{kind}{number}.xml"), xml.as_bytes())?;
         if let Some(rels) = rels {
-            put(&format!("word/_rels/{kind}1.xml.rels"), rels.as_bytes())?;
+            put(&format!("word/_rels/{kind}{number}.xml.rels"), rels.as_bytes())?;
         }
     }
     for (name, bytes) in &w.media {
@@ -682,9 +686,13 @@ pub fn export_with_comments(title: &str, blocks: &[Block], setup: &PageSetup, th
     Ok((bytes, w.report))
 }
 
-/// The document's relationship to its header or footer part.
-fn part_id(kind: &str) -> &'static str {
-    if kind == "header" { "rId4" } else { "rId5" }
+/// A header or footer part: `word/{kind}{number}.xml`.
+struct Part {
+    kind: &'static str,
+    /// `default` or `first`, as its reference says.
+    shown_on: &'static str,
+    number: u8,
+    id: &'static str,
 }
 
 fn relationships(rels: &[(String, String, String, bool)]) -> String {
@@ -1102,7 +1110,12 @@ impl<'a> Reader<'a> {
                 out.inlines.push(Inline::PageNumber);
                 true
             }
-            Some("NUMPAGES" | "SECTIONPAGES") => {
+            Some("NUMPAGES") => {
+                out.inlines.push(Inline::PageCount);
+                true
+            }
+            // The pages of one section only: there are no sections here.
+            Some("SECTIONPAGES") => {
                 self.report.add(Left::PageCount);
                 false
             }
@@ -1110,15 +1123,12 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The blocks of a section's default header or footer.
-    fn part(&mut self, sect: Node, kind: &str) -> Result<Vec<Block>, String> {
-        let first = child(sect, "titlePg").is_some_and(|t| !matches!(wattr(t, "val"), Some("0" | "false")));
+    /// The blocks of a section's header or footer for `shown_on`: `default` or `first`.
+    fn part(&mut self, sect: Node, kind: &str, shown_on: &str) -> Result<Vec<Block>, String> {
         let mut target = None;
         for r in sect.children().filter(|c| is_w(c, &format!("{kind}Reference"))) {
             match wattr(r, "type") {
-                Some("first") if first => self.report.add(Left::FirstPageHeader),
-                Some("even") => self.report.add(Left::EvenPageHeader),
-                Some("default") | None => target = r.attribute((R, "id")).and_then(|id| self.rels.get(id)).map(|(_, t)| t.clone()),
+                t if t.unwrap_or("default") == shown_on => target = r.attribute((R, "id")).and_then(|id| self.rels.get(id)).map(|(_, t)| t.clone()),
                 _ => {}
             }
         }
@@ -1529,6 +1539,12 @@ fn page_setup(sect: Node) -> Option<PageSetup> {
         color: None,
         header: vec![],
         footer: vec![],
+        first_page: false,
+        first_header: vec![],
+        first_footer: vec![],
+        even_pages: false,
+        even_header: vec![],
+        even_footer: vec![],
     };
     (setup.width > 50.0 && setup.height > 50.0).then_some(setup)
 }
@@ -1798,7 +1814,17 @@ pub fn import_with_comments(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Resu
     let threads = std::mem::take(&mut reader.comments).threads;
     // The last section's header and footer are the document's.
     if let Some(sect) = body.children().find(|n| is_w(n, "sectPr")) {
-        (page.header, page.footer) = (reader.part(sect, "header")?, reader.part(sect, "footer")?);
+        (page.header, page.footer) = (reader.part(sect, "header", "default")?, reader.part(sect, "footer", "default")?);
+        page.first_page = child(sect, "titlePg").is_some_and(|t| !matches!(wattr(t, "val"), Some("0" | "false")));
+        if page.first_page {
+            (page.first_header, page.first_footer) = (reader.part(sect, "header", "first")?, reader.part(sect, "footer", "first")?);
+        }
+        // Word uses a section's even parts only when its settings say so.
+        let settings = reader.pkg.text("word/settings.xml")?.unwrap_or_default();
+        page.even_pages = parse_xml(&settings).is_ok_and(|doc| child(doc.root_element(), "evenAndOddHeaders").is_some_and(|t| !matches!(wattr(t, "val"), Some("0" | "false"))));
+        if page.even_pages {
+            (page.even_header, page.even_footer) = (reader.part(sect, "header", "even")?, reader.part(sect, "footer", "even")?);
+        }
     }
     let numbering = std::mem::take(&mut reader.numbering);
     let mut report = std::mem::take(&mut reader.report);

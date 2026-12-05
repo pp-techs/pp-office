@@ -227,6 +227,10 @@ function drawPane(g: GridView, p: Pane) {
     return { x: g.colLeft(c), y: g.rowTop(r), w: g.colW(c), h: g.rowH(r) };
   };
 
+  // A cell on the other side of a freeze line is that pane's to draw: here
+  // it would show through, or run its text across the line.
+  const across = (r: number, c: number) => (c <= g.fc) !== (p.c1 <= g.fc) || (r <= g.fr) !== (p.r1 <= g.fr);
+
   // Fills that belong to whole columns and rows.
   for (const [min, max, sid] of vp.colStyles) {
     const bg = styles[sid]?.bg;
@@ -294,7 +298,7 @@ function drawPane(g: GridView, p: Pane) {
   let lastFont = "";
   for (const cell of vp.cells) {
     const [r, c, text, kind, sid, extra] = cell as VCell;
-    if (r < p.r1 || r > p.r2) {
+    if (r < p.r1 || r > p.r2 || across(r, c)) {
       if (!inMerge.has(r * 20000 + c)) continue;
     }
     const key = r * 20000 + c;
@@ -461,7 +465,7 @@ function drawPane(g: GridView, p: Pane) {
   // Borders.
   for (const cell of vp.cells) {
     const [r, c, , , sid] = cell;
-    if (c < p.c1 - 1 || c > p.c2 + 1 || r < p.r1 - 1 || r > p.r2 + 1) continue;
+    if (c < p.c1 - 1 || c > p.c2 + 1 || r < p.r1 - 1 || r > p.r2 + 1 || across(r, c)) continue;
     const st = styles[sid];
     if (!st || !(st.bt || st.br || st.bb || st.bl)) continue;
     const x = Math.round(g.colLeft(c));

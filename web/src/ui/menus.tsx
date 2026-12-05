@@ -29,6 +29,7 @@ import {
   Trash2,
   Undo2,
   Upload,
+  Printer,
 } from "lucide-react";
 import * as cmd from "../commands";
 import { api, newId } from "../sync";
@@ -39,6 +40,11 @@ import { FUNCTIONS, ZOOMS } from "./toolbar";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const K = isMac ? "⌘" : "Ctrl+";
+
+/** File > Print, and its shortcut. */
+export function print({ ui }: EditorCtx) {
+  ui.dialog({ kind: "print" });
+}
 
 function download(url: string) {
   const a = document.createElement("a");
@@ -94,7 +100,7 @@ export function menuBar(ctx: EditorCtx): { label: string; items: MenuItem[] }[] 
             }
           },
         },
-        { label: t("Nhập tệp .xlsx hoặc .docx…"), icon: <Upload size={15} />, onClick: () => importFile(ui.open, ui.notice) },
+        { label: t("Nhập tệp .xlsx, .docx hoặc .csv…"), icon: <Upload size={15} />, onClick: () => importFile(ui.open, ui.notice) },
         {
           label: t("Tạo bản sao"),
           icon: <Copy size={15} />,
@@ -120,6 +126,7 @@ export function menuBar(ctx: EditorCtx): { label: string; items: MenuItem[] }[] 
             { label: t("CSV (trang tính hiện tại)"), onClick: () => download(exportUrl(session, "csv", grid.sheet)) },
           ],
         },
+        { label: t("In…"), icon: <Printer size={15} />, hint: `${K}P`, onClick: () => print(ctx) },
         "sep",
         ] as MenuItem[])
       : []),
@@ -181,6 +188,7 @@ export function menuBar(ctx: EditorCtx): { label: string; items: MenuItem[] }[] 
     { label: t("Trang tính mới"), disabled: ro, onClick: () => cmd.addSheet(ctx) },
     "sep",
     { label: t("Biểu đồ"), icon: <ChartColumn size={15} />, disabled: ro, onClick: () => ui.dialog({ kind: "chart" }) },
+    { label: t("Bảng tổng hợp"), disabled: ro, onClick: () => ui.dialog({ kind: "pivot" }) },
     { label: t("Hình ảnh…"), icon: <ImageIcon size={15} />, disabled: ro, onClick: () => ui.insertImage() },
     { label: t("Liên kết"), icon: <Link size={15} />, hint: `${K}K`, disabled: ro, onClick: () => ui.dialog({ kind: "link" }) },
     { label: t("Nhận xét"), icon: <MessageSquarePlus size={15} />, disabled: !session.canComment, onClick: () => ui.comment() },
@@ -250,6 +258,7 @@ export function menuBar(ctx: EditorCtx): { label: string; items: MenuItem[] }[] 
     "sep",
     { label: t("Xoá các hàng trùng lặp"), disabled: ro, onClick: () => removeDuplicates(ctx) },
     { label: t("Cắt khoảng trắng thừa"), disabled: ro, onClick: () => trimWhitespace(ctx) },
+    { label: t("Tách văn bản thành cột"), disabled: ro, onClick: () => splitColumns(ctx) },
   ];
 
   const help: MenuItem[] = [{ label: t("Phím tắt"), icon: <Keyboard size={15} />, hint: `${K}/`, onClick: () => ui.dialog({ kind: "shortcuts" }) }];
@@ -285,6 +294,8 @@ export function contextItems(ctx: EditorCtx, kind: "cell" | "row" | "col"): Menu
       { label: rows > 1 ? t("Chèn {} hàng phía dưới", rows) : t("Chèn 1 hàng phía dưới"), disabled: ro || rows > 1000, onClick: () => cmd.insertRows(ctx, "below") },
       { label: rows > 1 ? t("Xoá hàng {}–{}", p.r1, p.r2) : t("Xoá hàng"), danger: true, disabled: ro, onClick: () => cmd.deleteRows(ctx) },
       { label: t("Xoá nội dung hàng"), disabled: ro, onClick: () => grid.clear("contents") },
+      { label: t("Di chuyển hàng lên"), disabled: ro || p.r1 === 1, onClick: () => grid.moveLines("rows", p.r1 - 1) },
+      { label: t("Di chuyển hàng xuống"), disabled: ro, onClick: () => grid.moveLines("rows", p.r2 + 2) },
       "sep",
       { label: rows > 1 ? t("Ẩn các hàng") : t("Ẩn hàng"), icon: <EyeOff size={15} />, disabled: ro, onClick: () => cmd.hideRows(ctx, true) },
       { label: t("Hiện hàng bị ẩn"), icon: <Eye size={15} />, disabled: ro || !cmd.hasHidden(ctx, "rows"), onClick: () => cmd.hideRows(ctx, false) },
@@ -302,6 +313,8 @@ export function contextItems(ctx: EditorCtx, kind: "cell" | "row" | "col"): Menu
       { label: cols > 1 ? t("Chèn {} cột bên phải", cols) : t("Chèn 1 cột bên phải"), disabled: ro || cols > 500, onClick: () => cmd.insertCols(ctx, "right") },
       { label: cols > 1 ? t("Xoá các cột") : t("Xoá cột"), danger: true, disabled: ro, onClick: () => cmd.deleteCols(ctx) },
       { label: t("Xoá nội dung cột"), disabled: ro, onClick: () => grid.clear("contents") },
+      { label: t("Di chuyển cột sang trái"), disabled: ro || p.c1 === 1, onClick: () => grid.moveLines("cols", p.c1 - 1) },
+      { label: t("Di chuyển cột sang phải"), disabled: ro, onClick: () => grid.moveLines("cols", p.c2 + 2) },
       "sep",
       { label: cols > 1 ? t("Ẩn các cột") : t("Ẩn cột"), icon: <EyeOff size={15} />, disabled: ro, onClick: () => cmd.hideCols(ctx, true) },
       { label: t("Hiện cột bị ẩn"), icon: <Eye size={15} />, disabled: ro || !cmd.hasHidden(ctx, "cols"), onClick: () => cmd.hideCols(ctx, false) },
@@ -392,4 +405,25 @@ function trimWhitespace(ctx: EditorCtx) {
     return;
   }
   if (session.apply([{ t: "input", sheet: grid.sheet, cells }])) ui.notice(t("Đã cắt khoảng trắng ở {} ô.", cells.length));
+}
+
+/** Splits the text of the selected column at its separator, into it and the columns to the right. */
+function splitColumns(ctx: EditorCtx) {
+  const { session, grid, ui } = ctx;
+  const rect = grid.usedRanges()[0];
+  if (rect.c1 !== rect.c2) {
+    ui.notice(t("Hãy chọn các ô trong một cột để tách."));
+    return;
+  }
+  const data = session.range(grid.sheet, rect.r1, rect.c1, rect.r2, rect.c2);
+  const texts = data.values.map((row, i) => (typeof row[0] === "string" && !data.formulas[cellName(rect.r1 + i, rect.c1)] ? row[0] : ""));
+  // As Google does it: the first of these that the text uses, else spaces.
+  const separator = [",", ";", "\t"].find((s) => texts.some((v) => v.includes(s))) ?? " ";
+  const cells: [number, number, string][] = [];
+  texts.forEach((text, i) => {
+    const pieces = text.split(separator).map((p) => p.trim());
+    if (pieces.length > 1) pieces.forEach((p, j) => cells.push([rect.r1 + i, rect.c1 + j, p]));
+  });
+  if (cells.length === 0) ui.notice(t("Không có văn bản nào để tách."));
+  else session.apply([{ t: "input", sheet: grid.sheet, cells }]);
 }

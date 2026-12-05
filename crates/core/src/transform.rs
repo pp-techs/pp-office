@@ -15,15 +15,19 @@ pub struct Shift {
     pub at: i32,
     /// Positive: `n` inserted before `at`. Negative: `-n` removed from `at`.
     pub n: i32,
+    /// A move: the `n` from `at` go before what is index `to`.
+    pub to: Option<i32>,
 }
 
 impl Shift {
     pub fn of(op: &Op) -> Option<Shift> {
         match op {
-            Op::InsertRows { at, n, .. } => Some(Shift { axis: Axis::Rows, at: *at, n: *n }),
-            Op::DeleteRows { at, n, .. } => Some(Shift { axis: Axis::Rows, at: *at, n: -*n }),
-            Op::InsertCols { at, n, .. } => Some(Shift { axis: Axis::Cols, at: *at, n: *n }),
-            Op::DeleteCols { at, n, .. } => Some(Shift { axis: Axis::Cols, at: *at, n: -*n }),
+            Op::InsertRows { at, n, .. } => Some(Shift { axis: Axis::Rows, at: *at, n: *n, to: None }),
+            Op::DeleteRows { at, n, .. } => Some(Shift { axis: Axis::Rows, at: *at, n: -*n, to: None }),
+            Op::InsertCols { at, n, .. } => Some(Shift { axis: Axis::Cols, at: *at, n: *n, to: None }),
+            Op::DeleteCols { at, n, .. } => Some(Shift { axis: Axis::Cols, at: *at, n: -*n, to: None }),
+            Op::MoveRows { at, n, to, .. } => Some(Shift { axis: Axis::Rows, at: *at, n: *n, to: Some(*to) }),
+            Op::MoveCols { at, n, to, .. } => Some(Shift { axis: Axis::Cols, at: *at, n: *n, to: Some(*to) }),
             _ => None,
         }
     }
@@ -34,6 +38,18 @@ impl Shift {
 
     /// Where index `i` ends up; `None` if it was removed or pushed off the sheet.
     pub fn index(&self, i: i32) -> Option<i32> {
+        if let Some(to) = self.to {
+            let (at, n) = (self.at, self.n);
+            return Some(if (at..at + n).contains(&i) {
+                i - at + if to > at { to - n } else { to }
+            } else if (at + n..to).contains(&i) {
+                i - n
+            } else if (to..at).contains(&i) {
+                i + n
+            } else {
+                i
+            });
+        }
         if self.n > 0 {
             let j = if i >= self.at { i + self.n } else { i };
             (j <= self.max()).then_some(j)
@@ -52,6 +68,10 @@ impl Shift {
     /// Where the span `a..=b` ends up: it grows around an insertion inside it
     /// and shrinks around a removal. `None` if nothing of it is left.
     pub fn span(&self, a: i32, b: i32) -> Option<(i32, i32)> {
+        if self.to.is_some() {
+            let (x, y) = (self.index(a)?, self.index(b)?);
+            return Some((x.min(y), x.max(y)));
+        }
         if self.n > 0 {
             let na = if a >= self.at { a + self.n } else { a };
             let nb = if b >= self.at { b + self.n } else { b };
@@ -63,6 +83,15 @@ impl Shift {
             let nb = if b < self.at { b } else if b < end { self.at - 1 } else { b + self.n };
             (na <= nb).then_some((na, nb))
         }
+    }
+
+    /// The pieces of `a..=b` a move leaves unbroken, as they were before it.
+    fn pieces(&self, a: i32, b: i32) -> Vec<(i32, i32)> {
+        let mut edges = vec![a, b + 1];
+        edges.extend([self.at, self.at + self.n, self.to.unwrap_or(self.at)].into_iter().filter(|&e| a < e && e <= b));
+        edges.sort_unstable();
+        edges.dedup();
+        edges.windows(2).map(|w| (w[0], w[1] - 1)).collect()
     }
 
     pub fn cell(&self, r: i32, c: i32) -> Option<(i32, i32)> {
@@ -120,6 +149,9 @@ pub fn transform(op: &Op, against: &Op, against_first: bool) -> Vec<Op> {
     let rect = |r: &Rect| shift.rect(r);
     // A structural op of the same axis against another one.
     let insert_at = |at: i32| -> i32 {
+        if shift.to.is_some() {
+            return shift.index(at).unwrap_or(at);
+        }
         if shift.n > 0 {
             if at > shift.at || (at == shift.at && against_first) { at + shift.n } else { at }
         } else {
@@ -128,6 +160,17 @@ pub fn transform(op: &Op, against: &Op, against_first: bool) -> Vec<Op> {
         }
     };
     let span = |from: i32, to: i32| shift.span(from, to);
+    // A move over an edit of its own axis: where its block and its target are
+    // now. It is dropped when the block is no longer in one piece.
+    let moved = |at: i32, n: i32, to: i32| -> Option<(i32, i32, i32)> {
+        let last = at + n - 1;
+        if shift.to.is_some() && shift.pieces(at, last).len() > 1 {
+            return None;
+        }
+        let (a, b) = shift.span(at, last)?;
+        let to = insert_at(to);
+        (to <= a || to > b).then_some((a, b - a + 1, to))
+    };
     match op {
         Op::Input { sheet, cells } => {
             let cells: Vec<_> = cells
@@ -219,6 +262,14 @@ pub fn transform(op: &Op, against: &Op, against_first: bool) -> Vec<Op> {
             .collect(),
         Op::InsertRows { sheet, at, n } if rows => vec![Op::InsertRows { sheet: *sheet, at: insert_at(*at), n: *n }],
         Op::InsertCols { sheet, at, n } if !rows => vec![Op::InsertCols { sheet: *sheet, at: insert_at(*at), n: *n }],
+        Op::MoveRows { sheet, at, n, to } if rows => moved(*at, *n, *to)
+            .map(|(at, n, to)| Op::MoveRows { sheet: *sheet, at, n, to })
+            .into_iter()
+            .collect(),
+        Op::MoveCols { sheet, at, n, to } if !rows => moved(*at, *n, *to)
+            .map(|(at, n, to)| Op::MoveCols { sheet: *sheet, at, n, to })
+            .into_iter()
+            .collect(),
         Op::DeleteRows { sheet, at, n } if rows => delete_spans(&shift, *at, *n)
             .into_iter()
             .map(|(at, n)| Op::DeleteRows { sheet: *sheet, at, n })
@@ -278,6 +329,14 @@ pub fn transform(op: &Op, against: &Op, against_first: bool) -> Vec<Op> {
 /// An insertion inside the band splits it, so the new rows are not removed.
 fn delete_spans(shift: &Shift, at: i32, n: i32) -> Vec<(i32, i32)> {
     let end = at + n - 1;
+    if shift.to.is_some() {
+        // Where each unbroken piece went, the lowest on the sheet last so that
+        // removing one leaves the others' places alone.
+        let mut spans: Vec<(i32, i32)> =
+            shift.pieces(at, end).into_iter().filter_map(|(a, b)| Some((shift.index(a)?, b - a + 1))).collect();
+        spans.sort_unstable_by(|x, y| y.cmp(x));
+        return spans;
+    }
     if shift.n > 0 {
         if shift.at <= at {
             vec![(at + shift.n, n)]

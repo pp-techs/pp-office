@@ -106,6 +106,8 @@ export interface Shift {
   at: number;
   /** Positive: inserted before `at`. Negative: that many removed from `at`. */
   n: number;
+  /** A move: the `n` from `at` went before what was index `to`. */
+  to?: number | null;
 }
 
 export class Session {

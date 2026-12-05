@@ -485,11 +485,16 @@ impl Doc {
 
     /// Cells whose text contains `query`: `[[sheet, row, col], …]` in reading
     /// order, at most 5000.
-    pub fn find_json(&self, query: &str, sheet: Option<SheetId>, match_case: bool, whole: bool, formulas: bool) -> Value {
+    pub fn find_json(&self, query: &str, sheet: Option<SheetId>, match_case: bool, whole: bool, formulas: bool, regex: bool) -> Value {
         let model = self.model();
         let needle = if match_case { query.to_string() } else { query.to_lowercase() };
+        let pattern = regex.then(|| {
+            let body = if whole { format!("^(?:{query})$") } else { query.to_string() };
+            regex_lite::RegexBuilder::new(&body).case_insensitive(!match_case).build()
+        });
         let mut out = Vec::new();
-        if needle.is_empty() {
+        // A pattern still being typed finds nothing.
+        if needle.is_empty() || matches!(pattern, Some(Err(_))) {
             return Value::Array(out);
         }
         'sheets: for (i, ws) in model.workbook.worksheets.iter().enumerate() {
@@ -509,8 +514,13 @@ impl Doc {
                     if text.is_empty() {
                         continue;
                     }
-                    let hay = if match_case { text } else { text.to_lowercase() };
-                    let hit = if whole { hay == needle } else { hay.contains(&needle) };
+                    let hit = match &pattern {
+                        Some(Ok(pattern)) => pattern.is_match(&text),
+                        _ => {
+                            let hay = if match_case { text } else { text.to_lowercase() };
+                            if whole { hay == needle } else { hay.contains(&needle) }
+                        }
+                    };
                     if hit {
                         out.push(json!([ws.sheet_id, row, col]));
                         if out.len() >= 5000 {

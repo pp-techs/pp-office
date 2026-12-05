@@ -53,7 +53,7 @@ fn tools() -> Value {
         },
         {
             "name": "apply_ops",
-            "description": "Apply edit operations atomically. Sheets are named by numeric id (see get_workbook). Examples: {\"t\":\"insertRows\",\"sheet\":1,\"at\":3,\"n\":2}, {\"t\":\"style\",\"sheet\":1,\"rect\":{\"r1\":1,\"c1\":1,\"r2\":1,\"c2\":5},\"path\":\"font.b\",\"value\":\"true\"}, {\"t\":\"addSheet\",\"name\":\"Q3\"}, {\"t\":\"clear\",\"sheet\":1,\"rect\":{...},\"what\":\"contents\"}, {\"t\":\"merge\",...,\"mode\":\"all\"}, {\"t\":\"sort\",\"sheet\":1,\"rect\":{...},\"keys\":[{\"col\":2,\"desc\":true}]}, {\"t\":\"colWidth\",\"sheet\":1,\"from\":1,\"to\":3,\"width\":160}, {\"t\":\"freeze\",\"sheet\":1,\"rows\":1}. Rows and columns are 1-based.",
+            "description": "Apply edit operations atomically. Sheets are named by numeric id (see get_workbook). Examples: {\"t\":\"insertRows\",\"sheet\":1,\"at\":3,\"n\":2}, {\"t\":\"style\",\"sheet\":1,\"rect\":{\"r1\":1,\"c1\":1,\"r2\":1,\"c2\":5},\"path\":\"font.b\",\"value\":\"true\"}, {\"t\":\"addSheet\",\"name\":\"Q3\"}, {\"t\":\"clear\",\"sheet\":1,\"rect\":{...},\"what\":\"contents\"}, {\"t\":\"merge\",...,\"mode\":\"all\"}, {\"t\":\"sort\",\"sheet\":1,\"rect\":{...},\"keys\":[{\"col\":2,\"desc\":true}]}, {\"t\":\"colWidth\",\"sheet\":1,\"from\":1,\"to\":3,\"width\":160}, {\"t\":\"freeze\",\"sheet\":1,\"rows\":1}. {\"t\":\"moveRows\",\"sheet\":1,\"at\":5,\"n\":2,\"to\":1} puts rows 5-6 before row 1 (moveCols likewise). Rows and columns are 1-based.",
             "inputSchema": {"type": "object", "properties": {
                 "workbook": {"type": "string"},
                 "ops": {"type": "array", "items": {"type": "object"}}

@@ -21,7 +21,7 @@ import { CommandKeys } from "./commands";
 import { Find } from "./find";
 import { Pages } from "./pages";
 import { TableOfContents } from "./toc";
-import { PageNumber, type Part } from "./headers";
+import { PageCount, PageNumber, type Part } from "./headers";
 import { DocKeys, TRAILING_NOT_NEEDED } from "./keys";
 
 declare module "@tiptap/core" {
@@ -119,6 +119,7 @@ export function extensions(session: TextSession, user: { name: string; color: st
     ...(body ? [Find, Pages] : []),
     TableOfContents,
     PageNumber,
+    PageCount,
     Highlight.configure({ multicolor: true }),
     TextAlign.configure({ types: ["heading", "paragraph"] }),
     TaskList,

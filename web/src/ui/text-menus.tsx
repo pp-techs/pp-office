@@ -5,7 +5,7 @@ import { caps } from "../caps";
 import type { Editor } from "@tiptap/react";
 import { allowed, COMMANDS, hint, type Access, type Command, type CommandHost, type CommandId } from "../text/commands";
 import { DEFAULT_LINE_HEIGHT, LINE_HEIGHTS } from "../text/format";
-import type { Part } from "../text/headers";
+import type { Edge } from "../text/headers";
 import { AppMenubar, ColorGrid, type MenuItem } from "./kit";
 
 export const ZOOMS = [50, 75, 90, 100, 125, 150, 200];
@@ -35,8 +35,12 @@ export interface DocActions extends CommandHost {
   toggleRuler: () => void;
   indentOptions: () => void;
   /** Edits the header or footer (print layout only). */
-  headerFooter: (part: Part) => void;
-  pageNumber: (part: Part) => void;
+  headerFooter: (part: Edge) => void;
+  firstPage: boolean;
+  toggleFirstPage: () => void;
+  evenPages: boolean;
+  toggleEvenPages: () => void;
+  pageNumber: (part: Edge, total?: boolean) => void;
 }
 
 export const STYLES: { label: string; level: number }[] = [
@@ -176,7 +180,7 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
           ? ([
               { label: t("Tài liệu mới"), onClick: a.newDoc },
               { label: t("Mở danh sách tài liệu"), onClick: a.home },
-              { label: t("Nhập tệp .docx hoặc .xlsx"), onClick: a.importFile },
+              { label: t("Nhập tệp .docx, .xlsx hoặc .csv"), onClick: a.importFile },
               "sep",
             ] as MenuItem[])
           : []),
@@ -245,6 +249,9 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
           children: [
             { label: t("Đầu trang"), onClick: () => a.headerFooter("header") },
             { label: t("Chân trang"), onClick: () => a.headerFooter("footer") },
+            "sep",
+            { label: t("Khác biệt ở trang đầu tiên"), checked: a.firstPage, onClick: a.toggleFirstPage },
+            { label: t("Khác biệt ở trang chẵn và lẻ"), checked: a.evenPages, onClick: a.toggleEvenPages },
           ],
         },
         {
@@ -253,6 +260,7 @@ function menus(a: DocActions, spacingDialog: () => void): { label: string; items
           children: [
             { label: t("Ở đầu trang"), onClick: () => a.pageNumber("header") },
             { label: t("Ở chân trang"), onClick: () => a.pageNumber("footer") },
+            { label: t("Tổng số trang ở chân trang"), onClick: () => a.pageNumber("footer", true) },
           ],
         },
         { label: t("Khối mã"), disabled: ro, onClick: () => c().toggleCodeBlock().run() },

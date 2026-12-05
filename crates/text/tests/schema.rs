@@ -40,7 +40,7 @@ fn everything() -> Vec<Block> {
         superscript: true,
         subscript: true,
     };
-    let inlines = vec![Inline::Text("a".into(), all), Inline::Break, Inline::PageNumber];
+    let inlines = vec![Inline::Text("a".into(), all), Inline::Break, Inline::PageNumber, Inline::PageCount];
     let layout = Layout { line_height: Some(1.5), space_before: Some(6.0), space_after: Some(8.0), indent: Some(36.0), first_line: Some(-18.0), indent_right: Some(12.0) };
     let align = Some("center".to_string());
     let text = || vec![Block::paragraph(vec![Inline::Text("t".into(), Marks::default())])];

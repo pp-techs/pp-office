@@ -1,5 +1,5 @@
 // A page that frames the editor: token and theme go in, a new name comes out.
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test("the host gives a token and a theme, and hears of a rename", async ({ page, request, baseURL }) => {
   const { id } = await (await request.post("/api/docs", { data: { name: "Tên cũ", kind: "text" } })).json();
@@ -35,4 +35,64 @@ test("the address chooses the language and the theme", async ({ page, request })
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(22, 25, 26)");
   await expect(page.locator(".doc-page").first()).toHaveCSS("background-color", "rgb(255, 255, 255)");
+});
+
+/** Frames a document as a host that shares it and knows who can be mentioned. */
+async function framed(page: Page, baseURL: string, id: string) {
+  await page.goto("/");
+  await page.evaluate(
+    ([id, origin]) => {
+      const frame = document.createElement("iframe");
+      frame.style.cssText = "position:fixed;inset:0;width:100%;height:100%";
+      (window as unknown as { heard: unknown[] }).heard = [];
+      window.addEventListener("message", (ev) => {
+        if (ev.data?.type !== "pp-office:ready") return void (window as unknown as { heard: unknown[] }).heard.push(ev.data);
+        frame.contentWindow!.postMessage({ type: "pp-office:host", share: true, people: [{ id: "u1", name: "Nguyễn An" }, { id: "u2", name: "Trần Bình" }] }, origin);
+        frame.contentWindow!.postMessage({ type: "pp-office:token", token: "t" }, origin);
+      });
+      frame.src = `/d/${id}?embed=${encodeURIComponent(origin)}`;
+      document.body.replaceChildren(frame);
+    },
+    [id, new URL(baseURL).origin],
+  );
+  return page.frameLocator("iframe");
+}
+
+const heard = (page: Page) => () => page.evaluate(() => (window as unknown as { heard: unknown[] }).heard);
+
+test("sharing is the host's: the editor only asks for it", async ({ page, request, baseURL }) => {
+  const { id } = await (await request.post("/api/docs", { data: { kind: "sheet" } })).json();
+  const editor = await framed(page, baseURL!, id);
+  await editor.getByRole("button", { name: "Chia sẻ" }).click();
+  await expect.poll(heard(page)).toContainEqual({ type: "pp-office:share", id });
+});
+
+test("@ in a cell's comment offers the host's people and tells it who was named", async ({ page, request, baseURL }) => {
+  const { id } = await (await request.post("/api/docs", { data: { kind: "sheet" } })).json();
+  const editor = await framed(page, baseURL!, id);
+  await expect(editor.locator(".save-state")).toContainText("Đã lưu");
+  await page.keyboard.press("ControlOrMeta+Alt+m");
+  const box = editor.getByPlaceholder("Viết nhận xét…");
+  await box.pressSequentially("Xem giúp @bin");
+  await expect(editor.getByRole("option")).toHaveText(["Trần Bình"]);
+  await box.press("Enter");
+  await expect(box).toHaveValue("Xem giúp @Trần Bình ");
+  await box.press("ControlOrMeta+Enter");
+  await expect.poll(heard(page)).toContainEqual({ type: "pp-office:mention", id, people: ["u2"], text: "Xem giúp @Trần Bình" });
+});
+
+test("a name typed after @ in a document's comment is reported too", async ({ page, request, baseURL }) => {
+  const { id } = await (await request.post("/api/docs", { data: { kind: "text" } })).json();
+  const editor = await framed(page, baseURL!, id);
+  const body = editor.getByRole("textbox", { name: "Nội dung tài liệu" });
+  await body.click();
+  await page.keyboard.type("Điều khoản");
+  await page.keyboard.press("Shift+Home");
+  await page.keyboard.press("ControlOrMeta+Alt+m");
+  const box = editor.getByRole("textbox", { name: "Nhận xét", exact: true });
+  await box.pressSequentially("@ngu");
+  await editor.getByRole("option", { name: "Nguyễn An" }).click();
+  await expect(box).toHaveValue("@Nguyễn An ");
+  await box.press("ControlOrMeta+Enter");
+  await expect.poll(heard(page)).toContainEqual({ type: "pp-office:mention", id, people: ["u1"], text: "@Nguyễn An" });
 });

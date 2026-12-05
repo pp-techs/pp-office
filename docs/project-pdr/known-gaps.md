@@ -1,6 +1,6 @@
 # Known gaps and risks
 
-State as of 2026-12-04.
+State as of 2026-12-05.
 
 ## Security — resolve before shared use
 
@@ -18,6 +18,8 @@ No security review has been done.
 ## Correctness and data
 
 - Deleting a sheet cannot be undone.
+- A row or column move made while someone else edits is dropped when its block is no longer in one piece.
+- Replicas can still differ until reloaded in rare cases around merged cells: the convergence test first fails at seed 5767 (`SEEDS=12000`).
 - Undo of a paste that carried conditional formatting is not exact.
 - HTTP/MCP writes are not idempotent on retry.
 - No restore from history in place: view an old revision and make a copy.
@@ -32,7 +34,11 @@ No security review has been done.
 
 ## Sheets features missing
 
-Sharing UI, pivot tables, filter views, slicers, moving rows/columns, CSV import, split to columns, print/PDF, touch UI, `@` mentions and notifications, scripting, several Google functions. `.xlsx` limits are in [xlsx-interchange.md](../architecture/xlsx-interchange.md).
+A sharing UI of its own (the host's dialog is used when embedded), filter views, slicers, touch UI, `@` mentions outside comments, scripting, some Google functions (SPARKLINE, IMPORTRANGE, …), parts of QUERY (`pivot`, `format`). `.xlsx` limits are in [xlsx-interchange.md](../architecture/xlsx-interchange.md).
+
+Printing (File > Print) is the current sheet as a table with its charts and images floating over it (they can be cut by a page break): frozen rows repeat on each page but frozen columns do not, page settings are A4 only (orientation, fit to width, gridlines; no margins, other paper or print selection).
+
+Pivot tables are formulas written on a new sheet: one grouping column and one value, a source range fixed at creation, no editor afterwards.
 
 Imported sheets look larger than in Google Sheets (seen 2026-12-04: columns about 28% wider, rows about 17% taller), from the engine's unit factors. Formatting of parts of a cell's text can be shown and exported but not edited.
 
@@ -46,10 +52,10 @@ Imported sheets look larger than in Google Sheets (seen 2026-12-04: columns abou
 - Agent edits address top-level blocks only; text inside a table or list is changed with `replaceText` or by replacing the whole block.
 - `.docx` limits (footnotes, headers, equations, …) are listed in [text-documents.md](../architecture/text-documents.md#docx); they are reported, not silently dropped.
 - Print layout is worked out in the browser: a table, image or list item taller than a page is not split (its sheet grows), nested list items move with their parent, and the browser's own print can break pages a little differently. Body text does not make room for a header or footer taller than its margin.
-- One header and one footer for the whole document: no different first page, odd and even pages, or sections. A page number in the body shows `#`; no total page count field.
+- One header and one footer for the document, plus pairs of their own for the first page and for even pages: no sections. A page number in the body shows `#`; the total page count shows `#` while its header or footer is being edited.
 - Tables: one line style for the whole table (no per-cell or per-side borders); dragging a column changes that column only, so the table grows or shrinks.
 - Character styles' fonts in `.docx` and exact line spacing ("at least"/"exactly") are not read; font sizes are whole points. Indents inside lists come from the list level.
-- No suggesting mode yet. The table of contents lists top-level headings only (none inside tables or quotes) and links them all; its `.docx` export lists levels 1–3. Find looks within a paragraph (not across paragraphs or inside images' text) and does not use regular expressions.
+- No suggesting mode yet. The table of contents lists top-level headings only (none inside tables or quotes) and links them all; its `.docx` export lists levels 1–3. Find looks within a paragraph (not across paragraphs or inside images' text).
 
 ## Not verified
 

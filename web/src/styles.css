@@ -409,6 +409,7 @@ body {
 /* ---- formula bar ---- */
 
 .formulabar {
+  position: relative;
   display: flex;
   align-items: flex-start;
   border-block: 1px solid var(--line);
@@ -2599,7 +2600,13 @@ kbd {
   content: counter(pp-page);
 }
 
-.doc-body .page-number::after {
+.doc-body .page-number::after,
+.doc-body .page-count::after {
+  content: "#";
+}
+
+/* While a part is edited, the number of pages is not worked out there. */
+.hf-live .page-count::after {
   content: "#";
 }
 
@@ -2701,3 +2708,113 @@ kbd {
 .doc-page [data-weight="800"] { font-weight: 800; }
 .doc-page [data-weight="900"] { font-weight: 900; }
 .doc-page :is(strong [data-weight], [data-weight] strong) { font-weight: bold; }
+
+.function-help {
+  position: absolute;
+  z-index: 6;
+  min-width: 180px;
+  padding: 4px 0;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+  font: 13px var(--font);
+}
+
+.function-help [role="option"] {
+  padding: 4px 12px;
+  cursor: pointer;
+}
+
+.function-help [aria-selected="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.print-root {
+  display: none;
+}
+
+@media print {
+  body:has(> .print-root) > :not(.print-root) {
+    display: none !important;
+  }
+  body:has(> .print-root),
+  html:has(.print-root) {
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+  .print-root {
+    display: block;
+    color: #000;
+    font: 10pt Arial, sans-serif;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .print-root > div {
+    position: relative;
+  }
+  .print-root img {
+    position: absolute;
+    break-inside: avoid;
+  }
+  .print-sheet {
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  .print-sheet td {
+    overflow: hidden;
+    padding: 0 3px;
+    white-space: pre;
+  }
+  .print-sheet.lined td {
+    border: 1px solid #d0d0d0;
+  }
+  .print-sheet tr {
+    break-inside: avoid;
+  }
+}
+
+.mention-field {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+
+.thread-actions .mention-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.thread-actions .mention-field input {
+  width: 100%;
+}
+
+.mention-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 20;
+  min-width: 180px;
+  max-width: 100%;
+  padding: 4px 0;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+}
+
+.mention-list [role="option"] {
+  display: block;
+  padding: 4px 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.mention-list [aria-selected="true"] {
+  background: var(--hover);
+}

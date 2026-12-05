@@ -15,6 +15,7 @@ export function FindBox({ ctx, replace, onClose }: { ctx: EditorCtx; replace: bo
   const [matchCase, setMatchCase] = useState(false);
   const [whole, setWhole] = useState(false);
   const [formulas, setFormulas] = useState(false);
+  const [regex, setRegex] = useState(false);
   const [allSheets, setAllSheets] = useState(false);
   const [showReplace, setShowReplace] = useState(replace);
   const [at, setAt] = useState(-1);
@@ -23,9 +24,9 @@ export function FindBox({ ctx, replace, onClose }: { ctx: EditorCtx; replace: bo
 
   const hits = useMemo<[number, number, number][]>(() => {
     if (query === "") return [];
-    return JSON.parse(session.wb.find(query, allSheets ? undefined : grid.sheet, matchCase, whole, formulas));
+    return JSON.parse(session.wb.find(query, allSheets ? undefined : grid.sheet, matchCase, whole, formulas, regex));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, matchCase, whole, formulas, allSheets, session.version, grid.sheet]);
+  }, [query, matchCase, whole, formulas, regex, allSheets, session.version, grid.sheet]);
 
   const show = (i: number) => {
     if (hits.length === 0) return;
@@ -37,8 +38,17 @@ export function FindBox({ ctx, replace, onClose }: { ctx: EditorCtx; replace: bo
   };
 
   const replaced = (input: string) => {
+    const flags = matchCase ? "g" : "gi";
+    if (regex) {
+      try {
+        // Here `$1` in the replacement is the first group.
+        return input.replace(new RegExp(whole ? `^(?:${query})$` : query, flags), to);
+      } catch {
+        return input;
+      }
+    }
     if (whole) return to;
-    return input.replace(new RegExp(escapeRe(query), matchCase ? "g" : "gi"), () => to);
+    return input.replace(new RegExp(escapeRe(query), flags), () => to);
   };
 
   const replaceOne = () => {
@@ -117,6 +127,9 @@ export function FindBox({ ctx, replace, onClose }: { ctx: EditorCtx; replace: bo
         </label>
         <label>
           <input type="checkbox" checked={whole} onChange={(e) => setWhole(e.target.checked)} />{" "}{t("Khớp cả ô")}
+        </label>
+        <label>
+          <input type="checkbox" checked={regex} onChange={(e) => setRegex(e.target.checked)} />{" "}{t("Biểu thức chính quy")}
         </label>
         <label>
           <input type="checkbox" checked={formulas} onChange={(e) => setFormulas(e.target.checked)} />{" "}{t("Tìm trong công thức")}

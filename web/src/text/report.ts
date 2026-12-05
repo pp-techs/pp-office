@@ -11,8 +11,6 @@ export const WORDS: Record<string, string> = {
   footnotes: t("chú thích cuối trang"),
   endnotes: t("chú thích cuối tài liệu"),
   "total page counts (kept as text)": t("tổng số trang (giữ dạng chữ)"),
-  "first-page headers and footers (left out)": t("đầu trang, chân trang riêng của trang đầu"),
-  "even-page headers and footers (left out)": t("đầu trang, chân trang riêng của trang chẵn"),
   "column breaks": t("ngắt cột"),
   equations: t("công thức"),
   "text boxes": t("hộp văn bản"),

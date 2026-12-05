@@ -9,7 +9,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { extensions } from "../text/extensions";
-import { addPageNumber, withPageNumber, type Part } from "../text/headers";
+import { addPageNumber, partOf, withPageNumber, type Edge, type Part } from "../text/headers";
 import { px, type PageSetup } from "../text/page";
 import { measureSheets, type Sheet } from "../text/pages";
 import type { TextSession } from "../text-sync";
@@ -17,8 +17,8 @@ import type { TextSession } from "../text-sync";
 /** What the menus can do with the parts. */
 export interface FramesControl {
   /** Edits a part on the page the caret is on. */
-  edit: (part: Part) => void;
-  pageNumber: (part: Part) => void;
+  edit: (edge: Edge) => void;
+  pageNumber: (edge: Edge, total?: boolean) => void;
 }
 
 /** How far a part sits from the paper's edge: Word's and Google Docs' half inch,
@@ -33,6 +33,10 @@ export interface Reserve {
 }
 
 const sameSheets = (a: Sheet[], b: Sheet[]) => a.length === b.length && a.every((s, i) => Math.abs(s.top - b[i].top) < 0.5 && Math.abs(s.bottom - b[i].bottom) < 0.5);
+
+const PARTS: Part[] = ["header", "footer", "firstHeader", "firstFooter", "evenHeader", "evenFooter"];
+const edgeOf = (part: Part): Edge => (/header$/i.test(part) ? "header" : "footer");
+const label = (edge: Edge) => (edge === "header" ? t("Đầu trang") : t("Chân trang"));
 
 /** The text of a part for a CSS margin box, the page number as `counter(page)`. */
 function marginContent(e: Tiptap | null): { side: string; content: string } | null {
@@ -53,6 +57,9 @@ function marginContent(e: Tiptap | null): { side: string; content: string } | nu
       else if (n.type.name === "pageNumber") {
         flush();
         parts.push("counter(page)");
+      } else if (n.type.name === "pageCount") {
+        flush();
+        parts.push("counter(pages)");
       }
       return true;
     });
@@ -100,7 +107,7 @@ export function PageFrames({
     extensions: extensions(session, user, part),
     editable,
     editorProps: {
-      attributes: { class: "hf-body", role: "textbox", "aria-multiline": "true", "aria-label": part === "header" ? t("Đầu trang") : t("Chân trang"), spellcheck: "true", lang: "vi" },
+      attributes: { class: "hf-body", role: "textbox", "aria-multiline": "true", "aria-label": label(edgeOf(part)), spellcheck: "true", lang: "vi" },
       handleKeyDown: (_v: unknown, e: KeyboardEvent) => {
         if (e.key !== "Escape") return false;
         e.preventDefault();
@@ -111,23 +118,30 @@ export function PageFrames({
   });
   const header = useEditor(partEditor("header"), [session]);
   const footer = useEditor(partEditor("footer"), [session]);
-  const parts = { header, footer };
+  const firstHeader = useEditor(partEditor("firstHeader"), [session]);
+  const firstFooter = useEditor(partEditor("firstFooter"), [session]);
+  const evenHeader = useEditor(partEditor("evenHeader"), [session]);
+  const evenFooter = useEditor(partEditor("evenFooter"), [session]);
+  const parts = { header, footer, firstHeader, firstFooter, evenHeader, evenFooter };
+  /** The part the sheet at `i` shows along `edge`. */
+  const shownOn = (edge: Edge, i: number) => partOf(edge, page.firstPage && i === 0 ? "first" : page.evenPages && i % 2 === 1 ? "even" : null);
   const active = editing ? parts[editing.part] : null;
   useEffect(() => onEditing(active), [active, onEditing]);
 
   // What each part shows, as HTML.
-  const [html, setHtml] = useState({ header: "", footer: "" });
+  const [html, setHtml] = useState<Record<Part, string>>({ header: "", footer: "", firstHeader: "", firstFooter: "", evenHeader: "", evenFooter: "" });
   useEffect(() => {
-    if (!header || !footer) return;
-    const read = () => setHtml((h) => (h.header === header.getHTML() && h.footer === footer.getHTML() ? h : { header: header.getHTML(), footer: footer.getHTML() }));
+    const all = [header, footer, firstHeader, firstFooter, evenHeader, evenFooter];
+    if (!all.every((e) => !!e)) return;
+    const read = () =>
+      setHtml((h) => {
+        const next = Object.fromEntries(PARTS.map((part, i) => [part, all[i]!.getHTML()])) as Record<Part, string>;
+        return PARTS.every((part) => h[part] === next[part]) ? h : next;
+      });
     read();
-    header.on("transaction", read);
-    footer.on("transaction", read);
-    return () => {
-      header.off("transaction", read);
-      footer.off("transaction", read);
-    };
-  }, [header, footer]);
+    all.forEach((e) => e!.on("transaction", read));
+    return () => all.forEach((e) => e!.off("transaction", read));
+  }, [header, footer, firstHeader, firstFooter, evenHeader, evenFooter]);
 
   // Where the sheets are, after every layout of the body.
   const [sheets, setSheets] = useState<Sheet[]>([]);
@@ -158,11 +172,13 @@ export function PageFrames({
   useLayoutEffect(() => {
     const el = sheet.current;
     if (!el) return;
-    const need = (part: Part, margin: number) => {
-      const copy = el.querySelector<HTMLElement>(`.page-${part}`);
-      if (!copy || !copy.textContent?.trim()) return 0;
-      const height = [...copy.children].reduce((sum, c) => sum + (c as HTMLElement).offsetHeight, 0);
-      return (distance(px(margin)) + height) / px(1);
+    const need = (edge: Edge, margin: number) => {
+      // The first three sheets show everything there is: the first page's, an even and an odd one.
+      const heights = [...el.querySelectorAll<HTMLElement>(`.page-${edge}`)]
+        .slice(0, 3)
+        .filter((copy) => copy.textContent?.trim())
+        .map((copy) => [...copy.children].reduce((sum, c) => sum + (c as HTMLElement).offsetHeight, 0));
+      return heights.length ? (distance(px(margin)) + Math.max(...heights)) / px(1) : 0;
     };
     onReserve({ top: need("header", page.top), bottom: need("footer", page.bottom) });
   }, [sheet, sheets, html, page, onReserve]);
@@ -189,7 +205,7 @@ export function PageFrames({
       ed.commands.focus(pos ?? "end");
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [editable, header, footer],
+    [editable, header, footer, firstHeader, firstFooter, evenHeader, evenFooter],
   );
 
   // The page the body's caret is on.
@@ -205,62 +221,78 @@ export function PageFrames({
 
   useEffect(() => {
     control.current = {
-      edit: (part) => edit(part, caretPage()),
-      pageNumber: (part) => {
+      edit: (edge) => {
+        const at = caretPage();
+        edit(shownOn(edge, at), at);
+      },
+      pageNumber: (edge, total) => {
+        const at = caretPage();
+        const part = shownOn(edge, at);
         const e = parts[part];
         if (!e) return;
-        flushSync(() => setEditing({ part, page: caretPage() }));
+        flushSync(() => setEditing({ part, page: at }));
         e.view.focus();
-        addPageNumber(e);
+        addPageNumber(e, total ? "pageCount" : "pageNumber");
       },
     };
     return () => void (control.current = null);
   });
 
   const textWidth = px(page.width - page.left - page.right);
-  const geometry = (part: Part, s: Sheet): React.CSSProperties =>
-    part === "header"
+  const geometry = (edge: Edge, s: Sheet): React.CSSProperties =>
+    edge === "header"
       ? { top: s.top, left: px(page.left), width: textWidth, height: px(margins.top), paddingTop: distance(px(page.top)) }
       : { top: s.bottom - px(margins.bottom), left: px(page.left), width: textWidth, height: px(margins.bottom), paddingBottom: distance(px(page.bottom)) };
 
-  const print = [marginContent(header) && { edge: "top", ...marginContent(header)! }, marginContent(footer) && { edge: "bottom", ...marginContent(footer)! }]
-    .filter((b): b is { edge: string; side: string; content: string } => !!b)
-    .map((b) => `@${b.edge}-${b.side}{content:${b.content}}`)
-    .join("");
+  const boxes = (top: Tiptap | null, bottom: Tiptap | null) =>
+    [
+      { edge: "top", box: marginContent(top) },
+      { edge: "bottom", box: marginContent(bottom) },
+    ].flatMap(({ edge, box }) => (box ? [{ name: `@${edge}-${box.side}`, content: box.content }] : []));
+  const rules = (list: { name: string; content: string }[]) => list.map((b) => `${b.name}{content:${b.content}}`).join("");
+  const every = boxes(header, footer);
+  // Pages of their own: the other pages' boxes are emptied, then theirs filled.
+  const own = (selector: string, top: Tiptap | null, bottom: Tiptap | null) => `@page:${selector}{${rules([...every.map((b) => ({ ...b, content: "none" })), ...boxes(top, bottom)])}}`;
+  const others = (page.evenPages ? own("left", evenHeader, evenFooter) : "") + (page.firstPage ? own("first", firstHeader, firstFooter) : "");
+  const print = every.length || others ? `@page{font:9pt Arial,Helvetica,Arimo,sans-serif;white-space:pre-wrap;${rules(every)}}${others}` : "";
 
   return (
     <div className="page-frames" aria-hidden={!editing}>
       {paged &&
         sheets.flatMap((s, i) =>
-          (["header", "footer"] as const).map((part) => (
-            <div
-              key={`${part}:${i}`}
-              className={`page-${part}${editing?.part === part && editing.page === i ? " covered" : ""}`}
-              style={geometry(part, s)}
-              onMouseDown={(e) => e.preventDefault()}
-              onDoubleClick={(e) => {
-                e.preventDefault();
-                edit(part, i, { left: e.clientX, top: e.clientY });
-              }}
-              dangerouslySetInnerHTML={{ __html: withPageNumber(html[part], i + 1) }}
-            />
-          )),
+          (["header", "footer"] as const).map((edge) => {
+            const part = shownOn(edge, i);
+            return (
+              <div
+                key={`${edge}:${i}`}
+                className={`page-${edge}${editing?.part === part && editing.page === i ? " covered" : ""}`}
+                style={geometry(edge, s)}
+                onMouseDown={(e) => e.preventDefault()}
+                onDoubleClick={(e) => {
+                  e.preventDefault();
+                  edit(part, i, { left: e.clientX, top: e.clientY });
+                }}
+                dangerouslySetInnerHTML={{ __html: withPageNumber(html[part], i + 1, sheets.length) }}
+              />
+            );
+          }),
         )}
-      {(["header", "footer"] as const).map((part) => {
+      {PARTS.map((part) => {
         const at = editing?.part === part ? sheets[editing.page] : undefined;
+        const edge = edgeOf(part);
         return (
           <div
             key={part}
-            className={`hf-live hf-${part}`}
+            className={`hf-live hf-${edge}`}
             hidden={!at}
-            style={at ? { ...geometry(part, at), counterReset: `pp-page ${editing!.page + 1}` } : undefined}
+            style={at ? { ...geometry(edge, at), counterReset: `pp-page ${editing!.page + 1}` } : undefined}
           >
-            <span className="hf-label">{part === "header" ? t("Đầu trang") : t("Chân trang")}</span>
+            <span className="hf-label">{label(edge)}</span>
             <EditorContent editor={parts[part]} />
           </div>
         );
       })}
-      {print && <style>{`@page{font:9pt Arial,Helvetica,Arimo,sans-serif;white-space:pre-wrap;${print}}`}</style>}
+      {print && <style>{print}</style>}
     </div>
   );
 }

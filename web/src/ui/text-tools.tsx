@@ -18,6 +18,7 @@ export function FindBar({ editor, replace: withReplace, focusKey, onClose }: { e
   });
   const [replacement, setReplacement] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
+  const [regex, setRegex] = useState(false);
   const [showReplace, setShowReplace] = useState(withReplace);
   const input = useRef<HTMLInputElement>(null);
   const s = useEditorState({ editor, selector: ({ editor: e }) => ({ count: findState(e.state).matches.length, index: findState(e.state).index }) });
@@ -29,8 +30,8 @@ export function FindBar({ editor, replace: withReplace, focusKey, onClose }: { e
     input.current?.select();
   }, [focusKey]);
   useEffect(() => {
-    editor.commands.setFind(query, caseSensitive);
-  }, [editor, query, caseSensitive]);
+    editor.commands.setFind(query, caseSensitive, regex);
+  }, [editor, query, caseSensitive, regex]);
   useEffect(() => () => void editor.commands.clearFind(), [editor]);
 
   const close = () => {
@@ -73,6 +74,9 @@ export function FindBar({ editor, replace: withReplace, focusKey, onClose }: { e
       <div className="find-row find-options">
         <label>
           <input type="checkbox" checked={caseSensitive} onChange={(e) => setCaseSensitive(e.target.checked)} />{" "}{t("Khớp chữ hoa/thường")}
+        </label>
+        <label>
+          <input type="checkbox" checked={regex} onChange={(e) => setRegex(e.target.checked)} />{" "}{t("Biểu thức chính quy")}
         </label>
         {!showReplace && editor.isEditable && (
           <button type="button" className="link-btn" onClick={() => setShowReplace(true)}>

@@ -1,4 +1,4 @@
-// Picking an .xlsx or .docx file and making a document from it.
+// Picking an .xlsx, .docx, .csv or .tsv file and making a document from it.
 
 import { t } from "../i18n";
 import { api } from "../sync";
@@ -7,7 +7,7 @@ import { rememberReport, type Report } from "../text/report";
 export function importFile(onDone: (id: string) => void, onError: (text: string) => void) {
   const input = document.createElement("input");
   input.type = "file";
-  input.accept = ".xlsx,.docx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  input.accept = ".xlsx,.docx,.csv,.tsv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   input.onchange = async () => {
     const file = input.files?.[0];
     if (!file) return;

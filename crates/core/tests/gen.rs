@@ -37,7 +37,7 @@ pub fn random_tx(rng: &mut Rng, doc: &Doc) -> Vec<Op> {
     let ids = doc.sheet_ids();
     let sheet = *rng.pick(&ids);
     let inputs = ["1", "2.5", "hello", "=A1+1", "=SUM(A1:B3)", "", "100%", "2024-01-05", "TRUE", "=B2*C3", "x y", "007", "=ROW()"];
-    let op = match rng.below(26) {
+    let op = match rng.below(28) {
         0..=7 => {
             let n = rng.range(1, 3);
             let cells = (0..n).map(|_| (rng.range(1, 12), rng.range(1, 7), rng.pick(&inputs).to_string())).collect();
@@ -72,6 +72,12 @@ pub fn random_tx(rng: &mut Rng, doc: &Doc) -> Vec<Op> {
         23 => {
             let r = rect(rng);
             Op::Autofill { sheet, rect: r, to: r.r2 + rng.range(1, 3), axis: Axis::Rows }
+        }
+        26 | 27 => {
+            let (at, n) = (rng.range(1, 6), rng.range(1, 2));
+            // Anywhere but inside the block.
+            let to = if at > 1 && rng.below(2) == 0 { rng.range(1, at - 1) } else { at + n + rng.range(1, 3) };
+            if rng.below(2) == 0 { Op::MoveRows { sheet, at, n, to } } else { Op::MoveCols { sheet, at, n, to } }
         }
         24 => Op::ColWidth { sheet, from: rng.range(1, 3), to: rng.range(3, 5), width: 120.0 },
         _ => Op::Freeze { sheet, rows: Some(rng.range(0, 2)), cols: None },

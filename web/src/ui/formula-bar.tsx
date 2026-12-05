@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { selectionLabel } from "../commands";
+import { FunctionHelp } from "../grid/function-help";
 import { colName, parseRect } from "../types";
 import type { EditorCtx } from "./editor";
 
@@ -35,6 +36,18 @@ export function goTo(ctx: EditorCtx, text: string): boolean {
 export function FormulaBar({ ctx }: { ctx: EditorCtx }) {
   const { session, grid } = ctx;
   const bar = useRef<HTMLTextAreaElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const help = useRef<FunctionHelp | null>(null);
+  useEffect(() => {
+    const list = new FunctionHelp(box.current!, (name, typed) => {
+      const el = bar.current!;
+      const caret = el.selectionStart;
+      el.setRangeText(name + (el.value[caret] === "(" ? "" : "("), caret - typed, caret, "end");
+      grid.setEditText(el.value, el.selectionStart);
+    });
+    help.current = list;
+    return () => list.remove();
+  }, [grid]);
   const [name, setName] = useState<string | null>(null);
   const ed = grid.editing;
   const cell = session.cell(grid.sheet, grid.sel.ar, grid.sel.ac);
@@ -56,7 +69,7 @@ export function FormulaBar({ ctx }: { ctx: EditorCtx }) {
 
   const label = selectionLabel(grid);
   return (
-    <div className="formulabar">
+    <div ref={box} className="formulabar">
       <input
         className="namebox"
         aria-label={t("Ô hoặc dải ô")}
@@ -101,7 +114,11 @@ export function FormulaBar({ ctx }: { ctx: EditorCtx }) {
         rows={1}
         spellCheck={false}
         readOnly={!session.canWrite}
-        onBlur={() => setFocused(false)}
+        onBlur={() => {
+          setFocused(false);
+          help.current?.hide();
+        }}
+        onClick={() => help.current?.hide()}
         onFocus={(e) => {
           setFocused(true);
           if (!session.canWrite) return;
@@ -109,11 +126,15 @@ export function FormulaBar({ ctx }: { ctx: EditorCtx }) {
         }}
         onInput={(e) => {
           const el = e.currentTarget;
-          grid.setEditText(el.value, el.selectionStart ?? el.value.length);
+          const caret = el.selectionStart ?? el.value.length;
+          grid.setEditText(el.value, caret);
+          if (!el.readOnly) help.current?.update(el.value, caret, el);
         }}
         onSelect={(e) => grid.setEditCaret(e.currentTarget.selectionStart ?? 0)}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
+          if (help.current?.key(e.nativeEvent)) return;
+          if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) help.current?.hide();
           if (e.key === "Enter" && !e.altKey) {
             e.preventDefault();
             if (grid.commitEdit()) {

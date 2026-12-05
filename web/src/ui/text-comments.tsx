@@ -3,10 +3,12 @@ import { locale, t } from "../i18n";
 import type { Editor } from "@tiptap/react";
 import { Check, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useReducer, useState } from "react";
+import { reportMentions } from "../embed";
 import { commentsOf, readThreads, removeThread, reply, setResolved, type Thread } from "../text/comments";
 import type { TextSession } from "../text-sync";
 import { initials } from "./editor";
 import { Panel } from "./kit";
+import { MentionField } from "./mention-field";
 
 /** Where each thread's text starts, so threads list in reading order. */
 function positions(editor: Editor): Map<string, number> {
@@ -98,6 +100,7 @@ function ThreadCard({ thread, session, me, active, orphan, onFocus, onDelete }: 
   const send = () => {
     if (!text.trim()) return;
     reply(session.doc, thread.id, me, text.trim());
+    reportMentions(text.trim());
     setText("");
   };
   return (
@@ -116,11 +119,11 @@ function ThreadCard({ thread, session, me, active, orphan, onFocus, onDelete }: 
       {session.canComment && (
         <div className="thread-actions" onClick={(e) => e.stopPropagation()}>
           {!thread.resolved && (
-            <input
+            <MentionField
               value={text}
               placeholder={t("Trả lời…")}
               aria-label={t("Trả lời")}
-              onChange={(e) => setText(e.target.value)}
+              onValue={setText}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing) send();
               }}

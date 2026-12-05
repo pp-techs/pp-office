@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { t } from "../i18n";
 import { caps } from "../caps";
 import { EditorContent, useEditor, useEditorState, type Editor as Tiptap } from "@tiptap/react";
-import { useReportName } from "../embed";
+import { askToShare, reportMentions, useCanShare, useReportName } from "../embed";
 import { SaveState } from "./save-state";
 import { FileText, History, LoaderCircle, Lock, MessageSquareText } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
@@ -15,6 +15,7 @@ import { describeReport, takeReport, type Report } from "../text/report";
 import { TextSession, uploadImage } from "../text-sync";
 import { initials, TitleInput } from "./editor";
 import { CommentsPanel } from "./text-comments";
+import { MentionField } from "./mention-field";
 import { TextHistory } from "./text-history";
 import { importFile } from "./import-file";
 import { CellSelection } from "@tiptap/pm/tables";
@@ -158,6 +159,7 @@ function Writer({
   const [, bump] = useReducer((x: number) => x + 1, 0);
   const [name, setName] = useState(initialName);
   const [panel, setPanel] = useState<null | "comments" | "history">(null);
+  const canShare = useCanShare();
   const [dialog, setDialog] = useState<TextDialog | null>(null);
   const [toast, setToast] = useState<{ text: string; n: number } | null>(null);
   const [activeComment, setActiveComment] = useState<string | null>(null);
@@ -417,7 +419,11 @@ function Writer({
         toggleRuler,
         indentOptions: () => setDialog({ kind: "indent" }),
         headerFooter: (part) => frames.current?.edit(part),
-        pageNumber: (part) => frames.current?.pageNumber(part),
+        firstPage: page.firstPage,
+        toggleFirstPage: () => writePage(session.doc, { ...page, firstPage: !page.firstPage }),
+        evenPages: page.evenPages,
+        toggleEvenPages: () => writePage(session.doc, { ...page, evenPages: !page.evenPages }),
+        pageNumber: (part, total) => frames.current?.pageNumber(part, total),
       }
     : null;
 
@@ -466,6 +472,11 @@ function Writer({
             ))}
             {peers.length > 6 && <span className="avatar more">+{peers.length - 6}</span>}
           </div>
+          {canShare && (
+            <Button className="btn primary" onMouseDown={keepFocus} onClick={askToShare}>
+              {t("Chia sẻ")}
+            </Button>
+          )}
           {!session.frozen && (
             <>
               <Button variant="ghost" size="icon" className={`btn side-icon${panel === "history" ? " on" : ""}`} title={t("Lịch sử")} aria-label={t("Lịch sử")} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
@@ -582,6 +593,7 @@ function Writer({
           onSubmit={(text) => {
             const id = newCommentId();
             addThread(session.doc, id, dialog.quote, user.name, text);
+            reportMentions(text);
             editor.chain().focus().setComment(id).run();
             setActiveComment(id);
             setPanel("comments");
@@ -688,7 +700,7 @@ function CommentPrompt({ quote, onSubmit, onClose }: { quote: string; onSubmit: 
       <blockquote className="comment-quote">{quote.length > 200 ? quote.slice(0, 200) + "…" : quote}</blockquote>
       <label className="field">
         <span>{t("Nhận xét")}</span>
-        <textarea autoFocus rows={4} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), submit())} />
+        <MentionField multiline autoFocus rows={4} value={value} onValue={setValue} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), submit())} />
       </label>
     </Dialog>
   );

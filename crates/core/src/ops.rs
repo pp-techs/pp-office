@@ -156,6 +156,9 @@ pub enum Op {
     },
     // ---- structure ----
     InsertRows { sheet: SheetId, at: i32, n: i32 },
+    /// The `n` rows from `at` go before what is now row `to`.
+    MoveRows { sheet: SheetId, at: i32, n: i32, to: i32 },
+    MoveCols { sheet: SheetId, at: i32, n: i32, to: i32 },
     DeleteRows { sheet: SheetId, at: i32, n: i32 },
     InsertCols { sheet: SheetId, at: i32, n: i32 },
     DeleteCols { sheet: SheetId, at: i32, n: i32 },
@@ -250,6 +253,7 @@ impl Op {
         match self {
             Input { sheet, .. } | Cells { sheet, .. } | Clear { sheet, .. } | Restore { sheet, .. }
             | Style { sheet, .. } | Border { sheet, .. } | InsertRows { sheet, .. }
+            | MoveRows { sheet, .. } | MoveCols { sheet, .. }
             | DeleteRows { sheet, .. } | InsertCols { sheet, .. } | DeleteCols { sheet, .. }
             | RowHeight { sheet, .. } | ColWidth { sheet, .. } | HideRows { sheet, .. }
             | HideCols { sheet, .. } | Freeze { sheet, .. } | Merge { sheet, .. }
@@ -263,11 +267,29 @@ impl Op {
         }
     }
 
+    /// The move that puts back what a move took away.
+    pub fn reversed_move(&self) -> Option<Op> {
+        // Where the block starts now, and the index it has to land before.
+        let back = |at: i32, n: i32, to: i32| if to > at { (to - n, n, at) } else { (to, n, at + n) };
+        match *self {
+            Op::MoveRows { sheet, at, n, to } => {
+                let (at, n, to) = back(at, n, to);
+                Some(Op::MoveRows { sheet, at, n, to })
+            }
+            Op::MoveCols { sheet, at, n, to } => {
+                let (at, n, to) = back(at, n, to);
+                Some(Op::MoveCols { sheet, at, n, to })
+            }
+            _ => None,
+        }
+    }
+
     /// Whether the op moves cells: later ops and stored positions must follow.
     pub fn is_structural(&self) -> bool {
         matches!(
             self,
             Op::InsertRows { .. } | Op::DeleteRows { .. } | Op::InsertCols { .. } | Op::DeleteCols { .. }
+                | Op::MoveRows { .. } | Op::MoveCols { .. }
         )
     }
 }

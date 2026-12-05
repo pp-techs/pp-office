@@ -144,3 +144,21 @@ test("the list of shortcuts", async ({ browser, page }) => {
   await menu(a, "Trợ giúp", "Phím tắt");
   await expect(a.getByRole("dialog", { name: "Phím tắt" })).toBeVisible();
 });
+
+test("find by regular expression, and replace with its groups", async ({ browser, page }) => {
+  const id = await newDoc(page, "x", "mã AB-12, mã CD-345, không mã");
+  const a = await open(browser, id, "An");
+  await body(a).locator("p").click({ position: { x: 1, y: 5 } });
+  await a.keyboard.press("ControlOrMeta+Shift+h");
+  const bar = a.getByRole("search");
+  await bar.getByLabel("Biểu thức chính quy").check();
+  await bar.getByLabel("Tìm", { exact: true }).fill("([A-Z]+)-(\\d+)");
+  await expect(body(a).locator(".find-match")).toHaveCount(2);
+  // A half-typed pattern finds nothing and breaks nothing.
+  await bar.getByLabel("Tìm", { exact: true }).fill("(");
+  await expect(bar).toContainText("0 kết quả");
+  await bar.getByLabel("Tìm", { exact: true }).fill("([A-Z]+)-(\\d+)");
+  await bar.getByLabel("Thay bằng").fill("$2/$1");
+  await bar.getByRole("button", { name: "Thay thế tất cả" }).click();
+  await expect(body(a).locator("p")).toHaveText("mã 12/AB, mã 345/CD, không mã");
+});

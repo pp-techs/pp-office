@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { DEFAULT_SHEET_FONT } from "../fonts";
 import { locale, t } from "../i18n";
 import { caps } from "../caps";
-import { useReportName } from "../embed";
+import { askToShare, useCanShare, useReportName } from "../embed";
 import { SaveState } from "./save-state";
 import { FileSpreadsheet, History, LoaderCircle, Lock } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -20,7 +20,9 @@ import { FindBox } from "./find-box";
 import { FormulaBar } from "./formula-bar";
 import { HistoryPanel } from "./history-panel";
 import { AppMenubar, Dialog, Menu, Prompt, keepFocus, type Anchor, type MenuItem } from "./kit";
-import { menuBar, contextItems } from "./menus";
+import { PivotDialog } from "./pivot";
+import { PrintDialog } from "./print-dialog";
+import { menuBar, contextItems, print } from "./menus";
 import { Objects, readImage } from "./objects";
 import { SheetTabs } from "./sheet-tabs";
 import { Toolbar } from "./toolbar";
@@ -32,6 +34,8 @@ export type DialogState =
   | { kind: "validation" }
   | { kind: "names" }
   | { kind: "sort" }
+  | { kind: "pivot" }
+  | { kind: "print" }
   | { kind: "shortcuts" }
   | { kind: "rowHeight" }
   | { kind: "colWidth" }
@@ -310,6 +314,8 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
             return ctx.ui.comment();
           case "pasteValues":
             return void ctx.ui.paste(true);
+          case "print":
+            return print(ctx);
           case "shortcuts":
             return setDialog({ kind: "shortcuts" });
         }
@@ -329,6 +335,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
   const info = session.info();
   const peers = [...session.peers.values()];
   useReportName(session.id, session.frozen ? null : info.name);
+  const canShare = useCanShare();
   const status = session.frozen ? null : session.status === "online" ? (session.pending > 0 ? "saving" : "saved") : session.status;
   const bar = ctx ? menuBar(ctx) : [];
   const p = grid?.usedRanges()[grid.sel.ranges.length - 1];
@@ -354,6 +361,11 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
           <AppMenubar label={t("Trình đơn")} menus={bar.map((m) => ({ label: m.label, items: () => m.items }))} />
         </div>
         <div className="title-side">
+          {canShare && (
+            <Button className="btn primary" onMouseDown={keepFocus} onClick={askToShare}>
+              {t("Chia sẻ")}
+            </Button>
+          )}
           <div className="peers" aria-label={t("Người đang xem")}>
             {peers.slice(0, 6).map((peer) => (
               <button
@@ -485,6 +497,8 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
       {ctx && dialog?.kind === "chart" && <ChartDialog ctx={ctx} id={dialog.id} onClose={closeDialog} />}
       {ctx && dialog?.kind === "validation" && <ValidationDialog ctx={ctx} onClose={closeDialog} />}
       {ctx && dialog?.kind === "names" && <NamesDialog ctx={ctx} onClose={closeDialog} />}
+      {ctx && dialog?.kind === "pivot" && <PivotDialog ctx={ctx} onClose={closeDialog} />}
+      {ctx && dialog?.kind === "print" && <PrintDialog ctx={ctx} onClose={closeDialog} />}
       {ctx && dialog?.kind === "sort" && <SortDialog ctx={ctx} onClose={closeDialog} />}
       {dialog?.kind === "shortcuts" && <ShortcutsDialog onClose={closeDialog} />}
       {ctx && dialog?.kind === "numfmt" && (

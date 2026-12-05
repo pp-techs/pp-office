@@ -1082,6 +1082,7 @@ dependencies = [
  "base64 0.23.1",
  "ironcalc",
  "ironcalc_base",
+ "regex-lite",
  "roxmltree",
  "serde",
  "serde_json",

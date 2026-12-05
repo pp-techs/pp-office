@@ -1,6 +1,7 @@
 // The sheet on screen: a canvas that draws the visible cells, the selection,
 // and one text box that is both the keyboard's target and the cell editor.
 
+import { FunctionHelp } from "./function-help";
 import { t } from "../i18n";
 import { fontsLoaded } from "../fonts";
 import { fits, type FilterValue, type ValidationValue } from "../extras";
@@ -111,7 +112,7 @@ export class GridView {
   };
   private cleanup: (() => void)[] = [];
   private drag: null | {
-    kind: "cells" | "cols" | "rows" | "fill" | "resizeCol" | "resizeRow" | "point";
+    kind: "cells" | "cols" | "rows" | "fill" | "resizeCol" | "resizeRow" | "point" | "moveCols" | "moveRows";
     index?: number;
     start?: number;
     size?: number;
@@ -120,6 +121,7 @@ export class GridView {
     timer?: number;
   } = null;
   private hoverKey = "";
+  private help: FunctionHelp;
   private allowedCache = new Map<string, { version: number; values: string[] }>();
 
   constructor(readonly host: HTMLElement, public session: Session) {
@@ -145,6 +147,13 @@ export class GridView {
     this.input.setAttribute("autocorrect", "off");
     this.input.setAttribute("aria-label", t("Ô đang chọn"));
     this.overlay.append(this.objectsClip, this.input);
+    this.help = new FunctionHelp(this.overlay, (name, typed) => {
+      const ed = this.editing;
+      if (!ed) return;
+      const open = this.input.value[ed.caret] === "(" ? "" : "(";
+      this.input.setRangeText(name + open, ed.caret - typed, ed.caret, "end");
+      this.onInput();
+    });
     host.append(this.canvas, this.scroller, this.overlay);
     this.ctx = this.canvas.getContext("2d", { alpha: false })!;
 
@@ -352,11 +361,23 @@ export class GridView {
     this.placeEditor();
   }
 
-  private placeObjects() {
+  /**
+   * Pictures and charts scroll with their cells: one anchored in a frozen row
+   * or column stays, the others are cut off at the freeze line.
+   */
+  placeObjects() {
     const fw = this.frozenW();
     const fh = this.frozenH();
-    void fw;
-    void fh;
+    for (const el of this.objects.children as HTMLCollectionOf<HTMLElement>) {
+      const keepX = Number(el.dataset.c) <= this.fc;
+      const keepY = Number(el.dataset.r) <= this.fr;
+      const cutX = keepX || !this.fc ? 0 : Math.max(0, fw + this.sx - el.offsetLeft);
+      const cutY = keepY || !this.fr ? 0 : Math.max(0, fh + this.sy - el.offsetTop);
+      el.style.translate = `${keepX ? this.sx : 0}px ${keepY ? this.sy : 0}px`;
+      el.style.zIndex = keepX || keepY ? "1" : "";
+      // The other sides stay open for the tools that hang off the box.
+      el.style.clipPath = cutX || cutY ? `inset(${cutY || -60}px -60px -60px ${cutX || -60}px)` : "";
+    }
     this.objectsClip.style.left = `${this.HW}px`;
     this.objectsClip.style.top = `${this.HH}px`;
     this.objects.style.transform = `translate(${-this.sx}px, ${-this.sy}px)`;
@@ -397,6 +418,11 @@ export class GridView {
    */
   private follow(shifts: Shift[]) {
     const index = (s: Shift, i: number, max: number): number | null => {
+      if (s.to != null) {
+        if (i >= s.at && i < s.at + s.n) return i - s.at + (s.to > s.at ? s.to - s.n : s.to);
+        if (i >= s.at + s.n && i < s.to) return i - s.n;
+        return i >= s.to && i < s.at ? i + s.n : i;
+      }
       if (s.n > 0) return i >= s.at ? Math.min(max, i + s.n) : i;
       const end = s.at - s.n;
       return i < s.at ? i : i < end ? null : i + s.n;
@@ -418,8 +444,9 @@ export class GridView {
       const point = (i: number) => index(s, i, max) ?? Math.max(1, Math.min(max, s.at));
       const span = (a: number, b: number): [number, number] => {
         if (a === 1 && b === max) return [a, b];
-        const lo = index(s, a, max) ?? s.at;
-        const hi = index(s, b, max) ?? s.at - 1;
+        let lo = index(s, a, max) ?? s.at;
+        let hi = index(s, b, max) ?? s.at - 1;
+        if (s.to != null && hi < lo) [lo, hi] = [hi, lo];
         return hi < lo ? [Math.min(max, Math.max(1, lo)), Math.min(max, Math.max(1, lo))] : [lo, hi];
       };
       this.sel = {
@@ -617,12 +644,25 @@ export class GridView {
   }
 
   /** Enter and Tab: through the cells of a selected range, or on to the next cell. */
+  /** Where a run of Tab presses began, and where the last one left the cursor. */
+  private tabRun: { sheet: number; start: number; r: number; c: number } | null = null;
+
   private step(dr: number, dc: number) {
     const p = this.primary();
     const m = this.mergeAt(this.sel.ar, this.sel.ac);
     const single = (p.r1 === p.r2 && p.c1 === p.c2) || (m && m.r1 === p.r1 && m.r2 === p.r2 && m.c1 === p.c1 && m.c2 === p.c2);
     if (single || this.sel.ranges.length > 1 || p.r2 - p.r1 > 100000) {
+      // As in Google Sheets: Enter after a row filled with Tab goes under the
+      // cell that row began in, unless the cursor was moved some other way.
+      const { ar, ac } = this.sel;
+      const run = this.tabRun?.sheet === this.sheet && this.tabRun.r === ar && this.tabRun.c === ac ? this.tabRun : null;
+      this.tabRun = null;
+      if (run && dr > 0 && !dc) {
+        this.selectCell(this.nextVisible(this.rows, ar, 1, MAX_ROW), run.start);
+        return;
+      }
       this.move(dr, dc);
+      if (dc) this.tabRun = { sheet: this.sheet, start: run?.start ?? ac, r: this.sel.ar, c: this.sel.ac };
       return;
     }
     let r = this.sel.ar + dr;
@@ -794,6 +834,16 @@ export class GridView {
       return;
     }
     const add = isMac ? e.metaKey : e.ctrlKey;
+    // Dragging a header that is already selected moves the selected lines.
+    const p = this.primary();
+    const picked = h.inColHeader
+      ? p.r1 === 1 && p.r2 === MAX_ROW && h.col >= p.c1 && h.col <= p.c2
+      : h.inRowHeader && p.c1 === 1 && p.c2 === MAX_COL && h.row >= p.r1 && h.row <= p.r2;
+    if (picked && !add && !e.shiftKey && this.sel.ranges.length === 1 && this.session.canWrite) {
+      this.drag = { kind: h.inColHeader ? "moveCols" : "moveRows", index: h.inColHeader ? h.col : h.row, start: h.inColHeader ? x : y, x, y };
+      this.trackDrag();
+      return;
+    }
     if (h.inColHeader) {
       const from = e.shiftKey ? this.sel.ac : h.col;
       this.dragAnchor = { r: 1, c: from };
@@ -874,11 +924,11 @@ export class GridView {
       if (!d || d.kind === "resizeCol" || d.kind === "resizeRow") return;
       let dx = 0;
       let dy = 0;
-      if (d.kind !== "rows") {
+      if (d.kind !== "rows" && d.kind !== "moveRows") {
         if (d.x > this.viewW - 12) dx = 30;
         else if (d.x < this.HW + this.frozenW() + 4 && this.sx > 0) dx = -30;
       }
-      if (d.kind !== "cols") {
+      if (d.kind !== "cols" && d.kind !== "moveCols") {
         if (d.y > this.viewH - 12) dy = 26;
         else if (d.y < this.HH + this.frozenH() + 4 && this.sy > 0) dy = -26;
       }
@@ -914,6 +964,19 @@ export class GridView {
         this.sel = { ...this.sel, ranges: [...this.sel.ranges.slice(0, -1), { r1: Math.min(a.r, row), c1: 1, r2: Math.max(a.r, row), c2: MAX_COL }] };
         this.announce();
         break;
+      case "moveCols":
+      case "moveRows": {
+        const across = d.kind === "moveCols";
+        if (Math.abs((across ? d.x : d.y) - d.start!) < 5) return;
+        // Past the middle of a line means after it.
+        const line = across ? col : row;
+        const begin = across ? this.colLeft(line) : this.rowTop(line);
+        const size = across ? this.colW(line) : this.rowH(line);
+        d.size = (across ? x : y) > begin + size / 2 ? line + 1 : line;
+        this.resizeGuide = { axis: across ? "col" : "row", at: d.size > line ? begin + size : begin };
+        this.invalidate();
+        break;
+      }
       case "point":
         this.insertPoint(rectOf(this.pointAnchor.r, this.pointAnchor.c, row, col));
         break;
@@ -939,8 +1002,32 @@ export class GridView {
     }
   }
 
+  /** Moves the selected rows or columns before what is now line `to`. */
+  moveLines(axis: "rows" | "cols", to: number) {
+    const p = this.primary();
+    const rows = axis === "rows";
+    const at = rows ? p.r1 : p.c1;
+    const n = (rows ? p.r2 : p.c2) - at + 1;
+    if (to >= at && to <= at + n) return;
+    if (!this.session.apply([{ t: rows ? "moveRows" : "moveCols", sheet: this.sheet, at, n, to }])) return;
+    const first = to > at ? to - n : to;
+    const last = first + n - 1;
+    this.select(rows ? { ...p, r1: first, r2: last } : { ...p, c1: first, c2: last }, rows ? { r: first, c: this.sel.ac } : { r: this.sel.ar, c: first }, { reveal: false });
+  }
+
   private dragEnd(d: NonNullable<GridView["drag"]>) {
     switch (d.kind) {
+      case "moveCols":
+      case "moveRows": {
+        const rows = d.kind === "moveRows";
+        this.resizeGuide = null;
+        this.invalidate();
+        if (d.size != null) this.moveLines(rows ? "rows" : "cols", d.size);
+        // A click without a drag selects just that line.
+        else if (rows) this.select({ r1: d.index!, c1: 1, r2: d.index!, c2: MAX_COL }, { r: d.index!, c: this.visible().c1 }, { reveal: false });
+        else this.select({ r1: 1, c1: d.index!, r2: MAX_ROW, c2: d.index! }, { r: this.visible().r1, c: d.index! }, { reveal: false });
+        break;
+      }
       case "fill": {
         const to = this.fillPreview;
         this.fillPreview = null;
@@ -1177,6 +1264,7 @@ export class GridView {
     ed.text = value;
     ed.caret = this.input.selectionStart ?? value.length;
     ed.point = null;
+    this.help.update(ed.text, ed.caret, this.input);
     this.invalidate();
     this.emit("edit");
   }
@@ -1188,6 +1276,7 @@ export class GridView {
     if (caret !== ed.caret) {
       ed.caret = caret;
       if (!ed.point || ed.point.end !== caret) ed.point = null;
+      this.help.hide();
     }
   }
 
@@ -1225,6 +1314,7 @@ export class GridView {
     ed.text = ed.text.slice(0, start) + ref + ed.text.slice(end);
     ed.caret = start + ref.length;
     ed.point = { start, end: ed.caret };
+    this.help.hide();
     this.input.value = ed.text;
     this.invalidate();
     this.emit("edit");
@@ -1259,6 +1349,7 @@ export class GridView {
     if (!this.editing) return;
     this.editing = null;
     this.input.value = "";
+    this.help.hide();
     this.input.classList.add("idle");
     this.input.removeAttribute("style");
     this.invalidate();
@@ -1277,6 +1368,7 @@ export class GridView {
     }
     this.editing = null;
     this.input.value = "";
+    this.help.hide();
     this.input.classList.add("idle");
     this.input.removeAttribute("style");
     if (fill && ed.sheet === this.sheet) {
@@ -1522,6 +1614,9 @@ export class GridView {
         case "s":
           this.emit("notice", t("Mọi thay đổi được lưu tự động."));
           return done();
+        case "p":
+          this.emit("command", "print");
+          return done();
         case "/":
           this.emit("command", "shortcuts");
           return done();
@@ -1539,6 +1634,7 @@ export class GridView {
       e.preventDefault();
       e.stopPropagation();
     };
+    if (this.help.key(e)) return;
     switch (e.key) {
       case "Enter":
         if (e.altKey || (mod && e.shiftKey)) {

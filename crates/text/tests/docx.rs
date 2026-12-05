@@ -440,9 +440,31 @@ fn headers_and_footers_survive_docx() {
     let (_, page, report) = docx::import(&bytes, &mut store()).unwrap();
     let Block::Paragraph { align, inlines, .. } = &page.footer[0] else { panic!("{:?}", page.footer) };
     assert_eq!(align.as_deref(), Some("right"));
-    assert_eq!(inlines, &vec![Inline::Text("Trang ".into(), Marks::default()), Inline::PageNumber, Inline::Text(" / 9".into(), Marks::default())]);
+    assert_eq!(inlines, &vec![Inline::Text("Trang ".into(), Marks::default()), Inline::PageNumber, Inline::Text(" / ".into(), Marks::default()), Inline::PageCount]);
     assert!(page.header.is_empty());
-    assert_eq!(report.0.keys().map(String::as_str).collect::<Vec<_>>(), vec!["first-page headers and footers (left out)", "total page counts (kept as text)"]);
+    assert!(report.is_empty(), "{report:?}");
+    assert!(page.first_page);
+    let Block::Paragraph { inlines, .. } = &page.first_header[0] else { panic!("{:?}", page.first_header) };
+    assert_eq!(inlines, &vec![Inline::Text("Bìa".into(), Marks::default())]);
+    assert!(page.first_footer.is_empty());
+}
+
+#[test]
+fn a_first_page_of_its_own_goes_out_and_comes_back() {
+    let text = |s: &str| vec![Block::paragraph(vec![Inline::Text(s.into(), Marks::default())])];
+    let setup = PageSetup { header: text("Mọi trang"), first_page: true, first_header: text("Bìa"), first_footer: text("Chân bìa"), ..PageSetup::default() };
+    let (bytes, report) = docx::export("f", &text("x"), &setup, &images).unwrap();
+    assert!(report.is_empty(), "{report:?}");
+    let (_, page, report) = docx::import(&bytes, &mut store()).unwrap();
+    assert!(report.is_empty(), "{report:?}");
+    assert_eq!(page, setup);
+    // The editor keeps it the same way.
+    let doc = TextDoc::from_blocks(text("x"));
+    doc.set_page(&setup);
+    assert_eq!(doc.page(), setup);
+    // Printed, the first page does not repeat what the others have.
+    let html = pp_office_text::html::page("f", &text("x"), &setup, &|s| s.to_string());
+    assert!(html.contains("@page:first{@top-left{content:none}@top-left{content:\"Bìa\"}@bottom-left{content:\"Chân bìa\"}}"), "{html}");
 }
 
 #[test]
@@ -494,4 +516,21 @@ fn a_weight_survives_docx_in_the_face_name() {
     assert_eq!(back, blocks);
     // And through the shared document.
     assert_eq!(TextDoc::from_blocks(blocks.clone()).blocks(), blocks);
+}
+
+#[test]
+fn even_pages_of_their_own_go_out_and_come_back() {
+    let text = |s: &str| vec![Block::paragraph(vec![Inline::Text(s.into(), Marks::default())])];
+    let setup = PageSetup { header: text("Lẻ"), even_pages: true, even_header: text("Chẵn"), even_footer: text("Chân chẵn"), ..PageSetup::default() };
+    let (bytes, report) = docx::export("f", &text("x"), &setup, &images).unwrap();
+    assert!(report.is_empty(), "{report:?}");
+    let (_, page, report) = docx::import(&bytes, &mut store()).unwrap();
+    assert!(report.is_empty(), "{report:?}");
+    assert_eq!(page, setup);
+    let doc = TextDoc::from_blocks(text("x"));
+    doc.set_page(&setup);
+    assert_eq!(doc.page(), setup);
+    // Even pages are the left-hand ones of a printed book.
+    let html = pp_office_text::html::page("f", &text("x"), &setup, &|s| s.to_string());
+    assert!(html.contains("@page:left{@top-left{content:none}@top-left{content:\"Chẵn\"}@bottom-left{content:\"Chân chẵn\"}}"), "{html}");
 }

@@ -14,9 +14,13 @@ export interface PageSetup {
   left: number;
   /** `#rrggbb`; null is white. */
   color: string | null;
+  /** Whether the first page has a header and footer of its own. */
+  firstPage: boolean;
+  /** Whether even pages have a header and footer of their own. */
+  evenPages: boolean;
 }
 
-export const DEFAULT_PAGE: PageSetup = { width: 210, height: 297, top: 25.4, right: 25.4, bottom: 25.4, left: 25.4, color: null };
+export const DEFAULT_PAGE: PageSetup = { width: 210, height: 297, top: 25.4, right: 25.4, bottom: 25.4, left: 25.4, color: null, firstPage: false, evenPages: false };
 
 /** Paper a person can type in, in millimetres. */
 export const PAPER_MIN = 50;
@@ -42,6 +46,8 @@ export function readPage(doc: Y.Doc): PageSetup {
     if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 2000) out[k] = v;
   }
   if (out.width < 50 || out.height < 50) return { ...DEFAULT_PAGE };
+  out.firstPage = map.get("firstPage") === true;
+  out.evenPages = map.get("evenPages") === true;
   const c = map.get("color");
   out.color = typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) && c.toLowerCase() !== "#ffffff" ? c.toLowerCase() : null;
   return out;
@@ -54,6 +60,8 @@ export function writePage(doc: Y.Doc, setup: PageSetup) {
     const c = setup.color && setup.color.toLowerCase() !== "#ffffff" ? setup.color.toLowerCase() : null;
     if (c && map.get("color") !== c) map.set("color", c);
     else if (!c && map.has("color")) map.delete("color");
+    if ((map.get("firstPage") === true) !== setup.firstPage) map.set("firstPage", setup.firstPage);
+    if ((map.get("evenPages") === true) !== setup.evenPages) map.set("evenPages", setup.evenPages);
   });
 }
 

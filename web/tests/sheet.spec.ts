@@ -60,3 +60,19 @@ test("two people see each other's cells, and they are still there after a reload
   await goTo(page, "B1");
   await expect(page.getByLabel("Thanh công thức")).toHaveValue("từ Bình");
 });
+
+test("Enter after a row typed with Tab goes back under where it started", async ({ page }) => {
+  const id = await sheet(page);
+  await goTo(page, "B2");
+  for (const [text, key] of [["a", "Tab"], ["b", "Tab"], ["c", "Enter"], ["d", "Tab"], ["e", "Enter"]]) {
+    await page.keyboard.type(text);
+    await page.keyboard.press(key);
+  }
+  await expect.poll(values(page, id, "B2:D3")).toEqual([["a", "b", "c"], ["d", "e", null]]);
+  // Moving some other way forgets the start.
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.type("f");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Ô hoặc dải ô")).toHaveValue("D5");
+});

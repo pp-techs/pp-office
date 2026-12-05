@@ -16,6 +16,7 @@ PP Office is meant to run alone or inside a host application (the first one plan
 - Colours: `pp-office:theme` takes shadcn's names (`background`, `foreground`, `popover`, `primary`, `primaryForeground`, `accent`, `mutedForeground`, `border`, `input`, `ring`, `destructive`, `radius`) and the editor's own (`brandInk`, `brandSoft`, `lineStrong`, `hover`, `toolbarBg`, `controlActive`, `font`). `popover` is every raised surface: menus, dialogs, bars.
 - Language and light or dark: put `lang=vi|en` and `theme=light|dark` beside `embed` in the frame's address. Without them the editor follows the browser. A theme change can also be sent live as `mode` in `pp-office:theme` (`null` goes back to the system); a language change needs the frame loaded again. The paper and the sheet stay light.
 - Theme: the host may post `{type: "pp-office:theme", theme}` at any time; send it before the token to avoid a flash of the default look. Names: `brand`, `brandInk`, `brandSoft`, `line`, `lineStrong`, `hover`, `toolbarBg`, `controlActive`, `radius`, `font`. `null` restores one; unknown names and values CSS refuses are ignored. A font must already be available to the editor's page (an installed one). The grid, the page and dark mode are not themed.
+- Sharing and `@` mentions are the host's. It may post `{type: "pp-office:host", share?: boolean, people?: [{id, name}]}`: with `share`, the editor shows a Share button that posts `{type: "pp-office:share", id}`; `people` are offered after `@` in comment boxes, and a comment naming one posts `{type: "pp-office:mention", id, people: [id], text}`. These messages are requests from a page: the host checks who may share, and who may be told, before acting. Comments in document text only; `@` in the body of a document or a cell is plain text.
 - `PP_OFFICE_EMBED_ORIGINS` (space or comma separated) limits which pages may frame the editor; unset, any page may.
 - With neither secret nor key configured the server is **open** to anyone who can reach it.
 
@@ -49,8 +50,8 @@ Four parts:
 
 1. Token, host → office (basic version exists).
 2. Management API: create, copy, delete, import, export, revoke open sessions (partly exists).
-3. Webhooks: edited, renamed, commented, mentioned (missing).
-4. Embedding: open inside the host's frame, host supplies the share button and people list (missing).
+3. Webhooks: edited, renamed, commented, mentioned (missing; an open editor reports renames and mentions to its host by message).
+4. Embedding: open inside the host's frame, host supplies the share button and people list (exists).
 
 ## How a drive stores a workbook
 

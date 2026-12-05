@@ -4,11 +4,13 @@ import { Button } from "@/components/ui/button";
 import { locale, t } from "../i18n";
 import { Check, ExternalLink, Pencil, Trash2, Unlink } from "lucide-react";
 import { useState } from "react";
+import { reportMentions } from "../embed";
 import type { CommentValue } from "../extras";
 import { credentials, newId } from "../sync";
 import { cellName } from "../types";
 import { goTo } from "./formula-bar";
 import { Popover } from "./kit";
+import { MentionField } from "./mention-field";
 import type { EditorCtx } from "./editor";
 
 export function CellCard({
@@ -46,7 +48,10 @@ export function CellCard({
     if (!text) return;
     const item = { author: me, text, ts: Date.now() };
     const next: CommentValue = value ? { ...value, items: [...value.items, item] } : { anchor: { r: row, c: col }, items: [item] };
-    if (session.apply([{ t: "extra", sheet: grid.sheet, kind: "comment", id: thread?.id ?? newId(), value: next }])) setDraft("");
+    if (session.apply([{ t: "extra", sheet: grid.sheet, kind: "comment", id: thread?.id ?? newId(), value: next }])) {
+      reportMentions(text);
+      setDraft("");
+    }
   };
 
   return (
@@ -109,13 +114,14 @@ export function CellCard({
             ))}
             {!mute && (pinned || value) && (
               <div className="comment-new">
-                <textarea
+                <MentionField
+                  multiline
                   autoFocus={pinned}
                   rows={2}
                   placeholder={value ? t("Trả lời…") : t("Viết nhận xét…")}
                   value={draft}
                   onFocus={() => !pinned && onPin()}
-                  onChange={(e) => setDraft(e.target.value)}
+                  onValue={setDraft}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
                     e.stopPropagation();

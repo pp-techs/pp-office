@@ -4,9 +4,10 @@ import { Button } from "@/components/ui/button";
 import { t } from "../i18n";
 import { Chart, registerables, type ChartConfiguration } from "chart.js";
 import { Pencil, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import type { ChartValue, ImageValue } from "../extras";
+import type { Session } from "../sync";
 import type { Extra } from "../types";
 import type { EditorCtx } from "./editor";
 
@@ -34,11 +35,10 @@ export async function readImage(file: File): Promise<{ src: string; w: number; h
   }
 }
 
-function chartConfig(ctx: EditorCtx, v: ChartValue): ChartConfiguration {
-  const { session, grid } = ctx;
-  const info = session.sheet(grid.sheet);
+function chartConfig(session: Session, sheet: number, v: ChartValue): ChartConfiguration {
+  const info = session.sheet(sheet);
   const r = { ...v.rect, r2: Math.min(v.rect.r2, Math.max(info?.maxRow ?? 1, v.rect.r1)), c2: Math.min(v.rect.c2, Math.max(info?.maxCol ?? 1, v.rect.c1)) };
-  const data = session.range(grid.sheet, r.r1, r.c1, r.r2, r.c2, true);
+  const data = session.range(sheet, r.r1, r.c1, r.r2, r.c2, true);
   const values = data.values;
   const text = data.text ?? [];
   const rows = r.r2 - r.r1 + 1;
@@ -111,13 +111,25 @@ function chartConfig(ctx: EditorCtx, v: ChartValue): ChartConfiguration {
   } as ChartConfiguration;
 }
 
+/** The chart as a picture, for paper. */
+export function chartImage(session: Session, sheet: number, value: ChartValue): string {
+  const canvas = document.createElement("canvas");
+  canvas.width = value.w;
+  canvas.height = value.h;
+  const config = chartConfig(session, sheet, value);
+  const chart = new Chart(canvas, { ...config, options: { ...config.options, responsive: false, devicePixelRatio: 2 } } as ChartConfiguration);
+  const picture = canvas.toDataURL("image/png");
+  chart.destroy();
+  return picture;
+}
+
 function ChartView({ ctx, value }: { ctx: EditorCtx; value: ChartValue }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const chart = useRef<Chart | null>(null);
   const version = ctx.session.version;
   const shape = JSON.stringify(value);
   // Worked out again only when the workbook or the chart's settings change.
-  const key = useMemo(() => JSON.stringify(chartConfig(ctx, value)), [version, shape]); // eslint-disable-line react-hooks/exhaustive-deps
+  const key = useMemo(() => JSON.stringify(chartConfig(ctx.session, ctx.grid.sheet, value)), [version, shape]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!canvas.current) return;
     chart.current?.destroy();
@@ -172,6 +184,8 @@ function Floating({ ctx, extra, selected, onSelect, onEdit }: { ctx: EditorCtx; 
 
   return (
     <div
+      data-r={v.anchor.r}
+      data-c={v.anchor.c}
       className={`object${selected ? " selected" : ""} ${extra.kind}`}
       style={{ left: box.x * z, top: box.y * z, width: box.w * z, height: box.h * z }}
       tabIndex={0}
@@ -213,6 +227,8 @@ export function Objects({ ctx, onEditChart }: { ctx: EditorCtx; onEditChart: (id
   // Clicking the sheet lets go of the selected object.
   useEffect(() => grid.on("selection", () => setSelected(null)), [grid]);
   const items = session.extras().filter((e) => e.sheet === grid.sheet && (e.kind === "chart" || e.kind === "image") && e.value?.anchor);
+  // A box just drawn has to be put on its side of the freeze lines.
+  useLayoutEffect(() => grid.placeObjects());
   return createPortal(
     <>
       {items.map((e) => (

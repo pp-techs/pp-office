@@ -102,8 +102,8 @@ impl Workbook {
     }
 
     /// Cells whose text contains `query`, as `[[sheet, row, col], …]`.
-    pub fn find(&self, query: &str, sheet: Option<u32>, match_case: bool, whole: bool, formulas: bool) -> String {
-        self.session.doc().find_json(query, sheet, match_case, whole, formulas).to_string()
+    pub fn find(&self, query: &str, sheet: Option<u32>, match_case: bool, whole: bool, formulas: bool, regex: bool) -> String {
+        self.session.doc().find_json(query, sheet, match_case, whole, formulas, regex).to_string()
     }
 
     /// The distinct displayed values of a column span: a filter's checklist.
@@ -165,7 +165,7 @@ impl Workbook {
                 for op in &tx {
                     if let (Some(shift), Some(sheet)) = (Shift::of(op), op.sheet()) {
                         let axis = if shift.axis == Axis::Rows { "rows" } else { "cols" };
-                        self.shifts.push(json!({"sheet": sheet, "axis": axis, "at": shift.at, "n": shift.n}));
+                        self.shifts.push(json!({"sheet": sheet, "axis": axis, "at": shift.at, "n": shift.n, "to": shift.to}));
                     }
                 }
                 self.session.remote(rev, &tx).map_err(|e| e.to_string())
@@ -220,6 +220,12 @@ impl Workbook {
             Err(e) => json!({"resync": e}).to_string(),
         }
     }
+}
+
+/// Every function a formula can call.
+#[wasm_bindgen(js_name = functionNames)]
+pub fn function_names() -> Vec<String> {
+    pp_office_core::function_names()
 }
 
 /// Column letters for a 1-based column number.

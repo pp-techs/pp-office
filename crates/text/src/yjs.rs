@@ -157,6 +157,7 @@ fn read_inlines<T: ReadTxn>(txn: &T, el: &XmlElementRef) -> Vec<Inline> {
             XmlOut::Text(t) => read_text(txn, &t, &mut out),
             XmlOut::Element(e) if e.tag().as_ref() == "hardBreak" => out.push(Inline::Break),
             XmlOut::Element(e) if e.tag().as_ref() == "pageNumber" => out.push(Inline::PageNumber),
+            XmlOut::Element(e) if e.tag().as_ref() == "pageCount" => out.push(Inline::PageCount),
             _ => {}
         }
     }
@@ -385,8 +386,13 @@ fn write_inlines(txn: &mut TransactionMut, el: &XmlElementRef, inlines: &[Inline
                 *len += t.len() as u32;
             }
             Inline::Text(..) => {}
-            Inline::Break | Inline::PageNumber => {
-                el.insert(txn, index, XmlElementPrelim::empty(if matches!(inline, Inline::Break) { "hardBreak" } else { "pageNumber" }));
+            Inline::Break | Inline::PageNumber | Inline::PageCount => {
+                let tag = match inline {
+                    Inline::Break => "hardBreak",
+                    Inline::PageCount => "pageCount",
+                    _ => "pageNumber",
+                };
+                el.insert(txn, index, XmlElementPrelim::empty(tag));
                 index += 1;
                 text = None;
             }

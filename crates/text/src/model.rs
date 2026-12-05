@@ -84,12 +84,20 @@ pub struct PageSetup {
     /// What every page shows above and below its text.
     pub header: Vec<Block>,
     pub footer: Vec<Block>,
+    /// Whether the first page shows the two below instead.
+    pub first_page: bool,
+    pub first_header: Vec<Block>,
+    pub first_footer: Vec<Block>,
+    /// Whether even pages show the two below instead.
+    pub even_pages: bool,
+    pub even_header: Vec<Block>,
+    pub even_footer: Vec<Block>,
 }
 
 impl Default for PageSetup {
     /// A4 with one-inch margins, as Google Docs starts.
     fn default() -> Self {
-        PageSetup { width: 210.0, height: 297.0, top: 25.4, right: 25.4, bottom: 25.4, left: 25.4, color: None, header: vec![], footer: vec![] }
+        PageSetup { width: 210.0, height: 297.0, top: 25.4, right: 25.4, bottom: 25.4, left: 25.4, color: None, header: vec![], footer: vec![], first_page: false, first_header: vec![], first_footer: vec![], even_pages: false, even_header: vec![], even_footer: vec![] }
     }
 }
 
@@ -99,6 +107,8 @@ pub enum Inline {
     Break,
     /// The number of the page it is printed on (headers and footers).
     PageNumber,
+    /// How many pages there are (headers and footers).
+    PageCount,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -219,7 +229,7 @@ pub fn plain(inlines: &[Inline]) -> String {
         match i {
             Inline::Text(t, _) => out.push_str(t),
             Inline::Break => out.push('\n'),
-            Inline::PageNumber => out.push('#'),
+            Inline::PageNumber | Inline::PageCount => out.push('#'),
         }
     }
     out

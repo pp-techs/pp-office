@@ -31,6 +31,8 @@ const WHAT: Record<string, string> = {
   style: t("định dạng"),
   border: t("đường viền"),
   insertRows: t("chèn hàng"),
+  moveRows: t("di chuyển hàng"),
+  moveCols: t("di chuyển cột"),
   deleteRows: t("xoá hàng"),
   insertCols: t("chèn cột"),
   deleteCols: t("xoá cột"),
