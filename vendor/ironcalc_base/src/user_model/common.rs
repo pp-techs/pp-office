@@ -318,6 +318,36 @@ impl<'a> UserModel<'a> {
 
     // ---- pp-office additions (see vendor/README.md) ----
 
+    /// Like `move_rows_action`, but `delta` is taken as given: hidden lines
+    /// on the way do not stretch it.
+    pub fn move_rows_exact(&mut self, sheet: u32, row: i32, row_count: i32, delta: i32) -> Result<(), String> {
+        if delta == 0 || row_count <= 0 {
+            return Ok(());
+        }
+        let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        self.model.move_rows_action(sheet, row, row_count, delta)?;
+        let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.push(Diff::MoveRows { sheet, row, row_count, delta });
+        self.push_diff_list(diff_list);
+        self.evaluate_if_not_paused();
+        Ok(())
+    }
+
+    /// Like `move_columns_action`, but `delta` is taken as given: hidden lines
+    /// on the way do not stretch it.
+    pub fn move_columns_exact(&mut self, sheet: u32, column: i32, column_count: i32, delta: i32) -> Result<(), String> {
+        if delta == 0 || column_count <= 0 {
+            return Ok(());
+        }
+        let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        self.model.move_columns_action(sheet, column, column_count, delta)?;
+        let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.push(Diff::MoveColumns { sheet, column, column_count, delta });
+        self.push_diff_list(diff_list);
+        self.evaluate_if_not_paused();
+        Ok(())
+    }
+
     /// Mutable access to the internal model. Changes made through it are not
     /// recorded in the history nor in the send queue.
     pub fn model_mut(&mut self) -> &mut Model<'a> {

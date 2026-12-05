@@ -544,7 +544,8 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn fn_round(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() != 2 {
+        // pp-office: Google lets the digit count be left out.
+        if args.is_empty() || args.len() > 2 {
             // Incorrect number of arguments
             return CalcResult::new_args_number_error(cell);
         }
@@ -552,7 +553,7 @@ impl<'a> Model<'a> {
             Ok(f) => to_precision(f, 15),
             Err(s) => return s,
         };
-        let number_of_digits = match self.get_number(&args[1], cell) {
+        let number_of_digits = match args.get(1).map_or(Ok(0.0), |a| self.get_number(a, cell)) {
             Ok(f) => {
                 if f > 0.0 {
                     f.floor()
@@ -566,14 +567,15 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn fn_roundup(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() != 2 {
+        // pp-office: Google lets the digit count be left out.
+        if args.is_empty() || args.len() > 2 {
             return CalcResult::new_args_number_error(cell);
         }
         let value = match self.get_number(&args[0], cell) {
             Ok(f) => to_precision(f, 15),
             Err(s) => return s,
         };
-        let number_of_digits = match self.get_number(&args[1], cell) {
+        let number_of_digits = match args.get(1).map_or(Ok(0.0), |a| self.get_number(a, cell)) {
             Ok(f) => {
                 if f > 0.0 {
                     f.floor()
@@ -587,14 +589,15 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn fn_rounddown(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() != 2 {
+        // pp-office: Google lets the digit count be left out.
+        if args.is_empty() || args.len() > 2 {
             return CalcResult::new_args_number_error(cell);
         }
         let value = match self.get_number(&args[0], cell) {
             Ok(f) => to_precision(f, 15),
             Err(s) => return s,
         };
-        let number_of_digits = match self.get_number(&args[1], cell) {
+        let number_of_digits = match args.get(1).map_or(Ok(0.0), |a| self.get_number(a, cell)) {
             Ok(f) => {
                 if f > 0.0 {
                     f.floor()

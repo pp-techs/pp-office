@@ -73,6 +73,7 @@ pub mod mock_time;
 
 pub use locale::get_supported_locales;
 pub use merged_cells::MergeStructure;
+pub use functions::google::function_names;
 pub use model::get_milliseconds_since_epoch;
 pub use model::FmtSettings;
 pub use model::Model;

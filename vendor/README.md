@@ -10,7 +10,19 @@ Local changes, all in `src/user_model/common.rs` under the
 - `UserModel::history_depth`, `clear_history`.
 - `UserModel::revert_external_diffs` — apply a flushed diff list in reverse.
 - `UserModel::is_evaluation_paused`.
+- `src/actions.rs`: moving rows or columns carries values as they are instead of
+  typing their text again (text such as "42" stayed text).
+- `move_rows_exact`, `move_columns_exact`: moves that ignore hidden lines.
 - `update_style` accepts the `font.name` path.
+
+- Google Sheets functions in `src/functions/google.rs` (SPLIT, JOIN, FLATTEN,
+  COUNTUNIQUE, REGEXMATCH, ISEMAIL, ARRAYFORMULA), wired into `functions/mod.rs`
+  and `expressions/parser/static_analysis.rs`.
+- `QUERY` in `src/functions/query.rs`: select, count/sum/avg/min/max, where,
+  group by, order by, limit, offset, label. `like`, `matches`
+  and date literals and `+ - * /` are read; `pivot` and `format` are not and give `#VALUE!`.
+- `function_names()` is exported for formula autocomplete.
+- ROUND, ROUNDUP, ROUNDDOWN accept one argument.
 
 To upgrade: replace the directory with the new release and re-apply these.
 

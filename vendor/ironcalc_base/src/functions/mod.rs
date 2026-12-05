@@ -12,6 +12,8 @@ mod database;
 pub(crate) mod date_and_time;
 mod engineering;
 mod financial;
+pub(crate) mod google;
+mod query;
 mod information;
 mod logical;
 mod lookup_and_reference;
@@ -560,6 +562,16 @@ pub enum Function {
     Intercept,
     Slope,
     Steyx,
+
+    // pp-office: Google Sheets
+    Split,
+    Join,
+    Flatten,
+    Query,
+    Countunique,
+    Regexmatch,
+    Isemail,
+    Arrayformula,
 }
 
 macro_rules! impl_function_lookup {
@@ -572,7 +584,7 @@ macro_rules! impl_function_lookup {
                         return Some(Function::$variant);
                     }
                 )*
-                None
+                google::lookup(&key)
             }
         }
     }
@@ -1591,6 +1603,14 @@ impl Function {
             Function::Intercept => functions.intercept.clone(),
             Function::Slope => functions.slope.clone(),
             Function::Steyx => functions.steyx.clone(),
+            Function::Split
+            | Function::Join
+            | Function::Flatten
+            | Function::Query
+            | Function::Countunique
+            | Function::Regexmatch
+            | Function::Isemail
+            | Function::Arrayformula => google::name(self),
             Function::Forecast => functions.forecast.clone(),
             Function::ForecastLinear => functions.forecastlinear.clone(),
             Function::ForecastEts => functions.forecastets.clone(),
@@ -1617,7 +1637,7 @@ impl Function {
         }
     }
 
-    pub fn into_iter() -> IntoIter<Function, 497> {
+    pub fn into_iter() -> IntoIter<Function, 505> {
         [
             Function::And,
             Function::False,
@@ -2081,6 +2101,14 @@ impl Function {
             Function::Intercept,
             Function::Slope,
             Function::Steyx,
+            Function::Split,
+            Function::Join,
+            Function::Flatten,
+            Function::Query,
+            Function::Countunique,
+            Function::Regexmatch,
+            Function::Isemail,
+            Function::Arrayformula,
             Function::Forecast,
             Function::ForecastLinear,
             Function::ForecastEts,
@@ -2779,6 +2807,14 @@ impl<'a> Model<'a> {
             Function::Intercept => self.fn_intercept(args, cell),
             Function::Slope => self.fn_slope(args, cell),
             Function::Steyx => self.fn_steyx(args, cell),
+            Function::Split => self.fn_split(args, cell),
+            Function::Join => self.fn_join(args, cell),
+            Function::Flatten => self.fn_flatten(args, cell),
+            Function::Query => self.fn_query(args, cell),
+            Function::Countunique => self.fn_countunique(args, cell),
+            Function::Regexmatch => self.fn_regextest(args, cell),
+            Function::Isemail => self.fn_isemail(args, cell),
+            Function::Arrayformula => self.fn_arrayformula(args, cell),
             Function::Forecast => self.fn_forecast(args, cell),
             Function::ForecastLinear => self.fn_forecast_linear(args, cell),
             Function::ForecastEts => self.fn_forecast_ets(args, cell),

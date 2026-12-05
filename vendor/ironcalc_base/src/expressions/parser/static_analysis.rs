@@ -1070,9 +1070,9 @@ fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signatu
         Function::Pi => args_signature_no_args(arg_count),
         Function::Power => args_signature_scalars(arg_count, 2, 0),
         Function::Product => vec![Signature::Vector; arg_count],
-        Function::Round => args_signature_scalars(arg_count, 2, 0),
-        Function::Rounddown => args_signature_scalars(arg_count, 2, 0),
-        Function::Roundup => args_signature_scalars(arg_count, 2, 0),
+        Function::Round => args_signature_scalars(arg_count, 1, 1),
+        Function::Rounddown => args_signature_scalars(arg_count, 1, 1),
+        Function::Roundup => args_signature_scalars(arg_count, 1, 1),
         Function::Sin => args_signature_scalars(arg_count, 1, 0),
         Function::Sinh => args_signature_scalars(arg_count, 1, 0),
         Function::Sqrt => args_signature_scalars(arg_count, 1, 0),
@@ -1146,6 +1146,19 @@ fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signatu
         Function::Sequence => args_signature_sequence(arg_count),
         Function::Randarray => args_signature_randarray(arg_count),
         Function::Textsplit => args_signature_textsplit(arg_count),
+        Function::Split => args_signature_scalars(arg_count, 2, 2),
+        Function::Join => {
+            let mut result = vec![Signature::Vector; arg_count];
+            if let Some(first) = result.first_mut() {
+                *first = Signature::Scalar;
+            }
+            result
+        }
+        Function::Flatten | Function::Countunique => vec![Signature::Vector; arg_count],
+        Function::Query => [vec![Signature::Vector], vec![Signature::Scalar; arg_count.saturating_sub(1)]].concat(),
+        Function::Regexmatch => args_signature_scalars(arg_count, 2, 0),
+        Function::Isemail => args_signature_scalars(arg_count, 1, 0),
+        Function::Arrayformula => args_signature_one_vector(arg_count),
         Function::Concat => vec![Signature::Vector; arg_count],
         Function::Concatenate => vec![Signature::Scalar; arg_count],
         Function::Exact => args_signature_scalars(arg_count, 2, 0),
@@ -1799,6 +1812,9 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Sequence => StaticResult::Unknown,
         Function::Randarray => StaticResult::Unknown,
         Function::Textsplit => StaticResult::Unknown,
+        Function::Split | Function::Flatten | Function::Arrayformula | Function::Query => StaticResult::Unknown,
+        Function::Join | Function::Countunique => StaticResult::Scalar,
+        Function::Regexmatch | Function::Isemail => scalar_arguments(args),
         Function::Concat => not_implemented(args),
         Function::Concatenate => not_implemented(args),
         Function::Exact => scalar_arguments(args),

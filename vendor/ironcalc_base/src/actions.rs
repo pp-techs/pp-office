@@ -353,6 +353,18 @@ fn displace_cf_rule_formulas(
     }
 }
 
+/// pp-office: whether a cell holds a value rather than a formula or its spill.
+fn is_value(cell: &Cell) -> bool {
+    matches!(
+        cell,
+        Cell::EmptyCell { .. }
+            | Cell::BooleanCell { .. }
+            | Cell::NumberCell { .. }
+            | Cell::ErrorCell { .. }
+            | Cell::SharedString { .. }
+    )
+}
+
 impl<'a> Model<'a> {
     fn shift_cell_formula(
         &mut self,
@@ -552,6 +564,13 @@ impl<'a> Model<'a> {
                 // We rely on the calling function to check that the move is valid and does not split the array formula
                 array = Some(*r);
             }
+        }
+        // pp-office: a value is carried as it is. Typing its text again would
+        // turn the text "42" into a number.
+        if is_value(&source_cell) {
+            let worksheet = self.workbook.worksheet_mut(sheet)?;
+            worksheet.update_cell(target_row, target_column, source_cell)?;
+            return worksheet.remove_cell(source_row, source_column);
         }
         let formula_or_value = self
             .get_cell_formula(sheet, source_row, source_column)?
@@ -1295,7 +1314,7 @@ impl<'a> Model<'a> {
                 }
             }
 
-            original_cells.push((r.row, formula_or_value, style_idx, array));
+            original_cells.push((r.row, formula_or_value, style_idx, array, is_value(&cell).then(|| cell.clone())));
             let ws = self.workbook.worksheet_mut(sheet)?;
             ws.remove_cell(r.row, column)?;
         }
@@ -1332,8 +1351,10 @@ impl<'a> Model<'a> {
                     .set_column_width_and_style(c + 1, w, h, s)?;
             }
         }
-        for (r, value, style_idx, array) in original_cells {
-            if let Some(a) = array {
+        for (r, value, style_idx, array, raw) in original_cells {
+            if let Some(raw) = raw {
+                self.workbook.worksheet_mut(sheet)?.update_cell(r, target_column, raw)?;
+            } else if let Some(a) = array {
                 self.set_user_array_formula(sheet, r, target_column, a.0, a.1, &value)?;
             } else {
                 self.set_user_input(sheet, r, target_column, value)?;
@@ -1440,7 +1461,7 @@ impl<'a> Model<'a> {
                     array = Some(*r);
                 }
             }
-            original_cells.push((*c, formula_or_value, style_idx, array));
+            original_cells.push((*c, formula_or_value, style_idx, array, is_value(&cell).then(|| cell.clone())));
             let ws = self.workbook.worksheet_mut(sheet)?;
             ws.remove_cell(row, *c)?;
         }
@@ -1459,8 +1480,10 @@ impl<'a> Model<'a> {
                 }
             }
         }
-        for (c, value, style_idx, array) in original_cells {
-            if let Some(array_range) = array {
+        for (c, value, style_idx, array, raw) in original_cells {
+            if let Some(raw) = raw {
+                self.workbook.worksheet_mut(sheet)?.update_cell(target_row, c, raw)?;
+            } else if let Some(array_range) = array {
                 self.set_user_array_formula(
                     sheet,
                     target_row,
