@@ -63,7 +63,11 @@ const heard = (page: Page) => () => page.evaluate(() => (window as unknown as { 
 test("sharing is the host's: the editor only asks for it", async ({ page, request, baseURL }) => {
   const { id } = await (await request.post("/api/docs", { data: { kind: "sheet" } })).json();
   const editor = await framed(page, baseURL!, id);
-  await editor.getByRole("button", { name: "Chia sẻ" }).click();
+  const share = editor.getByRole("button", { name: "Chia sẻ" });
+  // The primary button keeps its colour among the quiet ones of the title bar.
+  await expect(share).toHaveCSS("background-color", "rgb(15, 123, 85)");
+  await expect(share).toHaveCSS("color", "rgb(255, 255, 255)");
+  await share.click();
   await expect.poll(heard(page)).toContainEqual({ type: "pp-office:share", id });
 });
 
