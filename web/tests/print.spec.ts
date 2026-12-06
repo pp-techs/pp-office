@@ -120,3 +120,20 @@ test("the page can be turned, fitted to its width and printed without gridlines"
   expect(width).toBeGreaterThan(1030);
   expect(width).toBeLessThanOrEqual(1048);
 });
+
+test("a sheet wider than the paper is shrunk to it unless asked not to", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.print = () => {};
+  });
+  const { id } = await (await page.request.post("/api/docs", { data: { kind: "sheet" } })).json();
+  const cells = Array.from({ length: 25 }, (_, c) => [1, c + 1, `cột ${c + 1}`]);
+  expect((await page.request.post(`/api/docs/${id}/ops`, { data: { ops: [{ t: "input", sheet: 1, cells }] } })).ok()).toBe(true);
+  await page.goto(`/d/${id}?user=An`);
+  await expect(page.locator(".save-state")).toContainText("Đã lưu");
+  await page.keyboard.press("ControlOrMeta+p");
+  // As Google Sheets starts: the whole width on the page.
+  await expect(page.getByRole("checkbox", { name: "Vừa bề ngang trang" })).toBeChecked();
+  await page.getByRole("button", { name: "In", exact: true }).click();
+  const zoom = await page.waitForFunction(() => (document.querySelector(".print-root > div") as HTMLElement | null)?.style.zoom || "");
+  expect(Number(await zoom.jsonValue())).toBeLessThan(1);
+});

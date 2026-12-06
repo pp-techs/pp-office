@@ -11,7 +11,7 @@ import { printSheet } from "./print";
 export function PrintDialog({ ctx, onClose }: { ctx: EditorCtx; onClose: () => void }) {
   const { session, grid, ui } = ctx;
   const [landscape, setLandscape] = useState(false);
-  const [fitWidth, setFitWidth] = useState(false);
+  const [fitWidth, setFitWidth] = useState(true);
   const [gridlines, setGridlines] = useState(() => session.layout(grid.sheet)?.gridlines ?? true);
 
   const print = () => {
