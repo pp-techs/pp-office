@@ -47,7 +47,10 @@ export function PageSetupDialog({ setup, onSave, onClose }: { setup: PageSetup; 
   const margin = (key: keyof typeof margins, label: string) => (
     <label className="field">
       <span>{label}</span>
-      <input value={margins[key]} inputMode="decimal" aria-invalid={values[key] == null} onChange={(e) => setMargins({ ...margins, [key]: e.target.value })} onKeyDown={enter} />
+      <span className="unit-input">
+        <input value={margins[key]} inputMode="decimal" aria-invalid={values[key] == null} onChange={(e) => setMargins({ ...margins, [key]: e.target.value })} onKeyDown={enter} />
+        <span>cm</span>
+      </span>
     </label>
   );
   const choosePaper = (i: number) => {
@@ -92,10 +95,12 @@ export function PageSetupDialog({ setup, onSave, onClose }: { setup: PageSetup; 
         <fieldset className="field">
           <legend>{t("Hướng")}</legend>
           <label className="radio">
-            <input type="radio" name="orient" checked={!landscape} onChange={() => turn(false)} />{" "}{t("Dọc")}
+            <input type="radio" name="orient" checked={!landscape} onChange={() => turn(false)} />
+            <span>{t("Dọc")}</span>
           </label>
           <label className="radio">
-            <input type="radio" name="orient" checked={landscape} onChange={() => turn(true)} />{" "}{t("Ngang")}
+            <input type="radio" name="orient" checked={landscape} onChange={() => turn(true)} />
+            <span>{t("Ngang")}</span>
           </label>
         </fieldset>
         <label className="field">
@@ -114,11 +119,17 @@ export function PageSetupDialog({ setup, onSave, onClose }: { setup: PageSetup; 
             <span className="muted">{t("Kích thước (cm)")}</span>
             <label className="field">
               <span>{t("Rộng")}</span>
-              <input value={size.width} inputMode="decimal" aria-invalid={w == null} onChange={(e) => setSize({ ...size, width: e.target.value })} onKeyDown={enter} />
+              <span className="unit-input">
+                <input value={size.width} inputMode="decimal" aria-invalid={w == null} onChange={(e) => setSize({ ...size, width: e.target.value })} onKeyDown={enter} />
+                <span>cm</span>
+              </span>
             </label>
             <label className="field">
               <span>{t("Cao")}</span>
-              <input value={size.height} inputMode="decimal" aria-invalid={h == null} onChange={(e) => setSize({ ...size, height: e.target.value })} onKeyDown={enter} />
+              <span className="unit-input">
+                <input value={size.height} inputMode="decimal" aria-invalid={h == null} onChange={(e) => setSize({ ...size, height: e.target.value })} onKeyDown={enter} />
+                <span>cm</span>
+              </span>
             </label>
           </div>
         )}

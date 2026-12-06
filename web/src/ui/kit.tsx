@@ -133,6 +133,8 @@ export type MenuItem =
       /** CSS `font-family` and weight to write the label in. */
       font?: string;
       weight?: number;
+      /** More to write the label in: size, colour, italic. */
+      look?: React.CSSProperties;
       icon?: ReactNode;
       hint?: string;
       onClick?: () => void;
@@ -164,7 +166,7 @@ export function MenuItems({ items }: { items: MenuItem[] }) {
         const body = (
           <>
             {hasIcons && <span className="menu-icon">{item.checked ? <Check size={15} /> : item.icon}</span>}
-            <span className="menu-label" style={item.font ? { fontFamily: item.font, fontWeight: item.weight } : undefined}>{item.label}</span>
+            <span className="menu-label" style={item.font || item.look ? { ...(item.font ? { fontFamily: item.font, fontWeight: item.weight } : {}), ...item.look } : undefined}>{item.label}</span>
             {item.hint && <span className="menu-hint">{item.hint}</span>}
           </>
         );

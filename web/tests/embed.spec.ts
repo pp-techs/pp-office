@@ -100,3 +100,35 @@ test("a name typed after @ in a document's comment is reported too", async ({ pa
   await box.press("ControlOrMeta+Enter");
   await expect.poll(heard(page)).toContainEqual({ type: "pp-office:mention", id, people: ["u1"], text: "@Nguyễn An" });
 });
+
+test("the people offered after @ are not clipped by the comment box", async ({ page, request, baseURL }) => {
+  const { id } = await (await request.post("/api/docs", { data: { kind: "text" } })).json();
+  const editor = await framed(page, baseURL!, id);
+  await editor.getByRole("textbox", { name: "Nội dung tài liệu" }).click();
+  await page.keyboard.type("Điều khoản");
+  await page.keyboard.press("Shift+Home");
+  await page.keyboard.press("ControlOrMeta+Alt+m");
+  await editor.getByRole("textbox", { name: "Nhận xét", exact: true }).pressSequentially("@");
+  const last = editor.getByRole("option", { name: "Trần Bình" });
+  await expect(last).toBeVisible();
+  // What is under the middle of the last row is the row, not a clipping parent.
+  const hit = await last.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el;
+  });
+  expect(hit).toBe(true);
+  // And the box does not scroll (or clip) for it.
+  await expect(editor.locator(".dialog-body")).toHaveCSS("overflow-y", "visible");
+});
+
+test("the page setup says cm and lines its choices up", async ({ page, request, baseURL }) => {
+  const { id } = await (await request.post("/api/docs", { data: { kind: "text" } })).json();
+  const editor = await framed(page, baseURL!, id);
+  await editor.getByRole("menuitem", { name: "Tệp" }).click();
+  await editor.getByRole("menuitem", { name: /Thiết lập trang/ }).click();
+  const dialog = editor.getByRole("dialog");
+  await expect(dialog.locator(".unit-input", { hasText: "cm" })).toHaveCount(4);
+  // The radio and its label sit on one line.
+  const [radio, label] = await Promise.all([dialog.getByRole("radio", { name: "Dọc" }).boundingBox(), dialog.getByText("Dọc", { exact: true }).boundingBox()]);
+  expect(Math.abs(radio!.y + radio!.height / 2 - (label!.y + label!.height / 2))).toBeLessThan(4);
+});

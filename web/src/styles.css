@@ -262,11 +262,12 @@ body {
   background: var(--brand-ink);
 }
 
-/* Round, icon only, as Google's history and comment buttons. */
+/* Icon only, the size of PP Hub's ghost icon buttons. */
 .title-side .side-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 6px;
 }
 
 .title-side .side-icon:not(.on) {
@@ -2071,6 +2072,68 @@ kbd {
 
 .page-setup legend {
   margin-bottom: 4px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.page-setup .field .radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.page-setup .field .radio input {
+  min-height: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--brand);
+}
+
+.page-setup input[type="color"] {
+  width: 40px;
+  min-height: 32px;
+  height: 32px;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.page-setup input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.page-setup input[type="color"]::-webkit-color-swatch {
+  border: 0;
+  border-radius: 3px;
+}
+
+.unit-input {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.unit-input:focus-within {
+  outline: 2px solid var(--select);
+  outline-offset: -1px;
+}
+
+.field .unit-input input {
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+}
+
+.unit-input > span {
+  padding-right: 10px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .table-props {
@@ -2815,6 +2878,21 @@ kbd {
   border: 1px solid var(--line);
   border-radius: 6px;
   box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+}
+
+.mention-list.up {
+  top: auto;
+  bottom: 100%;
+}
+
+.mention-list {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+/* The list hangs below the box, so the dialog must not clip or scroll it. */
+.dialog-body:has(.mention-field) {
+  overflow: visible;
 }
 
 .mention-list [role="option"] {

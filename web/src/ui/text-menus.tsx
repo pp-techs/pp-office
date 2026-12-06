@@ -71,8 +71,21 @@ function item(editor: Editor, id: CommandId, host?: CommandHost, access: Access 
 
 const STYLE_COMMANDS: CommandId[] = ["normalText", "heading1", "heading2", "heading3", "heading4", "heading5", "heading6"];
 
+/** Each style written as it will look, as Google's list does. */
+const STYLE_LOOK: Record<string, React.CSSProperties> = {
+  normalText: { fontSize: 14 },
+  heading1: { fontSize: 24, lineHeight: 1.2 },
+  heading2: { fontSize: 20, lineHeight: 1.2 },
+  heading3: { fontSize: 17, color: "#434343", lineHeight: 1.2 },
+  heading4: { fontSize: 15, color: "#666666", lineHeight: 1.2 },
+  heading5: { fontSize: 14, color: "#666666", lineHeight: 1.2 },
+  heading6: { fontSize: 14, color: "#666666", fontStyle: "italic", lineHeight: 1.2 },
+};
+
 export function styleItems(editor: Editor): MenuItem[] {
-  return STYLE_COMMANDS.map((id) => item(editor, id));
+  return STYLE_COMMANDS.map((id) => {
+    return { ...item(editor, id), look: STYLE_LOOK[id] };
+  });
 }
 
 /** The paragraph the caret is in: its line spacing and space around it. */

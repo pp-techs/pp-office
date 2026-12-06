@@ -704,7 +704,7 @@ function CommentPrompt({ quote, onSubmit, onClose }: { quote: string; onSubmit: 
     <Dialog
       title={t("Thêm nhận xét")}
       onClose={onClose}
-      width={420}
+      width={480}
       footer={
         <>
           <Button variant="outline" className="btn" onClick={onClose}>
@@ -719,7 +719,7 @@ function CommentPrompt({ quote, onSubmit, onClose }: { quote: string; onSubmit: 
       <blockquote className="comment-quote">{quote.length > 200 ? quote.slice(0, 200) + "…" : quote}</blockquote>
       <label className="field">
         <span>{t("Nhận xét")}</span>
-        <MentionField multiline autoFocus rows={4} value={value} onValue={setValue} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), submit())} />
+        <MentionField multiline autoFocus rows={5} value={value} onValue={setValue} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), submit())} />
       </label>
     </Dialog>
   );

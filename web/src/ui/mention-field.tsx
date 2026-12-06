@@ -1,6 +1,6 @@
 // A comment box that offers the host's people after an `@`.
 
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { usePeople, type Person } from "../embed";
 
 /** Lower case without Vietnamese marks, so "binh" finds "Bình". */
@@ -27,6 +27,15 @@ export function MentionField({
   const [active, setActive] = useState(0);
   const at = caret == null ? null : typed(value, caret);
   const found = at ? people.filter((p) => plain(p.name).includes(at.query)).slice(0, 8) : [];
+
+  // Opens upward when the window has more room above the box than below it.
+  const [up, setUp] = useState(false);
+  const open = found.length > 0;
+  useLayoutEffect(() => {
+    if (!open || !field.current) return;
+    const r = field.current.getBoundingClientRect();
+    setUp(window.innerHeight - r.bottom < 230 && r.top > window.innerHeight - r.bottom);
+  }, [open]);
 
   const pick = (person: Person) => {
     const before = `${value.slice(0, at!.start)}@${person.name} `;
@@ -68,7 +77,7 @@ export function MentionField({
         onBlur={() => setCaret(null)}
       />
       {found.length > 0 && (
-        <span className="mention-list" role="listbox">
+        <span className={`mention-list${up ? " up" : ""}`} role="listbox">
           {found.map((p, i) => (
             <span
               key={p.id}
