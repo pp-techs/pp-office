@@ -1,3 +1,4 @@
+import { fitTablesForPrint } from "../text/print-fit";
 import { Button } from "@/components/ui/button";
 import { t } from "../i18n";
 import { caps } from "../caps";
@@ -177,6 +178,24 @@ function Writer({
     }
   }, []);
   const [page, setPage] = useState<PageSetup>(DEFAULT_PAGE);
+  // A wide table is narrowed to the text's width on paper while printing.
+  const paperText = useRef(0);
+  paperText.current = ((page.width - page.left - page.right) * 96) / 25.4;
+  useEffect(() => {
+    let undo = () => {};
+    const before = () => {
+      undo();
+      undo = fitTablesForPrint(document.body, paperText.current);
+    };
+    const after = () => undo();
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => {
+      window.removeEventListener("beforeprint", before);
+      window.removeEventListener("afterprint", after);
+      undo();
+    };
+  }, []);
   // Room the header and footer take, and the margins that leaves for the text.
   const [reserve, setReserve] = useState<Reserve>({ top: 0, bottom: 0 });
   const onReserve = useCallback((r: Reserve) => setReserve((old) => (Math.abs(old.top - r.top) < 0.1 && Math.abs(old.bottom - r.bottom) < 0.1 ? old : r)), []);
