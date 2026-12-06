@@ -534,3 +534,37 @@ fn even_pages_of_their_own_go_out_and_come_back() {
     let html = pp_office_text::html::page("f", &text("x"), &setup, &|s| s.to_string());
     assert!(html.contains("@page:left{@top-left{content:none}@top-left{content:\"Chẵn\"}@bottom-left{content:\"Chân chẵn\"}}"), "{html}");
 }
+
+/// Word draws text in Times New Roman when neither the styles nor the theme name a font.
+#[test]
+fn a_document_that_names_no_font_is_in_times_new_roman() {
+    let document = r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>CÔNG TY</w:t></w:r></w:p>
+</w:body></w:document>"#;
+    let styles = r#"<?xml version="1.0"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="26"/></w:rPr></w:rPrDefault></w:docDefaults>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+</w:styles>"#;
+    let bytes = package(&[("word/document.xml", document), ("word/styles.xml", styles)], &[]);
+    let (blocks, _, _) = docx::import(&bytes, &mut store()).unwrap();
+    let Block::Paragraph { inlines, .. } = &blocks[0] else { panic!("{blocks:?}") };
+    let Inline::Text(_, m) = &inlines[0] else { panic!() };
+    assert_eq!((m.font_family.as_deref(), m.font_size), (Some("Times New Roman"), Some(13)));
+}
+
+/// A table wider than the text fits it, its columns in proportion.
+#[test]
+fn a_table_wider_than_the_text_is_narrowed_to_it() {
+    // The text is 11906 - 1134 - 851 twips wide: 661 CSS pixels.
+    let document = r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:tbl><w:tblPr><w:tblW w:w="10646" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="4200"/><w:gridCol w:w="6446"/></w:tblGrid>
+<w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="851" w:right="851" w:bottom="851" w:left="1134" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>
+</w:body></w:document>"#;
+    let bytes = package(&[("word/document.xml", document)], &[]);
+    let (blocks, _, _) = docx::import(&bytes, &mut store()).unwrap();
+    let Block::Table { rows, .. } = &blocks[0] else { panic!("{blocks:?}") };
+    let widths: Vec<u32> = rows[0].iter().map(|c| c.width[0]).collect();
+    assert!(widths.iter().sum::<u32>().abs_diff(659) <= 2, "{widths:?}");
+    assert!(widths[1] > widths[0] && widths[1] < widths[0] * 2, "{widths:?}");
+}

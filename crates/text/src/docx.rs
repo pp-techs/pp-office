@@ -1698,6 +1698,28 @@ fn read_rels(text: &str) -> Result<HashMap<String, (String, String)>, String> {
     Ok(rels)
 }
 
+/// A table wider than the text is narrowed to it, its columns in proportion, as
+/// Google Docs does. Word lets it run into the margins, which a page here
+/// would clip or scroll.
+fn fit_tables(blocks: &mut [Block], max: f64) {
+    for block in blocks {
+        let Block::Table { rows, .. } = block else { continue };
+        let Some(first) = rows.first() else { continue };
+        let total: u32 = first.iter().filter(|c| c.width.len() == c.colspan as usize).flat_map(|c| c.width.iter()).sum();
+        // The table's own borders add a pixel or two to its columns.
+        let max = max.floor() - 2.0;
+        if f64::from(total) <= max || total == 0 {
+            continue;
+        }
+        let k = max / f64::from(total);
+        for cell in rows.iter_mut().flatten() {
+            for w in &mut cell.width {
+                *w = ((f64::from(*w) * k).round() as u32).max(1);
+            }
+        }
+    }
+}
+
 /// Reads a `.docx`. `store` keeps an image's bytes and returns the `src` its
 /// node will use.
 pub fn import(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Result<String, String>) -> Result<(Vec<Block>, PageSetup, Report), String> {
@@ -1733,7 +1755,8 @@ pub fn import_with_comments(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Resu
             defaults = Spacing::read(Some(ppr)).or(defaults);
         }
         let rpr = doc.descendants().find(|n| is_w(n, "rPrDefault")).and_then(|d| child(d, "rPr"));
-        base_font = theme.font(rpr);
+        // Word's own font when neither the styles nor the theme name one.
+        base_font = theme.font(rpr).or_else(|| rpr.map(|_| "Times New Roman".to_string()));
         base_size = size_of(rpr);
         for s in doc.descendants().filter(|n| is_w(n, "style")) {
             let Some(id) = wattr(s, "styleId") else { continue };
@@ -1832,6 +1855,7 @@ pub fn import_with_comments(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Resu
         report.add(Left::CommentWithoutText);
     }
     page.color = doc.root_element().children().find(|n| is_w(n, "background")).and_then(|b| wattr(b, "color")).filter(|c| !c.eq_ignore_ascii_case("auto")).and_then(hex_color).filter(|c| c != "#ffffff");
-    let blocks = assemble(pieces, &numbering);
-    Ok((normalize(blocks), page, threads, report))
+    let mut blocks = normalize(assemble(pieces, &numbering));
+    fit_tables(&mut blocks, (page.width - page.left - page.right) * 96.0 / 25.4);
+    Ok((blocks, page, threads, report))
 }

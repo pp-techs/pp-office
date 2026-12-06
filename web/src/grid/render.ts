@@ -468,15 +468,20 @@ function drawPane(g: GridView, p: Pane) {
     if (c < p.c1 - 1 || c > p.c2 + 1 || r < p.r1 - 1 || r > p.r2 + 1 || across(r, c)) continue;
     const st = styles[sid];
     if (!st || !(st.bt || st.br || st.bb || st.bl)) continue;
-    const x = Math.round(g.colLeft(c));
-    const y = Math.round(g.rowTop(r));
-    const w = Math.round(g.colLeft(c) + g.colW(c)) - x;
-    const h = Math.round(g.rowTop(r) + g.rowH(r)) - y;
+    // A merged area is one box. Its first cell's borders go round all of it;
+    // the others only add the edges they have on its outline, since the lines
+    // between the cells under it are gone.
+    const m = inMerge.get(r * 20000 + c) ?? g.mergeAt(r, c);
+    const first = !m || (r === m.r1 && c === m.c1);
+    const x = Math.round(g.colLeft(first && m ? m.c1 : c));
+    const y = Math.round(g.rowTop(first && m ? m.r1 : r));
+    const w = Math.round(g.colLeft(first && m ? m.c2 : c) + g.colW(first && m ? m.c2 : c)) - x;
+    const h = Math.round(g.rowTop(first && m ? m.r2 : r) + g.rowH(first && m ? m.r2 : r)) - y;
     if (w <= 0 || h <= 0) continue;
-    if (st.bt) borderLine(ctx, st.bt, x - 1, y, x + w, y);
-    if (st.bb) borderLine(ctx, st.bb, x - 1, y + h, x + w, y + h);
-    if (st.bl) borderLine(ctx, st.bl, x, y - 1, x, y + h);
-    if (st.br) borderLine(ctx, st.br, x + w, y - 1, x + w, y + h);
+    if (st.bt && (first || r === m!.r1)) borderLine(ctx, st.bt, x - 1, y, x + w, y);
+    if (st.bb && (first || r === m!.r2)) borderLine(ctx, st.bb, x - 1, y + h, x + w, y + h);
+    if (st.bl && (first || c === m!.c1)) borderLine(ctx, st.bl, x, y - 1, x, y + h);
+    if (st.br && (first || c === m!.c2)) borderLine(ctx, st.br, x + w, y - 1, x + w, y + h);
   }
   ctx.lineWidth = 1;
 
