@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import * as cmd from "../commands";
+import { ModeMenu } from "./mode-menu";
 import { Btn, ColorGrid, Drop, keepFocus, ToolGroup, Toolbar as Bar, type MenuItem } from "./kit";
 import type { EditorCtx } from "./editor";
 
@@ -130,7 +131,7 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
   formatItems.push("sep", { label: t("Định dạng số tuỳ chỉnh…"), onClick: () => ui.dialog({ kind: "numfmt" }) });
 
   return (
-    <Bar label={t("Thanh công cụ")}>
+    <Bar label={t("Thanh công cụ")} trailing={<ModeMenu session={session} />}>
       <ToolGroup rank={0}>
         <Btn icon={<Undo2 size={16} />} title={t("Hoàn tác (Ctrl+Z)")} onClick={() => session.undo()} disabled={ro || !session.wb.canUndo()} />
         <Btn icon={<Redo2 size={16} />} title={t("Làm lại (Ctrl+Y)")} onClick={() => session.redo()} disabled={ro || !session.wb.canRedo()} />

@@ -265,10 +265,12 @@ export function ToolGroup({ children }: { rank: number; children: ReactNode }) {
 /** A separator with its margins, and the "⋮" button, in pixels. */
 const SEP = 13;
 const MORE = 30;
+/** The room kept at the right end for `trailing`. */
+const TRAILING = 36;
 
 /** One row of `ToolGroup`s. Those that do not fit are shown in a row of their
  * own under the "⋮" button. */
-export function Toolbar({ label, children }: { label: string; children: ReactNode }) {
+export function Toolbar({ label, children, trailing }: { label: string; children: ReactNode; trailing?: ReactNode }) {
   const groups = Children.toArray(children).filter(isValidElement) as ReactElement<{ rank: number }>[];
   const bar = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLDivElement>(null);
@@ -283,13 +285,13 @@ export function Toolbar({ label, children }: { label: string; children: ReactNod
     if (!el) return;
     const read = () => {
       const css = getComputedStyle(el);
-      setRoom(el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight));
+      setRoom(el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - (trailing ? TRAILING : 0));
     };
     read();
     const ro = new ResizeObserver(read);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [!!trailing]);
 
   useLayoutEffect(() => {
     for (const root of [bar.current, row.current]) {
@@ -340,6 +342,7 @@ export function Toolbar({ label, children }: { label: string; children: ReactNod
           </PopoverContent>
         </PopoverRoot>
       )}
+      {trailing && <div className="tb-trailing">{trailing}</div>}
     </div>
   );
 }

@@ -24,7 +24,6 @@ import { PivotDialog } from "./pivot";
 import { PrintDialog } from "./print-dialog";
 import { menuBar, contextItems, print } from "./menus";
 import { Objects, readImage } from "./objects";
-import { ModeMenu } from "./mode-menu";
 import { SheetTabs } from "./sheet-tabs";
 import { Toolbar } from "./toolbar";
 
@@ -362,9 +361,8 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
           <AppMenubar label={t("Trình đơn")} menus={bar.map((m) => ({ label: m.label, items: () => m.items }))} />
         </div>
         <div className="title-side">
-          <ModeMenu session={session} />
           {canShare && (
-            <Button className="btn primary" onMouseDown={keepFocus} onClick={askToShare}>
+            <Button size="sm" onMouseDown={keepFocus} onClick={askToShare}>
               {t("Chia sẻ")}
             </Button>
           )}
@@ -391,8 +389,8 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
             {peers.length > 6 && <span className="avatar more">+{peers.length - 6}</span>}
           </div>
           {!session.frozen && (
-            <Button variant="ghost" size="icon" className={`btn side-icon${panel === "history" ? " on" : ""}`} title={t("Lịch sử")} aria-label={t("Lịch sử")} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
-              <History size={20} />
+            <Button variant="ghost" size="icon" title={t("Lịch sử")} aria-label={t("Lịch sử")} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
+              <History />
             </Button>
           )}
         </div>

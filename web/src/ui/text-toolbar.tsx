@@ -47,6 +47,7 @@ export function TextToolbar({
   onTableProps,
   zoom,
   setZoom,
+  trailing,
 }: {
   editor: Editor;
   onLink: () => void;
@@ -56,6 +57,7 @@ export function TextToolbar({
   onTableProps: () => void;
   zoom: number;
   setZoom: (z: number) => void;
+  trailing?: React.ReactNode;
 }) {
   const s = useEditorState({
     editor,
@@ -107,7 +109,7 @@ export function TextToolbar({
   }, [paint, editor]);
 
   return (
-    <Toolbar label={t("Định dạng")}>
+    <Toolbar label={t("Định dạng")} trailing={trailing}>
       <ToolGroup rank={0}>
         <Btn icon={<Undo2 size={17} />} {...cmd("undo")} disabled={!s.canUndo} />
         <Btn icon={<Redo2 size={17} />} {...cmd("redo")} disabled={!s.canRedo} />

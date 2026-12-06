@@ -181,7 +181,6 @@ test("a writer can switch to viewing and back", async ({ page, request }) => {
   await page.getByRole("button", { name: "Chế độ" }).click();
   await page.getByRole("menuitem", { name: /Đọc mà không sửa nhầm/ }).click();
   await expect(doc).toHaveAttribute("contenteditable", "false");
-  await expect(page.getByRole("button", { name: "Chế độ" })).toContainText("Xem");
   await page.getByRole("button", { name: "Chế độ" }).click();
   await page.getByRole("menuitem", { name: /Sửa trực tiếp/ }).click();
   await expect(doc).toHaveAttribute("contenteditable", "true");

@@ -243,46 +243,6 @@ body {
   flex: none;
 }
 
-/* The title bar's buttons look like the toolbar below them. */
-.title-side .btn {
-  border: 0;
-  background: var(--toolbar-bg);
-}
-
-.title-side .btn:hover:not(:disabled) {
-  background: var(--control-active);
-}
-
-.title-side .btn.primary {
-  background: var(--brand);
-  color: var(--brand-foreground);
-}
-
-.title-side .btn.primary:hover:not(:disabled) {
-  background: var(--brand-ink);
-}
-
-/* Icon only, the size of PP Hub's ghost icon buttons. */
-.title-side .side-icon {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: 6px;
-}
-
-.title-side .side-icon:not(.on) {
-  background: transparent;
-}
-
-.title-side .side-icon:hover:not(:disabled, .on) {
-  background: var(--control-active);
-}
-
-.title-side .btn.on {
-  background: var(--brand-soft);
-  color: var(--brand-ink);
-}
-
 .peers {
   display: flex;
 }
@@ -1447,10 +1407,6 @@ kbd {
   top: 12px;
   left: 12px;
   z-index: 5;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: var(--control-active);
 }
 
 .doc-row > .outline-open.ruled {
@@ -2929,10 +2885,8 @@ kbd {
   background: var(--hover);
 }
 
-/* The mode button of the title bar: quiet, as PP Hub's ghost buttons. */
-.title-side .tb-btn.mode-btn {
-  height: 32px;
-  gap: 6px;
-  padding: 0 8px;
-  border-radius: 6px;
+/* Mode button at the right end of the toolbar. */
+.tb-trailing {
+  margin-left: auto;
+  padding-left: 8px;
 }

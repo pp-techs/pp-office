@@ -22,7 +22,7 @@ import { ModeMenu } from "./mode-menu";
 import { importFile } from "./import-file";
 import { CellSelection } from "@tiptap/pm/tables";
 import { TextSelection } from "@tiptap/pm/state";
-import { Dialog, keepFocus, Menu, Prompt, type Anchor } from "./kit";
+import { Dialog, keepFocus, Menu, Prompt, Toolbar, type Anchor } from "./kit";
 import { IndentDialog, PageSetupDialog, SpacingDialog, TableDialog } from "./text-dialogs";
 import { DocMenuBar, tableItems, type DocActions } from "./text-menus";
 import { Ruler, VerticalRuler } from "./text-ruler";
@@ -496,19 +496,18 @@ function Writer({
             ))}
             {peers.length > 6 && <span className="avatar more">+{peers.length - 6}</span>}
           </div>
-          <ModeMenu session={session} />
           {canShare && (
-            <Button className="btn primary" onMouseDown={keepFocus} onClick={askToShare}>
+            <Button size="sm" onMouseDown={keepFocus} onClick={askToShare}>
               {t("Chia sẻ")}
             </Button>
           )}
           {!session.frozen && (
             <>
-              <Button variant="ghost" size="icon" className={`btn side-icon${panel === "history" ? " on" : ""}`} title={t("Lịch sử")} aria-label={t("Lịch sử")} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
-                <History size={20} />
+              <Button variant="ghost" size="icon" title={t("Lịch sử")} aria-label={t("Lịch sử")} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
+                <History />
               </Button>
-              <Button variant="ghost" size="icon" className={`btn side-icon${panel === "comments" ? " on" : ""}`} title={t("Nhận xét")} aria-label={t("Nhận xét")} aria-pressed={panel === "comments"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
-                <MessageSquareText size={20} />
+              <Button variant="ghost" size="icon" title={t("Nhận xét")} aria-label={t("Nhận xét")} aria-pressed={panel === "comments"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
+                <MessageSquareText />
               </Button>
             </>
           )}
@@ -547,7 +546,10 @@ function Writer({
         </div>
       )}
       {editor && editable && (
-        <TextToolbar editor={partEditor ?? editor} onLink={openLink} onImage={() => fileInput.current?.click()} onComment={openComment} onSpacing={() => setDialog({ kind: "spacing" })} onTableProps={() => setDialog({ kind: "table" })} zoom={zoom} setZoom={setZoom} />
+        <TextToolbar editor={partEditor ?? editor} onLink={openLink} onImage={() => fileInput.current?.click()} onComment={openComment} onSpacing={() => setDialog({ kind: "spacing" })} onTableProps={() => setDialog({ kind: "table" })} zoom={zoom} setZoom={setZoom} trailing={<ModeMenu session={session} />} />
+      )}
+      {editor && !editable && session.granted && !session.frozen && (
+        <Toolbar label={t("Định dạng")} trailing={<ModeMenu session={session} />}>{null}</Toolbar>
       )}
       <div className="main">
         {outline && editor && <OutlinePanel editor={editor} onClose={toggleOutline} />}
@@ -556,8 +558,8 @@ function Writer({
           {ruler && editor && editable && <Ruler editor={editor} page={page} sheet={sheet} onPage={(next) => writePage(session.doc, next)} />}
           <div className="doc-row">
           {!outline && editor && (
-            <Button variant="ghost" size="icon" className={`btn outline-open${ruler && paged && editable ? " ruled" : ""}`} title={t("Dàn ý")} aria-label={t("Dàn ý")} onMouseDown={keepFocus} onClick={toggleOutline}>
-              <List size={18} />
+            <Button variant="ghost" size="icon" className={`outline-open${ruler && paged && editable ? " ruled" : ""}`} title={t("Dàn ý")} aria-label={t("Dàn ý")} onMouseDown={keepFocus} onClick={toggleOutline}>
+              <List />
             </Button>
           )}
           {ruler && paged && editor && editable && <VerticalRuler page={page} sheet={sheet} zoom={zoom} onPage={(next) => writePage(session.doc, next)} />}
