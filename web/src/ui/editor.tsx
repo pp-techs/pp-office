@@ -24,6 +24,7 @@ import { PivotDialog } from "./pivot";
 import { PrintDialog } from "./print-dialog";
 import { menuBar, contextItems, print } from "./menus";
 import { Objects, readImage } from "./objects";
+import { ModeMenu } from "./mode-menu";
 import { SheetTabs } from "./sheet-tabs";
 import { Toolbar } from "./toolbar";
 
@@ -352,7 +353,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
           <div className="title-row">
             <TitleInput name={info.name} disabled={!session.canWrite} onRename={(n) => session.apply([{ t: "workbookName", name: n }])} onDone={() => grid?.focus()} />
             {status && <SaveState status={status} pending={session.pending} />}
-            {!session.canWrite && !session.frozen && (
+            {!session.granted && !session.frozen && (
               <span className="save-state">
                 <Lock size={13} /> {session.canComment ? t("Chỉ nhận xét") : t("Chỉ xem")}
               </span>
@@ -361,6 +362,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
           <AppMenubar label={t("Trình đơn")} menus={bar.map((m) => ({ label: m.label, items: () => m.items }))} />
         </div>
         <div className="title-side">
+          <ModeMenu session={session} />
           {canShare && (
             <Button className="btn primary" onMouseDown={keepFocus} onClick={askToShare}>
               {t("Chia sẻ")}

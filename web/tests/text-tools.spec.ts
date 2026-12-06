@@ -171,3 +171,18 @@ test("a button beside the page opens the outline", async ({ page, request }) => 
   await expect(page.getByRole("complementary", { name: "Dàn ý tài liệu" })).toBeVisible();
   await expect(open).toHaveCount(0);
 });
+
+test("a writer can switch to viewing and back", async ({ page, request }) => {
+  const { id } = await (await request.post("/api/docs", { data: { kind: "text" } })).json();
+  await page.goto(`/d/${id}`);
+  const doc = page.getByRole("textbox", { name: "Nội dung tài liệu" });
+  await doc.click();
+  await page.keyboard.type("abc");
+  await page.getByRole("button", { name: "Chế độ" }).click();
+  await page.getByRole("menuitem", { name: /Đọc mà không sửa nhầm/ }).click();
+  await expect(doc).toHaveAttribute("contenteditable", "false");
+  await expect(page.getByRole("button", { name: "Chế độ" })).toContainText("Xem");
+  await page.getByRole("button", { name: "Chế độ" }).click();
+  await page.getByRole("menuitem", { name: /Sửa trực tiếp/ }).click();
+  await expect(doc).toHaveAttribute("contenteditable", "true");
+});

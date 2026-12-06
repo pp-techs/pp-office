@@ -2928,3 +2928,11 @@ kbd {
 .mention-list [aria-selected="true"] {
   background: var(--hover);
 }
+
+/* The mode button of the title bar: quiet, as PP Hub's ghost buttons. */
+.title-side .tb-btn.mode-btn {
+  height: 32px;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 6px;
+}

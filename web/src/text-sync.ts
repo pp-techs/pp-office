@@ -39,7 +39,21 @@ const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 export class TextSession {
   readonly doc = new Y.Doc();
   readonly awareness = new Awareness(this.doc);
-  canWrite = true;
+  /** What the server allows. */
+  granted = true;
+  /** The viewer chose to only read, though they may write. */
+  viewing = false;
+  get canWrite(): boolean {
+    return this.granted && !this.viewing;
+  }
+  set canWrite(may: boolean) {
+    this.granted = may;
+  }
+  setViewing(on: boolean) {
+    if (this.viewing === on) return;
+    this.viewing = on;
+    this.emit("status");
+  }
   /** True for writers too. */
   canComment = true;
   /** The highest revision this replica has seen. */

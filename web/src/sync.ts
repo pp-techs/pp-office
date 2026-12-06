@@ -112,7 +112,21 @@ export interface Shift {
 
 export class Session {
   wb!: Workbook;
-  canWrite = true;
+  /** What the server allows. */
+  granted = true;
+  /** The viewer chose to only read, though they may write. */
+  viewing = false;
+  get canWrite(): boolean {
+    return this.granted && !this.viewing;
+  }
+  set canWrite(may: boolean) {
+    this.granted = may;
+  }
+  setViewing(on: boolean) {
+    if (this.viewing === on) return;
+    this.viewing = on;
+    this.emit("status");
+  }
   /** True for writers too. */
   canComment = true;
   /** Bumped on every change to the replica; readers cache against it. */

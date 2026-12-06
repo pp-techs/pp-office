@@ -18,6 +18,7 @@ import { initials, TitleInput } from "./editor";
 import { CommentsPanel } from "./text-comments";
 import { MentionField } from "./mention-field";
 import { TextHistory } from "./text-history";
+import { ModeMenu } from "./mode-menu";
 import { importFile } from "./import-file";
 import { CellSelection } from "@tiptap/pm/tables";
 import { TextSelection } from "@tiptap/pm/state";
@@ -302,6 +303,10 @@ function Writer({
     [session],
   );
   editorRef.current = editor;
+  // The viewer may switch to reading, and back.
+  useEffect(() => {
+    if (editor && editor.isEditable !== editable) editor.setEditable(editable);
+  }, [editor, editable]);
 
   useEffect(() => {
     if (!editor) return;
@@ -474,7 +479,7 @@ function Writer({
           <div className="title-row">
             <TitleInput name={name} label={t("Tên tài liệu")} disabled={!editable} onRename={(n) => void rename(n)} onDone={() => editor?.commands.focus()} />
             {status && <SaveState status={status} pending={session.pending} />}
-            {!session.canWrite && !session.frozen && (
+            {!session.granted && !session.frozen && (
               <span className="save-state">
                 <Lock size={13} /> {session.canComment ? t("Chỉ nhận xét") : t("Chỉ xem")}
               </span>
@@ -491,6 +496,7 @@ function Writer({
             ))}
             {peers.length > 6 && <span className="avatar more">+{peers.length - 6}</span>}
           </div>
+          <ModeMenu session={session} />
           {canShare && (
             <Button className="btn primary" onMouseDown={keepFocus} onClick={askToShare}>
               {t("Chia sẻ")}

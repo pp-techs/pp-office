@@ -76,3 +76,11 @@ test("Enter after a row typed with Tab goes back under where it started", async 
   await page.keyboard.press("Enter");
   await expect(page.getByLabel("Ô hoặc dải ô")).toHaveValue("D5");
 });
+
+test("a writer can switch a sheet to viewing", async ({ page, request }) => {
+  const { id } = await (await request.post("/api/docs", { data: { kind: "sheet" } })).json();
+  await page.goto(`/d/${id}`);
+  await page.getByRole("button", { name: "Chế độ" }).click();
+  await page.getByRole("menuitem", { name: /Đọc mà không sửa nhầm/ }).click();
+  await expect(page.getByRole("textbox", { name: /Công thức|công thức/ })).toHaveJSProperty("readOnly", true);
+});
