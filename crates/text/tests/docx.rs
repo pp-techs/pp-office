@@ -535,23 +535,6 @@ fn even_pages_of_their_own_go_out_and_come_back() {
     assert!(html.contains("@page:left{@top-left{content:none}@top-left{content:\"Chẵn\"}@bottom-left{content:\"Chân chẵn\"}}"), "{html}");
 }
 
-/// Word draws text in Times New Roman when neither the styles nor the theme name a font.
-#[test]
-fn a_document_that_names_no_font_is_in_times_new_roman() {
-    let document = r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
-<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>CÔNG TY</w:t></w:r></w:p>
-</w:body></w:document>"#;
-    let styles = r#"<?xml version="1.0"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="26"/></w:rPr></w:rPrDefault></w:docDefaults>
-<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
-</w:styles>"#;
-    let bytes = package(&[("word/document.xml", document), ("word/styles.xml", styles)], &[]);
-    let (blocks, _, _) = docx::import(&bytes, &mut store()).unwrap();
-    let Block::Paragraph { inlines, .. } = &blocks[0] else { panic!("{blocks:?}") };
-    let Inline::Text(_, m) = &inlines[0] else { panic!() };
-    assert_eq!((m.font_family.as_deref(), m.font_size), (Some("Times New Roman"), Some(13)));
-}
-
 /// A table wider than the text fits it, its columns in proportion.
 #[test]
 fn a_table_wider_than_the_text_is_narrowed_to_it() {

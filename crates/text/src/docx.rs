@@ -1755,8 +1755,7 @@ pub fn import_with_comments(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Resu
             defaults = Spacing::read(Some(ppr)).or(defaults);
         }
         let rpr = doc.descendants().find(|n| is_w(n, "rPrDefault")).and_then(|d| child(d, "rPr"));
-        // Word's own font when neither the styles nor the theme name one.
-        base_font = theme.font(rpr).or_else(|| rpr.map(|_| "Times New Roman".to_string()));
+        base_font = theme.font(rpr);
         base_size = size_of(rpr);
         for s in doc.descendants().filter(|n| is_w(n, "style")) {
             let Some(id) = wattr(s, "styleId") else { continue };
