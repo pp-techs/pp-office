@@ -551,3 +551,17 @@ fn a_table_wider_than_the_text_is_narrowed_to_it() {
     assert!(widths.iter().sum::<u32>().abs_diff(659) <= 2, "{widths:?}");
     assert!(widths[1] > widths[0] && widths[1] < widths[0] * 2, "{widths:?}");
 }
+
+/// A border that says `none` is no line: Google Docs writes one on every paragraph.
+#[test]
+fn a_paragraph_border_of_none_is_not_a_rule() {
+    let document = r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:pPr><w:pBdr><w:bottom w:val="none" w:sz="4" w:space="0" w:color="000000"/></w:pBdr></w:pPr></w:p>
+<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="BFBFBF"/></w:pBdr></w:pPr></w:p>
+<w:p><w:r><w:t>chữ</w:t></w:r></w:p>
+</w:body></w:document>"#;
+    let bytes = package(&[("word/document.xml", document)], &[]);
+    let (blocks, _, _) = docx::import(&bytes, &mut store()).unwrap();
+    let rules = blocks.iter().filter(|b| matches!(b, Block::Rule)).count();
+    assert_eq!(rules, 1, "{blocks:?}");
+}

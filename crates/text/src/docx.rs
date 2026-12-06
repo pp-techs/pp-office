@@ -1317,7 +1317,7 @@ impl<'a> Reader<'a> {
             style_marks.font_size = chain.iter().find_map(|s| s.size).or(self.base_size);
             style_marks.color = chain.iter().find_map(|s| s.color.clone());
         }
-        let rule = ppr.and_then(|x| child(x, "pBdr")).and_then(|b| child(b, "bottom")).is_some();
+        let rule = ppr.and_then(|x| child(x, "pBdr")).and_then(|b| child(b, "bottom")).is_some_and(|b| !matches!(wattr(b, "val"), Some("none" | "nil")));
         // Spacing: the paragraph's own, else its style's, else the document's.
         let own = Spacing::read(ppr);
         let from_style = style.or(self.default_para.as_deref()).map(|st| self.style_chain(st).iter().fold(Spacing::default(), |acc, s| acc.or(s.spacing))).unwrap_or_default();
