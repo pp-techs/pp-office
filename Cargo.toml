@@ -4,7 +4,7 @@ members = ["crates/core", "crates/server", "crates/text", "crates/wasm"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.2.6"
+version = "0.2.7"
 edition = "2021"
 license = "AGPL-3.0-only"
 
