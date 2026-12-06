@@ -497,16 +497,16 @@ function Writer({
             {peers.length > 6 && <span className="avatar more">+{peers.length - 6}</span>}
           </div>
           {canShare && (
-            <Button size="sm" onMouseDown={keepFocus} onClick={askToShare}>
+            <Button onMouseDown={keepFocus} onClick={askToShare}>
               {t("Chia sẻ")}
             </Button>
           )}
           {!session.frozen && (
             <>
-              <Button variant="ghost" size="icon" title={t("Lịch sử")} aria-label={t("Lịch sử")} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
+              <Button variant="ghost" size="icon-lg" title={t("Lịch sử")} aria-label={t("Lịch sử")} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
                 <History />
               </Button>
-              <Button variant="ghost" size="icon" title={t("Nhận xét")} aria-label={t("Nhận xét")} aria-pressed={panel === "comments"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
+              <Button variant="ghost" size="icon-lg" title={t("Nhận xét")} aria-label={t("Nhận xét")} aria-pressed={panel === "comments"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
                 <MessageSquareText />
               </Button>
             </>

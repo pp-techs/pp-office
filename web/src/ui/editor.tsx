@@ -362,7 +362,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
         </div>
         <div className="title-side">
           {canShare && (
-            <Button size="sm" onMouseDown={keepFocus} onClick={askToShare}>
+            <Button onMouseDown={keepFocus} onClick={askToShare}>
               {t("Chia sẻ")}
             </Button>
           )}
@@ -389,7 +389,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
             {peers.length > 6 && <span className="avatar more">+{peers.length - 6}</span>}
           </div>
           {!session.frozen && (
-            <Button variant="ghost" size="icon" title={t("Lịch sử")} aria-label={t("Lịch sử")} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
+            <Button variant="ghost" size="icon-lg" title={t("Lịch sử")} aria-label={t("Lịch sử")} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
               <History />
             </Button>
           )}

@@ -18,6 +18,7 @@ const buttonVariants = cva(
       size: {
         default: "tw:h-8 tw:gap-1.5 tw:px-3 tw:text-[13px] tw:[&_svg:not([class*=size-])]:size-[15px]",
         sm: "tw:h-6 tw:gap-1 tw:px-2 tw:text-xs tw:[&_svg:not([class*=size-])]:size-3",
+        "icon-lg": "tw:size-8 tw:[&_svg:not([class*=size-])]:size-4",
         icon: "tw:size-7 tw:[&_svg:not([class*=size-])]:size-4",
         toolbar: "tw:h-7 tw:min-w-7 tw:gap-0.5 tw:px-[5px] tw:text-[13px] tw:font-normal tw:[&_svg:not([class*=size-])]:size-4",
       },
