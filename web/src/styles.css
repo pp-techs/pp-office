@@ -1435,9 +1435,32 @@ kbd {
 }
 
 .doc-row {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
+}
+
+/* Opens the outline, as the round button at the left of Google's page. */
+.doc-row > .outline-open {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 5;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--control-active);
+}
+
+.doc-row > .outline-open.ruled {
+  left: 34px;
+}
+
+@media print {
+  .outline-open {
+    display: none;
+  }
 }
 
 .vruler-bar {

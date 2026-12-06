@@ -162,3 +162,12 @@ test("find by regular expression, and replace with its groups", async ({ browser
   await bar.getByRole("button", { name: "Thay thế tất cả" }).click();
   await expect(body(a).locator("p")).toHaveText("mã 12/AB, mã 345/CD, không mã");
 });
+
+test("a button beside the page opens the outline", async ({ page, request }) => {
+  const { id } = await (await request.post("/api/docs", { data: { kind: "text" } })).json();
+  await page.goto(`/d/${id}`);
+  const open = page.locator(".outline-open");
+  await open.click();
+  await expect(page.getByRole("complementary", { name: "Dàn ý tài liệu" })).toBeVisible();
+  await expect(open).toHaveCount(0);
+});

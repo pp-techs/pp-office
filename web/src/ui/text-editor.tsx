@@ -5,7 +5,7 @@ import { caps } from "../caps";
 import { EditorContent, useEditor, useEditorState, type Editor as Tiptap } from "@tiptap/react";
 import { askToShare, reportMentions, useCanShare, useReportName } from "../embed";
 import { SaveState } from "./save-state";
-import { FileText, History, LoaderCircle, Lock, MessageSquareText } from "lucide-react";
+import { FileText, History, List, LoaderCircle, Lock, MessageSquareText } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, apiFetch, apiUrl, credentials } from "../sync";
 import { allowed, COMMANDS, pressed, type Access } from "../text/commands";
@@ -549,6 +549,11 @@ function Writer({
         <div className="doc-col">
           {ruler && editor && editable && <Ruler editor={editor} page={page} sheet={sheet} onPage={(next) => writePage(session.doc, next)} />}
           <div className="doc-row">
+          {!outline && editor && (
+            <Button variant="ghost" size="icon" className={`btn outline-open${ruler && paged && editable ? " ruled" : ""}`} title={t("Dàn ý")} aria-label={t("Dàn ý")} onMouseDown={keepFocus} onClick={toggleOutline}>
+              <List size={18} />
+            </Button>
+          )}
           {ruler && paged && editor && editable && <VerticalRuler page={page} sheet={sheet} zoom={zoom} onPage={(next) => writePage(session.doc, next)} />}
           <div className="doc-scroll" onMouseDown={(e) => e.target === e.currentTarget && editor?.commands.focus("end")} onContextMenu={tableMenu}>
             <div
