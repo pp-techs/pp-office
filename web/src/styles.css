@@ -1370,6 +1370,8 @@ kbd {
 :root {
   --doc: #2f6fd6;
   --doc-ink: #1f56ad;
+  /* Around the paper, as in Google Docs. */
+  --doc-canvas: #f9fbfd;
   --comment: #fbe8a6;
   --comment-active: #f6cf4d;
 }
@@ -1482,7 +1484,7 @@ kbd {
   min-height: 0;
   min-width: 0;
   overflow: auto;
-  background: var(--bg);
+  background: var(--doc-canvas);
   padding: 20px 16px 80px;
 }
 
@@ -1577,7 +1579,7 @@ kbd {
 }
 
 .doc-body a {
-  color: var(--doc);
+  color: #1155cc;
   text-decoration: underline;
   cursor: text;
 }
@@ -1616,11 +1618,63 @@ kbd {
   margin: 1.2em 0;
 }
 
-/* Text half an inch in, bullet in between, as in Google Docs and Word. */
+/* Text half an inch in, the bullet a quarter inch in, as in Google Docs and
+   Word; each level half an inch further. The browser's own marker sits right
+   against the text, so the marker is drawn here. Bullets go ● ○ ■ and numbers
+   1. a. i. by level, then round again. */
 .doc-body ul,
 .doc-body ol {
   padding-left: 48px;
   margin: 0;
+  list-style: none;
+}
+
+.doc-body :is(ul:not([data-type="taskList"]), ol) > li {
+  position: relative;
+}
+
+.doc-body :is(ul:not([data-type="taskList"]), ol) > li::before {
+  position: absolute;
+  left: -24px;
+  white-space: nowrap;
+}
+
+.doc-body ul:not([data-type="taskList"]) > li::before {
+  content: "●";
+}
+.doc-body :is(ul, ol) ul:not([data-type="taskList"]) > li::before {
+  content: "○";
+}
+.doc-body :is(ul, ol) :is(ul, ol) ul:not([data-type="taskList"]) > li::before {
+  content: "■";
+}
+.doc-body :is(ul, ol) :is(ul, ol) :is(ul, ol) ul:not([data-type="taskList"]) > li::before {
+  content: "●";
+}
+.doc-body :is(ul, ol) :is(ul, ol) :is(ul, ol) :is(ul, ol) ul:not([data-type="taskList"]) > li::before {
+  content: "○";
+}
+.doc-body :is(ul, ol) :is(ul, ol) :is(ul, ol) :is(ul, ol) :is(ul, ol) ul:not([data-type="taskList"]) > li::before {
+  content: "■";
+}
+
+.doc-body ol > li::before {
+  content: counter(list-item) ".";
+}
+.doc-body :is(ul, ol) ol > li::before {
+  content: counter(list-item, lower-alpha) ".";
+}
+.doc-body :is(ul, ol) :is(ul, ol) ol > li::before {
+  content: counter(list-item, lower-roman) ".";
+}
+.doc-body :is(ul, ol) :is(ul, ol) :is(ul, ol) ol > li::before {
+  content: counter(list-item) ".";
+}
+.doc-body :is(ul, ol) :is(ul, ol) :is(ul, ol) :is(ul, ol) ol > li::before {
+  content: counter(list-item, lower-alpha) ".";
+}
+.doc-body :is(ul, ol) :is(ul, ol) :is(ul, ol) :is(ul, ol) :is(ul, ol) ol > li::before {
+  content: counter(list-item, lower-roman) ".";
 }
 
 .doc-body li > p {
@@ -1665,7 +1719,7 @@ kbd {
 
 .doc-body .tableWrapper {
   overflow-x: auto;
-  margin: 0.8em 0;
+  margin: 0;
 }
 
 .doc-body table {
@@ -1674,19 +1728,20 @@ kbd {
   width: 100%;
 }
 
-/* 1pt black unless the table says otherwise (--tb-width, --tb-color), as in Google Docs. */
+/* 1pt black unless the table says otherwise (--tb-width, --tb-color), and
+   5pt inside, as in Google Docs. */
 .doc-body td,
 .doc-body th {
   border: var(--tb-width, 1pt) solid var(--tb-color, #000);
-  padding: 5px 8px;
+  padding: 5pt;
   vertical-align: top;
   min-width: 2em;
   position: relative;
 }
 
+/* Google Docs has no header cells: a header row from Markdown or Word is only bold. */
 .doc-body th {
-  background: #f1f3f2;
-  font-weight: 600;
+  font-weight: 700;
   text-align: left;
 }
 
@@ -2692,6 +2747,7 @@ kbd {
   --control-active: #3a4245;
   --tool-ink: #d3d9d6;
   --footer-bg: #1a1e1f;
+  --doc-canvas: #16191a;
   --shadow: 0 6px 24px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 
@@ -2813,6 +2869,7 @@ kbd {
     break-inside: avoid;
   }
   .print-sheet {
+    font-size: 10pt;
     border-collapse: collapse;
     table-layout: fixed;
   }
