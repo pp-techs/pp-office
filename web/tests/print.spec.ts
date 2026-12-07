@@ -48,7 +48,7 @@ test("charts and images are printed where they float over the cells", async ({ p
   const ops = [
     { t: "input", sheet: 1, cells: [[1, 1, "a"], [1, 2, "1"], [2, 1, "b"], [2, 2, "2"]] },
     { t: "extra", sheet: 1, kind: "chart", id: "c1", value: { anchor: { r: 4, c: 1 }, dx: 0, dy: 0, w: 300, h: 200, type: "column", rect: { r1: 1, c1: 1, r2: 2, c2: 2 }, title: "Doanh số", headerRow: false, labelCol: true } },
-    // Column C starts after two columns of 90, row 3 after two rows of 25.
+    // Column C starts after two columns of 100, row 3 after two rows of 21.
     { t: "extra", sheet: 1, kind: "image", id: "i1", value: { anchor: { r: 3, c: 3 }, dx: 5, dy: 2, w: 40, h: 30, src: dot } },
   ];
   expect((await page.request.post(`/api/docs/${id}/ops`, { data: { ops } })).ok()).toBe(true);
@@ -65,10 +65,10 @@ test("charts and images are printed where they float over the cells", async ({ p
   await expect(chart).toHaveAttribute("src", /^data:image\/png/);
   expect(await chart.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThanOrEqual(300);
   const image = page.locator(`.print-root img[src="${dot}"]`);
-  await expect(image).toHaveCSS("left", "185px");
-  await expect(image).toHaveCSS("top", "52px");
+  await expect(image).toHaveCSS("left", "205px");
+  await expect(image).toHaveCSS("top", "44px");
   // The paper reaches down to the last thing on it.
-  expect((await page.locator(".print-root > div").boundingBox())!.height).toBeGreaterThanOrEqual(275);
+  expect((await page.locator(".print-root > div").boundingBox())!.height).toBeGreaterThanOrEqual(263);
 });
 
 test("frozen rows head every page", async ({ page }) => {
@@ -100,7 +100,7 @@ test("the page can be turned, fitted to its width and printed without gridlines"
     };
   });
   const { id } = await (await page.request.post("/api/docs", { data: { kind: "sheet" } })).json();
-  // Twenty columns of 90 are far wider than a sheet of A4.
+  // Twenty columns of 100 are far wider than a sheet of A4.
   const ops = [{ t: "input", sheet: 1, cells: [[1, 1, "đầu"], [1, 20, "cuối"]] }];
   expect((await page.request.post(`/api/docs/${id}/ops`, { data: { ops } })).ok()).toBe(true);
   await page.goto(`/d/${id}?user=An`);

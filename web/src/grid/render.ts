@@ -5,11 +5,21 @@ import { DEFAULT_SHEET_FONT, ensureFont, stack } from "../fonts";
 import { colName, MAX_COL, MAX_ROW, type BorderSpec, type Rect, type RStyle, type VCell } from "../types";
 import type { GridView } from "./grid-view";
 
-export const FONT_SCALE = 13 / 12;
+/** Pixels for a point of font size, as in Google Sheets and Excel at 100%:
+ * 10 pt is 13.3 px. */
+export const FONT_SCALE = 4 / 3;
+/** The size of text that has none of its own, as the server leaves it out. */
+export const DEFAULT_FONT_SIZE = 10;
+/** Space between a cell's edge and its text, as in Google Sheets. */
+export const CELL_PAD = 3;
+/** The distance between wrapped lines, for each pixel of font size. */
+export const LINE_HEIGHT = 1.2;
 const GRID = "#e1e3e6";
 const HEADER_BG = "#f6f8f9";
 const HEADER_LINE = "#c9ccd1";
 const HEADER_TEXT = "#5f6368";
+/** The thick gray bar where the frozen rows and columns end. */
+const FREEZE_BAR = "#c4c7c5";
 const SELECT = "#1a73e8";
 /** How far left of the view cells are read, so long text can run into it. */
 const OVERFLOW_COLS = 12;
@@ -51,8 +61,8 @@ interface Pane {
 }
 
 export function fontOf(st: RStyle | undefined, zoom: number): string {
-  const px = (st?.sz ?? 12) * FONT_SCALE * zoom;
-  const font = `${st?.i ? "italic " : ""}${st?.b ? "600 " : ""}${px}px ${stack(st?.fn ?? DEFAULT_SHEET_FONT)}`;
+  const px = (st?.sz ?? DEFAULT_FONT_SIZE) * FONT_SCALE * zoom;
+  const font = `${st?.i ? "italic " : ""}${st?.b ? "bold " : ""}${px}px ${stack(st?.fn ?? DEFAULT_SHEET_FONT)}`;
   ensureFont(font);
   return font;
 }
@@ -179,9 +189,21 @@ export function render(g: GridView) {
   drawHeaders(g, panes);
 
   // Where the frozen rows and columns end.
-  ctx.fillStyle = "#b8bcc2";
-  if (g.fc > 0) ctx.fillRect(HW + FW - 1, 0, 2, H);
-  if (g.fr > 0) ctx.fillRect(0, HH + FH - 1, W, 2);
+  ctx.fillStyle = FREEZE_BAR;
+  if (g.fc > 0) ctx.fillRect(HW + FW - 2, 0, 4, H);
+  if (g.fr > 0) ctx.fillRect(0, HH + FH - 2, W, 4);
+}
+
+// In a pane every column is placed the same way: scrolled in the panes that
+// scroll sideways, not in the frozen ones, whichever side of the freeze line
+// the column is on. What crosses the line (a merge, a selection) is then one
+// box in each pane, cut at the pane's edge, and nothing of the other side's
+// cells reaches into it.
+function colIn(g: GridView, p: Pane, c: number) {
+  return g.colLeftIn(c, p.c1 > g.fc);
+}
+function rowIn(g: GridView, p: Pane, r: number) {
+  return g.rowTopIn(r, p.r1 > g.fr);
 }
 
 function drawPane(g: GridView, p: Pane) {
@@ -220,11 +242,11 @@ function drawPane(g: GridView, p: Pane) {
 
   const boxOf = (r: number, c: number, m?: Rect) => {
     if (m) {
-      const x = g.colLeft(m.c1);
-      const y = g.rowTop(m.r1);
-      return { x, y, w: g.colLeft(m.c2) + g.colW(m.c2) - x, h: g.rowTop(m.r2) + g.rowH(m.r2) - y };
+      const x = colIn(g, p, m.c1);
+      const y = rowIn(g, p, m.r1);
+      return { x, y, w: colIn(g, p, m.c2) + g.colW(m.c2) - x, h: rowIn(g, p, m.r2) + g.rowH(m.r2) - y };
     }
-    return { x: g.colLeft(c), y: g.rowTop(r), w: g.colW(c), h: g.rowH(r) };
+    return { x: colIn(g, p, c), y: rowIn(g, p, r), w: g.colW(c), h: g.rowH(r) };
   };
 
   // A cell on the other side of a freeze line is that pane's to draw: here
@@ -239,13 +261,13 @@ function drawPane(g: GridView, p: Pane) {
     const b = Math.min(max, p.c2);
     if (a > b) continue;
     ctx.fillStyle = bg;
-    ctx.fillRect(g.colLeft(a), p.y, g.colLeft(b) + g.colW(b) - g.colLeft(a), p.h);
+    ctx.fillRect(colIn(g, p, a), p.y, colIn(g, p, b) + g.colW(b) - colIn(g, p, a), p.h);
   }
   for (const [r, sid] of vp.rowStyles) {
     const bg = styles[sid]?.bg;
     if (!bg || r < p.r1 || r > p.r2) continue;
     ctx.fillStyle = bg;
-    ctx.fillRect(p.x, g.rowTop(r), p.w, g.rowH(r));
+    ctx.fillRect(p.x, rowIn(g, p, r), p.w, g.rowH(r));
   }
 
   // Gridlines.
@@ -253,11 +275,11 @@ function drawPane(g: GridView, p: Pane) {
     ctx.fillStyle = GRID;
     for (let c = p.c1; c <= p.c2; c++) {
       const w = g.colW(c);
-      if (w > 0) ctx.fillRect(Math.round(g.colLeft(c) + w) - 1, p.y, 1, p.h);
+      if (w > 0) ctx.fillRect(Math.round(colIn(g, p, c) + w) - 1, p.y, 1, p.h);
     }
     for (let r = p.r1; r <= p.r2; r++) {
       const h = g.rowH(r);
-      if (h > 0) ctx.fillRect(p.x, Math.round(g.rowTop(r) + h) - 1, p.w, 1);
+      if (h > 0) ctx.fillRect(p.x, Math.round(rowIn(g, p, r) + h) - 1, p.w, 1);
     }
   }
 
@@ -307,7 +329,7 @@ function drawPane(g: GridView, p: Pane) {
     const b = boxOf(r, c, m);
     if (b.w <= 0 || b.h <= 0) continue;
     const st: RStyle = styles[sid] ?? {};
-    const pad = 4 * z;
+    const pad = CELL_PAD * z;
 
     if (extra?.bar) {
       const bar = extra.bar;
@@ -333,8 +355,8 @@ function drawPane(g: GridView, p: Pane) {
       ctx.font = font;
       lastFont = font;
     }
-    const px = (st.sz ?? 12) * FONT_SCALE * z;
-    const lineH = Math.round(px * 1.3);
+    const px = (st.sz ?? DEFAULT_FONT_SIZE) * FONT_SCALE * z;
+    const lineH = Math.round(px * LINE_HEIGHT);
     const isLink = links.has(key);
     let align = st.ha ?? (kind === "n" ? "r" : kind === "s" ? "l" : "c");
     let shown = text;
@@ -380,12 +402,28 @@ function drawPane(g: GridView, p: Pane) {
             }
             clipX = b.x - got;
             clipW = b.w + got;
+          } else {
+            // Centred: half on each side, as far as the cells there are empty.
+            let left = c;
+            let right = c;
+            let gotL = 0;
+            let gotR = 0;
+            while (gotL < need / 2 && left > 1 && !filled.has(r * 20000 + left - 1) && !inMerge.has(r * 20000 + left - 1)) {
+              left--;
+              gotL += g.colW(left);
+            }
+            while (gotR < need / 2 && right < fc2 + 4 && !filled.has(r * 20000 + right + 1) && !inMerge.has(r * 20000 + right + 1)) {
+              right++;
+              gotR += g.colW(right);
+            }
+            clipX = b.x - gotL;
+            clipW = b.w + gotL + gotR;
           }
           if (clipW > b.w) {
             // The gridlines the text crosses are taken out.
             ctx.fillStyle = st.bg ?? "#fff";
-            if (align === "l") ctx.fillRect(b.x + b.w - 1, b.y, clipW - b.w, b.h - 1);
-            else ctx.fillRect(clipX, b.y, clipW - b.w, b.h - 1);
+            if (clipX < b.x) ctx.fillRect(clipX, b.y, b.x - clipX, b.h - 1);
+            if (clipX + clipW > b.x + b.w) ctx.fillRect(b.x + b.w - 1, b.y, clipX + clipW - b.x - b.w, b.h - 1);
           }
         }
       }
@@ -426,7 +464,7 @@ function drawPane(g: GridView, p: Pane) {
         const total = widths.reduce((a, w) => a + w, 0);
         let x = align === "l" ? tx : align === "r" ? tx - total : tx - total / 2;
         pieces.forEach((piece, n) => {
-          const size = (piece.st.sz ?? 12) * FONT_SCALE * z;
+          const size = (piece.st.sz ?? DEFAULT_FONT_SIZE) * FONT_SCALE * z;
           ctx.font = fontOf(piece.st, z);
           ctx.fillStyle = piece.st.fc ?? color;
           ctx.fillText(piece.text, x, ly);
@@ -473,10 +511,10 @@ function drawPane(g: GridView, p: Pane) {
     // between the cells under it are gone.
     const m = inMerge.get(r * 20000 + c) ?? g.mergeAt(r, c);
     const first = !m || (r === m.r1 && c === m.c1);
-    const x = Math.round(g.colLeft(first && m ? m.c1 : c));
-    const y = Math.round(g.rowTop(first && m ? m.r1 : r));
-    const w = Math.round(g.colLeft(first && m ? m.c2 : c) + g.colW(first && m ? m.c2 : c)) - x;
-    const h = Math.round(g.rowTop(first && m ? m.r2 : r) + g.rowH(first && m ? m.r2 : r)) - y;
+    const x = Math.round(colIn(g, p, first && m ? m.c1 : c));
+    const y = Math.round(rowIn(g, p, first && m ? m.r1 : r));
+    const w = Math.round(colIn(g, p, first && m ? m.c2 : c) + g.colW(first && m ? m.c2 : c)) - x;
+    const h = Math.round(rowIn(g, p, first && m ? m.r2 : r) + g.rowH(first && m ? m.r2 : r)) - y;
     if (w <= 0 || h <= 0) continue;
     if (st.bt && (first || r === m!.r1)) borderLine(ctx, st.bt, x - 1, y, x + w, y);
     if (st.bb && (first || r === m!.r2)) borderLine(ctx, st.bb, x - 1, y + h, x + w, y + h);
@@ -517,11 +555,11 @@ function drawPane(g: GridView, p: Pane) {
     // The filtered range is outlined.
     const a = clampRect(f.rect, p);
     if (a) {
-      const x = g.colLeft(a.c1);
-      const y = g.rowTop(a.r1);
+      const x = colIn(g, p, a.c1);
+      const y = rowIn(g, p, a.r1);
       ctx.strokeStyle = "#188038";
       ctx.lineWidth = 1;
-      ctx.strokeRect(x - 0.5, y - 0.5, g.colLeft(a.c2) + g.colW(a.c2) - x, g.rowTop(a.r2) + g.rowH(a.r2) - y);
+      ctx.strokeRect(x - 0.5, y - 0.5, colIn(g, p, a.c2) + g.colW(a.c2) - x, rowIn(g, p, a.r2) + g.rowH(a.r2) - y);
     }
   }
   for (const e of session.extrasOf(g.sheet, "comment")) {
@@ -557,9 +595,9 @@ function clampRect(r: Rect, p: Pane): Rect | null {
 function rangeBox(g: GridView, r: Rect, p: Pane) {
   const a = clampRect(r, p);
   if (!a) return null;
-  const x = Math.round(g.colLeft(a.c1));
-  const y = Math.round(g.rowTop(a.r1));
-  return { x, y, w: Math.round(g.colLeft(a.c2) + g.colW(a.c2)) - x, h: Math.round(g.rowTop(a.r2) + g.rowH(a.r2)) - y };
+  const x = Math.round(colIn(g, p, a.c1));
+  const y = Math.round(rowIn(g, p, a.r1));
+  return { x, y, w: Math.round(colIn(g, p, a.c2) + g.colW(a.c2)) - x, h: Math.round(rowIn(g, p, a.r2) + g.rowH(a.r2)) - y };
 }
 
 function drawOverlays(g: GridView, p: Pane) {
@@ -690,8 +728,8 @@ function drawHandle(g: GridView, p: Pane, r: Rect) {
   if (!g.session.canWrite || r.r2 >= MAX_ROW || r.c2 >= MAX_COL) return;
   if (r.r2 < p.r1 || r.r2 > p.r2 || r.c2 < p.c1 || r.c2 > p.c2) return;
   const ctx = g.ctx;
-  const x = Math.round(g.colLeft(r.c2) + g.colW(r.c2));
-  const y = Math.round(g.rowTop(r.r2) + g.rowH(r.r2));
+  const x = Math.round(colIn(g, p, r.c2) + g.colW(r.c2));
+  const y = Math.round(rowIn(g, p, r.r2) + g.rowH(r.r2));
   ctx.fillStyle = "#fff";
   ctx.fillRect(x - 5, y - 5, 8, 8);
   ctx.fillStyle = SELECT;

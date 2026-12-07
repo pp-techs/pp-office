@@ -9,12 +9,13 @@ use crate::a1;
 use crate::doc::Doc;
 use crate::ops::{Rect, SheetId, MAX_COL, MAX_ROW};
 
-pub const DEFAULT_COL_WIDTH: f64 = 90.0;
-pub const DEFAULT_ROW_HEIGHT: f64 = 25.0;
+pub const DEFAULT_COL_WIDTH: f64 = 100.0;
+pub const DEFAULT_ROW_HEIGHT: f64 = 21.0;
 /// What the web client draws a cell without a font in; new workbooks start in
 /// it, older ones name `Inter` and stay so.
 pub const DEFAULT_FONT: &str = "Arial";
-pub const DEFAULT_FONT_SIZE: i32 = 12;
+/// The font size of a new sheet, in points: Google Sheets' and Excel's 10.
+pub const DEFAULT_FONT_SIZE: i32 = 10;
 
 impl Doc {
     fn color(&self, c: &Color) -> Option<String> {

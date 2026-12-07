@@ -1,16 +1,18 @@
 #![deny(missing_docs)]
 
-/// Default column width in pixels
-pub(crate) const DEFAULT_COLUMN_WIDTH: f64 = 90.0;
+/// Default column width in pixels, as in Google Sheets
+pub(crate) const DEFAULT_COLUMN_WIDTH: f64 = 100.0;
 
-/// Default row height in pixels
-pub(crate) const DEFAULT_ROW_HEIGHT: f64 = 25.0;
+/// Default row height in pixels, as in Google Sheets
+pub(crate) const DEFAULT_ROW_HEIGHT: f64 = 21.0;
 
-/// A column width of Excel value `w` will result in `w * COLUMN_WIDTH_FACTOR` pixels
-pub const COLUMN_WIDTH_FACTOR: f64 = 9.0;
+/// A column width of Excel value `w` will result in `w * COLUMN_WIDTH_FACTOR` pixels.
+/// Excel's widths count digits of its default font, 7 pixels each at 100%.
+pub const COLUMN_WIDTH_FACTOR: f64 = 7.0;
 
-/// A row height of Excel value `h` will result in `h * ROW_HEIGHT_FACTOR` pixels
-pub const ROW_HEIGHT_FACTOR: f64 = 1.5625; // 25.0 / 16.0
+/// A row height of Excel value `h` (points) will result in `h * ROW_HEIGHT_FACTOR` pixels:
+/// 96 pixels to 72 points, as Excel and Google Sheets draw at 100%.
+pub const ROW_HEIGHT_FACTOR: f64 = 4.0 / 3.0;
 
 /// Default window height in pixels
 pub(crate) const DEFAULT_WINDOW_HEIGHT: i64 = 600;
@@ -44,7 +46,8 @@ mod tests {
     use super::*;
     #[test]
     fn test_constants() {
-        assert_eq!(COLUMN_WIDTH_FACTOR * 10.0, DEFAULT_COLUMN_WIDTH);
-        assert_eq!(ROW_HEIGHT_FACTOR * 16.0, DEFAULT_ROW_HEIGHT);
+        // Excel's own default row, 15 points, is 20 pixels.
+        assert_eq!(ROW_HEIGHT_FACTOR * 15.0, 20.0);
+        assert_eq!(COLUMN_WIDTH_FACTOR * 8.0, 56.0);
     }
 }

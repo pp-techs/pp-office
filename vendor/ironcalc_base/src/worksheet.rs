@@ -558,7 +558,7 @@ impl Worksheet {
                     return Ok(0.0);
                 }
                 if col.custom_width {
-                    return Ok(col.width * constants::COLUMN_WIDTH_FACTOR);
+                    return Ok((col.width * constants::COLUMN_WIDTH_FACTOR).round());
                 }
                 break;
             }
@@ -578,7 +578,7 @@ impl Worksheet {
             let max = col.max;
             if column >= min && column <= max {
                 if col.custom_width {
-                    return Ok(col.width * constants::COLUMN_WIDTH_FACTOR);
+                    return Ok((col.width * constants::COLUMN_WIDTH_FACTOR).round());
                 }
                 break;
             }
@@ -673,7 +673,7 @@ impl Worksheet {
                 if r.hidden {
                     return Ok(0.0);
                 }
-                return Ok(r.height * constants::ROW_HEIGHT_FACTOR);
+                return Ok((r.height * constants::ROW_HEIGHT_FACTOR).round());
             }
         }
         Ok(constants::DEFAULT_ROW_HEIGHT)

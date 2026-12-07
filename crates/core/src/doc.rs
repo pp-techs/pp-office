@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use crate::ops::*;
 use crate::transform::Shift;
-use crate::view::DEFAULT_FONT;
+use crate::view::{DEFAULT_FONT, DEFAULT_FONT_SIZE};
 
 const MAGIC: &[u8; 4] = b"PPO1";
 
@@ -167,9 +167,10 @@ impl Doc {
     pub fn new(name: &str) -> Result<Doc, String> {
         let name: &'static str = Box::leak(name.to_string().into_boxed_str());
         let mut model = Model::new_empty(name, "en", "UTC", "en")?;
-        // Google Sheets' default, where the engine's is Inter.
+        // Google Sheets' default, where the engine's is Inter 12.
         for font in &mut model.workbook.styles.fonts {
             font.name = DEFAULT_FONT.to_string();
+            font.sz = DEFAULT_FONT_SIZE;
         }
         Ok(Doc { um: UserModel::from_model(model), extras: Extras::default() })
     }
@@ -200,8 +201,8 @@ impl Doc {
                         let Ok(style) = model.get_style_for_cell(idx, row, col) else { continue };
                         let wrap = style.alignment.as_ref().is_some_and(|a| a.wrap_text);
                         // The page's sizes: see `fontOf` and the row fitting in the web client.
-                        let px = f64::from(style.font.sz) * 13.0 / 12.0;
-                        let width = model.get_column_width(idx, col).unwrap_or(0.0) - 8.0;
+                        let px = f64::from(style.font.sz) * 4.0 / 3.0;
+                        let width = model.get_column_width(idx, col).unwrap_or(0.0) - 6.0;
                         if width <= 0.0 {
                             continue;
                         }
@@ -209,7 +210,7 @@ impl Doc {
                         if lines < 2 {
                             continue;
                         }
-                        let height = (lines as f64 * (px * 1.3).round() + 6.0).min(400.0);
+                        let height = (lines as f64 * (px * 1.2).round() + 6.0).min(400.0);
                         let best = heights.entry(row).or_insert(0.0);
                         *best = best.max(height);
                     }

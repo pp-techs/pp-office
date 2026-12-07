@@ -1,5 +1,6 @@
 import { t } from "../i18n";
 import { DEFAULT_SHEET_FONT } from "../fonts";
+import { DEFAULT_FONT_SIZE } from "../grid/render";
 import { FontPicker } from "./font-picker";
 import {
   AlignCenter,
@@ -116,7 +117,7 @@ export function Toolbar({ ctx }: { ctx: EditorCtx }) {
   const cell = cmd.activeStyle(ctx);
   const st = cell.style ?? {};
   const ro = !session.canWrite;
-  const size = st.sz ?? 12;
+  const size = st.sz ?? DEFAULT_FONT_SIZE;
   const font = st.fn ?? DEFAULT_SHEET_FONT;
   const hasMerge = cmd.selectionHasMerge(ctx);
   const filter = cmd.filterOf(ctx);

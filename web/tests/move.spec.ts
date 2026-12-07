@@ -15,8 +15,8 @@ async function sheet(page: Page) {
 const values = (page: Page, id: string, ref: string) => async () => (await (await page.request.get(`/api/docs/${id}/range?ref=${ref}`)).json()).values;
 
 // A fresh sheet: a 46px row header, 90px columns, a 24px column header and 25px rows.
-const col = (box: { x: number; y: number }, c: number, part = 0.5) => [box.x + 46 + 90 * (c - 1 + part), box.y + 12] as const;
-const row = (box: { x: number; y: number }, r: number, part = 0.5) => [box.x + 20, box.y + 24 + 25 * (r - 1 + part)] as const;
+const col = (box: { x: number; y: number }, c: number, part = 0.5) => [box.x + 46 + 100 * (c - 1 + part), box.y + 12] as const;
+const row = (box: { x: number; y: number }, r: number, part = 0.5) => [box.x + 20, box.y + 24 + 21 * (r - 1 + part)] as const;
 
 async function drag(page: Page, from: readonly [number, number], to: readonly [number, number]) {
   await page.mouse.click(...from);

@@ -8,7 +8,7 @@ import { fits, type FilterValue, type ValidationValue } from "../extras";
 import type { Session, Shift } from "../sync";
 import { cellName, colName, inRect, MAX_COL, MAX_ROW, parseRect, rectName, rectOf, type Layout, type Op, type Rect } from "../types";
 import { Axis } from "./axis";
-import { fontOf, FONT_SCALE, REF_COLORS, render, wrapLines } from "./render";
+import { CELL_PAD, DEFAULT_FONT_SIZE, fontOf, FONT_SCALE, LINE_HEIGHT, REF_COLORS, render, wrapLines } from "./render";
 
 export interface Selection {
   /** The last range is the one being extended; the active cell is in it. */
@@ -80,8 +80,8 @@ export class GridView {
   editing: Editing | null = null;
 
   layout: Layout | null = null;
-  cols = new Axis(90);
-  rows = new Axis(25);
+  cols = new Axis(100);
+  rows = new Axis(21);
   merges: Rect[] = [];
   fr = 0;
   fc = 0;
@@ -275,13 +275,22 @@ export class GridView {
     return this.rows.pos(this.fr + 1) * this.zoom;
   }
   colLeft(c: number) {
-    return this.HW + this.cols.pos(c) * this.zoom - (c > this.fc ? this.sx : 0);
+    return this.colLeftIn(c, c > this.fc);
+  }
+  /** Where column `c` starts in a pane that scrolls sideways or in one that
+   * does not, whichever side of the freeze line the column is on. */
+  colLeftIn(c: number, scrolled: boolean) {
+    return this.HW + this.cols.pos(c) * this.zoom - (scrolled ? this.sx : 0);
   }
   colW(c: number) {
     return this.cols.sizeOf(c) * this.zoom;
   }
   rowTop(r: number) {
-    return this.HH + this.rows.pos(r) * this.zoom - (r > this.fr ? this.sy : 0);
+    return this.rowTopIn(r, r > this.fr);
+  }
+  /** Where row `r` starts in a pane that scrolls down or in one that does not. */
+  rowTopIn(r: number, scrolled: boolean) {
+    return this.HH + this.rows.pos(r) * this.zoom - (scrolled ? this.sy : 0);
   }
   rowH(r: number) {
     return this.rows.sizeOf(r) * this.zoom;
@@ -1113,12 +1122,12 @@ export class GridView {
           if (text === "" || this.mergeAt(r, c)) continue;
           const st = vp.styles[sid] ?? {};
           ctx.font = fontOf(st, 1);
-          const px = (st.sz ?? 12) * FONT_SCALE;
+          const px = (st.sz ?? DEFAULT_FONT_SIZE) * FONT_SCALE;
           if (axis === "col") {
             for (const line of text.split("\n")) best = Math.max(best, ctx.measureText(line).width + 12);
           } else {
-            const lines = st.wr ? wrapLines(ctx, text, Math.max(8, this.cols.sizeOf(c) - 8)) : text.split("\n");
-            best = Math.max(best, lines.length * Math.round(px * 1.3) + 6);
+            const lines = st.wr ? wrapLines(ctx, text, Math.max(8, this.cols.sizeOf(c) - 2 * CELL_PAD)) : text.split("\n");
+            best = Math.max(best, lines.length * Math.round(px * LINE_HEIGHT) + 6);
           }
         }
         if (axis === "col") {
@@ -1172,8 +1181,8 @@ export class GridView {
     const z = this.zoom;
     const st = this.session.cell(ed.sheet, row, col).style ?? {};
     const font = fontOf(st, z);
-    const px = (st.sz ?? 12) * FONT_SCALE * z;
-    const lineH = Math.round(px * 1.3);
+    const px = (st.sz ?? DEFAULT_FONT_SIZE) * FONT_SCALE * z;
+    const lineH = Math.round(px * LINE_HEIGHT);
     const ctx = this.ctx;
     ctx.save();
     ctx.font = font;
@@ -1193,7 +1202,7 @@ export class GridView {
     input.style.color = st.fc ?? "#1f1f1f";
     input.style.background = st.bg ?? "#fff";
     input.style.textAlign = st.ha === "r" ? "right" : st.ha === "c" ? "center" : "left";
-    input.style.padding = `${Math.max(1, (b.h - lineH) / 2 - 1)}px ${4 * z}px 0`;
+    input.style.padding = `${Math.max(1, (b.h - lineH) / 2 - 1)}px ${CELL_PAD * z}px 0`;
     input.style.whiteSpace = w >= maxW ? "pre-wrap" : "pre";
   }
 

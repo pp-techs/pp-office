@@ -17,8 +17,8 @@ for (const axis of ["cols", "rows"] as const) {
     const grid = page.locator(".grid-host canvas");
     await expect(grid).toBeVisible();
     const box = (await grid.boundingBox())!;
-    // Past the headers: two columns of 90px, or two rows of 25px.
-    const frozen = axis === "cols" ? { x: box.x + 50, y: box.y + 60, width: 170, height: 250 } : { x: box.x + 150, y: box.y + 28, width: 400, height: 44 };
+    // Past the headers: two columns of 100px, or two rows of 21px.
+    const frozen = axis === "cols" ? { x: box.x + 50, y: box.y + 60, width: 170, height: 250 } : { x: box.x + 150, y: box.y + 26, width: 400, height: 36 };
     const shot = async () => {
       await page.waitForTimeout(300);
       return page.screenshot({ clip: frozen });
@@ -29,6 +29,41 @@ for (const axis of ["cols", "rows"] as const) {
     expect((await shot()).equals(before)).toBe(true);
   });
 }
+
+// A merge or a selection that crosses the line is cut at it: the frozen part
+// stays whole however far the rest scrolls, and the scrolled part draws
+// nothing over the frozen columns.
+test("what crosses the freeze line stays whole on the frozen side", async ({ page }) => {
+  const { id } = await (await page.request.post("/api/docs", { data: { kind: "sheet" } })).json();
+  const rect = (r1: number, c1: number, r2: number, c2: number) => ({ r1, c1, r2, c2 });
+  const ops = [
+    { t: "input", sheet: 1, cells: [[3, 1, "a merge from A to E"], [5, 1, "A5"], [5, 2, "B5"], [5, 3, "C5"], [5, 4, "D5"], [7, 3, "a long line in C that runs on to the right"]] },
+    { t: "merge", sheet: 1, rect: rect(3, 1, 3, 5), mode: "all" },
+    { t: "style", sheet: 1, rect: rect(3, 1, 3, 5), path: "fill.color", value: "#FFF2CC" },
+    { t: "border", sheet: 1, rect: rect(3, 1, 3, 5), kind: "Outer", style: "medium", color: "#000000" },
+    { t: "border", sheet: 1, rect: rect(5, 1, 5, 4), kind: "All", style: "thin", color: "#000000" },
+    { t: "freeze", sheet: 1, cols: 2 },
+  ];
+  expect((await page.request.post(`/api/docs/${id}/ops`, { data: { ops } })).ok()).toBe(true);
+  await page.goto(`/d/${id}`);
+  const grid = page.locator(".grid-host canvas");
+  await expect(grid).toBeVisible();
+  await page.locator("input.namebox").fill("A5:D5");
+  await page.locator("input.namebox").press("Enter");
+  const box = (await grid.boundingBox())!;
+  // The two frozen columns, short of the line itself.
+  const frozen = { x: box.x + 50, y: box.y + 26, width: 177, height: 200 };
+  const shot = async () => {
+    await page.waitForTimeout(300);
+    return page.screenshot({ clip: frozen });
+  };
+  const before = await shot();
+  await page.mouse.move(box.x + 600, box.y + 300);
+  for (const dx of [60, 120, 400]) {
+    await page.mouse.wheel(dx, 0);
+    expect((await shot()).equals(before)).toBe(true);
+  }
+});
 
 test("pictures keep to their side of the freeze lines", async ({ page }) => {
   const src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
