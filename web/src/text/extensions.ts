@@ -69,8 +69,31 @@ export const CommentMark = Mark.create({
 
 const ASSET_URL = /\/api\/docs\/([A-Za-z0-9_-]+)\/assets\/([0-9a-f]{8,64})/;
 
+const RESIZE = { enabled: true, directions: ["bottom-right", "bottom-left", "top-right", "top-left"], minWidth: 24, minHeight: 24, alwaysPreserveAspectRatio: true } as const;
+
 /** Images stored with the document keep `asset:<hash>`; the page shows them through the API. */
 function assetImage(docId: string) {
+  return assetImageBase(docId).configure({ inline: false, allowBase64: false, resize: { ...RESIZE, directions: [...RESIZE.directions] } });
+}
+
+/** A picture in the line, beside text or other pictures, as Word and Google
+ * Docs place them. Pasted images still arrive as blocks; only this editor's
+ * own copies (marked `data-inline`) come back in the line. */
+function inlineAssetImage(docId: string) {
+  return assetImageBase(docId)
+    .extend({
+      name: "inlineImage",
+      parseHTML: () => [{ tag: "img[src][data-inline]:not([src^=\"data:\"])", priority: 60 }],
+      renderHTML({ HTMLAttributes }) {
+        return ["img", mergeAttributes(this.options.HTMLAttributes, HTMLAttributes, { "data-inline": "" })];
+      },
+      addCommands: () => ({}),
+      addInputRules: () => [],
+    })
+    .configure({ inline: true, allowBase64: false, resize: { ...RESIZE, directions: [...RESIZE.directions] } });
+}
+
+function assetImageBase(docId: string) {
   return Image.extend({
     addAttributes() {
       return {
@@ -86,7 +109,7 @@ function assetImage(docId: string) {
         },
       };
     },
-  }).configure({ inline: false, allowBase64: false, resize: { enabled: true, directions: ["bottom-right", "bottom-left", "top-right", "top-left"], minWidth: 24, minHeight: 24, alwaysPreserveAspectRatio: true } });
+  });
 }
 
 /** The editor's extensions; with `part`, for that header or footer: the same
@@ -130,6 +153,7 @@ export function extensions(session: TextSession, user: { name: string; color: st
     DocTableHeader,
     DocTableCell,
     assetImage(session.id),
+    inlineAssetImage(session.id),
     CommentMark,
     ...(body ? [Placeholder.configure({ placeholder: t("Bắt đầu soạn thảo…") }), CharacterCount] : []),
     Collaboration.configure({ document: session.doc, field: part ?? FIELD }),

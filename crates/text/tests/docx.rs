@@ -565,3 +565,87 @@ fn a_paragraph_border_of_none_is_not_a_rule() {
     let rules = blocks.iter().filter(|b| matches!(b, Block::Rule)).count();
     assert_eq!(rules, 1, "{blocks:?}");
 }
+
+/// A picture inside a choice of markup is read, not counted as a lost drawing:
+/// Google Docs and Word write each one with a VML fallback.
+#[test]
+fn a_picture_in_alternate_content_is_read() {
+    let document = format!(
+        r#"<?xml version="1.0"?><w:document {NS} xmlns:v="urn:schemas-microsoft-com:vml"><w:body>
+<w:p><w:r><mc:AlternateContent><mc:Choice Requires="wpg"><w:drawing><wp:inline><wp:extent cx="952500" cy="1905000"/><wp:docPr id="1" name="image1.png"/><a:graphic><a:graphicData><a:blip r:embed="rIdI"/></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape><v:imagedata r:id="rIdI"/></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>
+<w:p><w:r><mc:AlternateContent><mc:Fallback><w:pict><v:shape><v:imagedata r:id="rIdI"/></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>
+<w:p><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor><a:graphic><a:graphicData/></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict><v:rect/></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>
+</w:body></w:document>"#
+    );
+    let rels = r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rIdI" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+</Relationships>"#;
+    let bytes = package(&[("word/document.xml", &document), ("word/_rels/document.xml.rels", rels)], &[("word/media/image1.png", png())]);
+    let (blocks, _, report) = docx::import(&bytes, &mut store()).unwrap();
+    let pictures: Vec<_> = blocks.iter().filter_map(|b| if let Block::Image { width, height, .. } = b { Some((*width, *height)) } else { None }).collect();
+    // The choice is read once, with its size; a fallback alone is read too.
+    assert_eq!(pictures, [(Some(100), Some(200)), (None, None)], "{blocks:?}");
+    // A shape with no picture is still counted.
+    assert_eq!(report.0.get("drawings and shapes"), Some(&1), "{report:?}");
+}
+
+/// Pictures side by side in one Word paragraph stay side by side, and go
+/// back out in one paragraph.
+#[test]
+fn pictures_in_the_line_survive_docx() {
+    let document = format!(
+        r#"<?xml version="1.0"?><w:document {NS}><w:body>
+<w:p><w:r><w:drawing><wp:inline><wp:extent cx="952500" cy="1905000"/><wp:docPr id="1" name="a"/><a:graphic><a:graphicData><a:blip r:embed="rIdI"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r><w:r><w:t xml:space="preserve">   </w:t></w:r><w:r><w:drawing><wp:inline><wp:docPr id="2" name="b"/><a:graphic><a:graphicData><a:blip r:embed="rIdI"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
+<w:p><w:r><w:t xml:space="preserve">Xem </w:t></w:r><w:r><w:drawing><wp:anchor><wp:docPr id="3" name="c"/><a:graphic><a:graphicData><a:blip r:embed="rIdI"/></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>
+</w:body></w:document>"#
+    );
+    let rels = r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rIdI" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+</Relationships>"#;
+    let bytes = package(&[("word/document.xml", &document), ("word/_rels/document.xml.rels", rels)], &[("word/media/image1.png", png())]);
+    let (blocks, _, _) = docx::import(&bytes, &mut store()).unwrap();
+    let pic = |w: Option<u32>, h: Option<u32>| Inline::Image { src: "asset:abc123".into(), alt: None, width: w, height: h };
+    let row = Block::paragraph(vec![pic(Some(100), Some(200)), Inline::Text("   ".into(), Marks::default()), pic(None, None)]);
+    // A floating picture is kept below its paragraph.
+    let floating = Block::Image { src: "asset:abc123".into(), alt: None, title: None, width: None, height: None };
+    let content = |b: &Block| match b {
+        Block::Paragraph { inlines, .. } => Block::paragraph(inlines.clone()),
+        other => other.clone(),
+    };
+    let got: Vec<Block> = blocks.iter().map(content).collect();
+    assert_eq!(got, [row.clone(), Block::paragraph(vec![Inline::Text("Xem ".into(), Marks::default())]), floating], "{blocks:?}");
+
+    let (bytes, report) = docx::export("f", std::slice::from_ref(&row), &PageSetup::default(), &images).unwrap();
+    assert!(report.is_empty(), "{report:?}");
+    let (back, _, _) = docx::import(&bytes, &mut store()).unwrap();
+    let Block::Paragraph { inlines, .. } = &back[0] else { panic!("{back:?}") };
+    assert_eq!(inlines.iter().filter(|i| matches!(i, Inline::Image { .. })).count(), 2, "{back:?}");
+}
+
+/// Word can comment on a point between two letters, or on a space; the
+/// comment takes the word beside it, so it has text to go back out with.
+#[test]
+fn comments_on_a_point_keep_a_word() {
+    let w = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+    let document = format!(
+        r#"<?xml version="1.0"?><w:document {w}><w:body>
+<w:p><w:commentRangeStart w:id="0"/><w:ins w:id="9"><w:r></w:r></w:ins><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r><w:r><w:t>Đầu dòng</w:t></w:r></w:p>
+<w:p><w:r><w:t xml:space="preserve">Thanh toán nhanh </w:t></w:r><w:commentRangeStart w:id="1"/><w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r><w:r><w:t>qua ví</w:t></w:r></w:p>
+<w:p><w:r></w:r><w:commentRangeStart w:id="3"/><w:commentRangeEnd w:id="3"/><w:r><w:commentReference w:id="3"/></w:r></w:p>
+<w:p><w:r><w:t xml:space="preserve">ứng dụng </w:t></w:r><w:commentRangeStart w:id="2"/><w:r><w:t xml:space="preserve"> </w:t></w:r><w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r></w:p>
+<w:sectPr/></w:body></w:document>"#
+    );
+    let comments = format!(r#"<?xml version="1.0"?><w:comments {w}><w:comment w:id="0" w:author="An"><w:p><w:r><w:t>một</w:t></w:r></w:p></w:comment><w:comment w:id="1" w:author="An"><w:p><w:r><w:t>hai</w:t></w:r></w:p></w:comment><w:comment w:id="2" w:author="An"><w:p><w:r><w:t>ba</w:t></w:r></w:p></w:comment><w:comment w:id="3" w:author="An"><w:p><w:r><w:t>bốn</w:t></w:r></w:p></w:comment></w:comments>"#);
+    let bytes = package(&[("word/document.xml", &document), ("word/comments.xml", &comments)], &[]);
+    let (blocks, page, threads, report) = docx::import_with_comments(&bytes, &mut store()).unwrap();
+    assert_eq!(report.0.get("comments over no text of their own (kept without it)"), None, "{report:?}");
+    let quotes: Vec<&str> = threads.iter().map(|t| t.quote.as_str()).collect();
+    // On an empty line, the next line's first word.
+    assert_eq!(quotes, ["Đầu", "nhanh", "dụng", "ứng"]);
+
+    let (bytes, report) = docx::export_with_comments("t", &blocks, &page, &threads, &images).unwrap();
+    assert_eq!(report.0.get("comments on text that is gone"), None, "{report:?}");
+    let (back, _, again, _) = docx::import_with_comments(&bytes, &mut store()).unwrap();
+    assert_eq!(again.iter().map(|t| (t.quote.as_str(), t.messages[0].text.as_str())).collect::<Vec<_>>(), [("Đầu", "một"), ("nhanh", "hai"), ("dụng", "ba"), ("ứng", "bốn")]);
+    assert_eq!(back, blocks);
+}

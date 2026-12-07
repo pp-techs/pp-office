@@ -11,7 +11,9 @@ use yrs::{Any, Out, ReadTxn, Text, Transact, Xml, XmlFragment, XmlOut};
 type Names = BTreeMap<String, BTreeSet<String>>;
 
 /// What the editor keeps and the server deliberately does not.
-const NOT_CARRIED: [(&str, &str); 7] = [
+const NOT_CARRIED: [(&str, &str); 8] = [
+    // Word and Google Docs give a picture in the line no title.
+    ("inlineImage", "title"),
     ("orderedList", "type"),
     ("tableCell", "align"),
     ("tableHeader", "align"),
@@ -40,7 +42,8 @@ fn everything() -> Vec<Block> {
         superscript: true,
         subscript: true,
     };
-    let inlines = vec![Inline::Text("a".into(), all), Inline::Break, Inline::PageNumber, Inline::PageCount];
+    let picture = Inline::Image { src: "asset:ab".into(), alt: Some("a".into()), width: Some(10), height: Some(20) };
+    let inlines = vec![Inline::Text("a".into(), all), Inline::Break, Inline::PageNumber, Inline::PageCount, picture];
     let layout = Layout { line_height: Some(1.5), space_before: Some(6.0), space_after: Some(8.0), indent: Some(36.0), first_line: Some(-18.0), indent_right: Some(12.0) };
     let align = Some("center".to_string());
     let text = || vec![Block::paragraph(vec![Inline::Text("t".into(), Marks::default())])];

@@ -158,6 +158,12 @@ fn read_inlines<T: ReadTxn>(txn: &T, el: &XmlElementRef) -> Vec<Inline> {
             XmlOut::Element(e) if e.tag().as_ref() == "hardBreak" => out.push(Inline::Break),
             XmlOut::Element(e) if e.tag().as_ref() == "pageNumber" => out.push(Inline::PageNumber),
             XmlOut::Element(e) if e.tag().as_ref() == "pageCount" => out.push(Inline::PageCount),
+            XmlOut::Element(e) if e.tag().as_ref() == "inlineImage" => out.push(Inline::Image {
+                src: attr_str(txn, &e, "src").unwrap_or_default(),
+                alt: attr_str(txn, &e, "alt"),
+                width: attr_num(txn, &e, "width").filter(|v| *v >= 1.0).map(|v| v.round() as u32),
+                height: attr_num(txn, &e, "height").filter(|v| *v >= 1.0).map(|v| v.round() as u32),
+            }),
             _ => {}
         }
     }
@@ -396,8 +402,30 @@ fn write_inlines(txn: &mut TransactionMut, el: &XmlElementRef, inlines: &[Inline
                 index += 1;
                 text = None;
             }
+            Inline::Image { src, alt, width, height } => {
+                element(txn, el, index, "inlineImage", &image_attrs(src, alt, &None, width, height));
+                index += 1;
+                text = None;
+            }
         }
     }
+}
+
+fn image_attrs(src: &str, alt: &Option<String>, title: &Option<String>, width: &Option<u32>, height: &Option<u32>) -> Vec<(&'static str, Any)> {
+    let mut attrs = vec![("src", s(src))];
+    if let Some(w) = width {
+        attrs.push(("width", int(*w as i64)));
+    }
+    if let Some(h) = height {
+        attrs.push(("height", int(*h as i64)));
+    }
+    if let Some(a) = alt {
+        attrs.push(("alt", s(a)));
+    }
+    if let Some(t) = title {
+        attrs.push(("title", s(t)));
+    }
+    attrs
 }
 
 fn element<F: XmlFragment>(txn: &mut TransactionMut, parent: &F, index: u32, tag: &str, attrs: &[(&str, Any)]) -> XmlElementRef {
@@ -471,20 +499,7 @@ pub fn write_block<F: XmlFragment>(txn: &mut TransactionMut, parent: &F, index: 
             element(txn, parent, index, "tableOfContents", &[]);
         }
         Block::Image { src, alt, title, width, height } => {
-            let mut attrs = vec![("src", s(src))];
-            if let Some(w) = width {
-                attrs.push(("width", int(*w as i64)));
-            }
-            if let Some(h) = height {
-                attrs.push(("height", int(*h as i64)));
-            }
-            if let Some(a) = alt {
-                attrs.push(("alt", s(a)));
-            }
-            if let Some(t) = title {
-                attrs.push(("title", s(t)));
-            }
-            element(txn, parent, index, "image", &attrs);
+            element(txn, parent, index, "image", &image_attrs(src, alt, title, width, height));
         }
         Block::Table { rows, look } => {
             let mut attrs = vec![];

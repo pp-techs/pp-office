@@ -1822,6 +1822,14 @@ kbd {
   max-width: 100%;
 }
 
+/* A picture in the line sits on it, beside text or other pictures. */
+.doc-body img[data-inline],
+.doc-body [data-resize-container][data-node="inlineImage"] {
+  display: inline-block;
+  margin: 0;
+  vertical-align: bottom;
+}
+
 .doc-body [data-resize-handle] {
   width: 10px;
   height: 10px;
@@ -2032,7 +2040,7 @@ kbd {
 /* Wider than the sheet, to hide its shadow; the sheets' edges come from the white parts. */
 .doc-body .page-band {
   margin: 0 -4px;
-  background: var(--bg);
+  background: var(--doc-canvas);
 }
 
 .doc-body .page-rest {

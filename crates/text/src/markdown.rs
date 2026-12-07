@@ -135,16 +135,18 @@ fn escape_line_start(line: String) -> String {
 /// Inline content as Markdown. `br` is what a line break becomes.
 pub fn inlines_md(inlines: &[Inline], br: &str) -> String {
     // Spaces at the edges of a formatted run go outside its delimiters.
-    let mut runs: Vec<(String, Marks)> = Vec::new();
+    // The flag marks a run written as it is (an image).
+    let mut runs: Vec<(String, Marks, bool)> = Vec::new();
     for i in inlines {
         match i {
-            Inline::Break => runs.push(("\n".into(), Marks::default())),
+            Inline::Break => runs.push(("\n".into(), Marks::default(), false)),
             // Only headers and footers have one; Markdown has neither.
             Inline::PageNumber | Inline::PageCount => {}
+            Inline::Image { src, alt, .. } => runs.push((image_md(src, alt, &None), Marks::default(), true)),
             Inline::Text(t, m) => {
                 let m = Marks { comment: None, color: None, ..m.clone() };
                 if m.code || m.is_plain() {
-                    runs.push((t.clone(), m));
+                    runs.push((t.clone(), m, false));
                     continue;
                 }
                 let core = t.trim();
@@ -152,13 +154,13 @@ pub fn inlines_md(inlines: &[Inline], br: &str) -> String {
                 let trail = &t[t.trim_end().len()..];
                 let edge = Marks { link: m.link.clone(), ..Marks::default() };
                 if !lead.is_empty() {
-                    runs.push((lead.into(), edge.clone()));
+                    runs.push((lead.into(), edge.clone(), false));
                 }
                 if !core.is_empty() {
-                    runs.push((core.into(), m));
+                    runs.push((core.into(), m, false));
                 }
                 if !trail.is_empty() {
-                    runs.push((trail.into(), edge));
+                    runs.push((trail.into(), edge, false));
                 }
             }
         }
@@ -166,7 +168,7 @@ pub fn inlines_md(inlines: &[Inline], br: &str) -> String {
     let mut out = String::new();
     let mut stack: Vec<Delim> = Vec::new();
     let mut link: Option<String> = None;
-    for (text, marks) in &runs {
+    for (text, marks, raw) in &runs {
         if text == "\n" && marks.is_plain() {
             while let Some(d) = stack.pop() {
                 out.push_str(&close(d, &link));
@@ -189,7 +191,9 @@ pub fn inlines_md(inlines: &[Inline], br: &str) -> String {
             stack.push(*d);
         }
         link = marks.link.clone();
-        if marks.code {
+        if *raw {
+            out.push_str(text);
+        } else if marks.code {
             out.push_str(&text.replace('`', "'"));
         } else {
             out.push_str(&escape(text));
@@ -563,8 +567,38 @@ const TOC: &str = "<!-- table of contents -->";
 /// Stands for an image (or page break) inside a paragraph until the paragraph is split.
 const IMAGE_MARK: &str = "\u{fffc}";
 
-/// Splits inlines at image markers: images are blocks in the editor.
+/// Splits inlines at image markers. A picture alone in its paragraph becomes a
+/// block; pictures beside text or each other stay in the line, as in Google
+/// Docs. Page breaks and tables of contents are always lifted out.
 fn split_images(inlines: Vec<Inline>, images: &mut VecDeque<Block>) -> Vec<Block> {
+    let marks = inlines.iter().map(|i| if let Inline::Text(t, _) = i { t.matches(IMAGE_MARK).count() } else { 0 }).sum::<usize>();
+    let only_pictures = images.iter().take(marks).all(|b| matches!(b, Block::Image { .. }));
+    let words = inlines.iter().any(|i| match i {
+        Inline::Text(t, _) => !t.replace(IMAGE_MARK, "").trim().is_empty(),
+        _ => true,
+    });
+    if marks > 0 && only_pictures && (marks > 1 || words) {
+        let mut out = Vec::new();
+        for i in inlines {
+            match i {
+                Inline::Text(t, m) if t.contains(IMAGE_MARK) => {
+                    let mut parts = t.split(IMAGE_MARK).peekable();
+                    while let Some(part) = parts.next() {
+                        if !part.is_empty() {
+                            out.push(Inline::Text(part.to_string(), m.clone()));
+                        }
+                        if parts.peek().is_some() {
+                            if let Some(Block::Image { src, alt, width, height, .. }) = images.pop_front() {
+                                out.push(Inline::Image { src, alt, width, height });
+                            }
+                        }
+                    }
+                }
+                other => out.push(other),
+            }
+        }
+        return vec![Block::paragraph(out)];
+    }
     let mut out = Vec::new();
     let mut current = Vec::new();
     for i in inlines {

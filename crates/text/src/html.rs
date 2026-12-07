@@ -66,13 +66,17 @@ fn run(text: &str, m: &Marks) -> String {
     s
 }
 
-fn inlines(v: &[Inline]) -> String {
+fn inlines(v: &[Inline], image: &dyn Fn(&str) -> String) -> String {
     v.iter()
         .map(|i| match i {
             Inline::Text(t, m) => run(t, m),
             Inline::Break => "<br>".into(),
             Inline::PageNumber => "<span class=\"page-number\"></span>".into(),
             Inline::PageCount => "<span class=\"page-count\"></span>".into(),
+            Inline::Image { src, alt, width, .. } => {
+                let width = width.map(|w| format!(" width=\"{w}\"")).unwrap_or_default();
+                format!("<img src=\"{}\" alt=\"{}\"{width}>", esc(&image(src)), esc(alt.as_deref().unwrap_or("")))
+            }
         })
         .collect()
 }
@@ -154,7 +158,7 @@ fn render(v: &[Block], image: &dyn Fn(&str) -> String, top: bool) -> String {
     let mut heading = 0;
     for b in v {
         out.push_str(&match b {
-            Block::Paragraph { align: a, layout, inlines: i } => format!("<p{}>{}</p>\n", para_style(a, layout), inlines(i)),
+            Block::Paragraph { align: a, layout, inlines: i } => format!("<p{}>{}</p>\n", para_style(a, layout), inlines(i, image)),
             Block::Heading { level, align: a, layout, inlines: i } => {
                 let id = if top && !crate::model::plain(i).trim().is_empty() {
                     heading += 1;
@@ -162,7 +166,7 @@ fn render(v: &[Block], image: &dyn Fn(&str) -> String, top: bool) -> String {
                 } else {
                     String::new()
                 };
-                format!("<h{level}{id}{}>{}</h{level}>\n", para_style(a, layout), inlines(i))
+                format!("<h{level}{id}{}>{}</h{level}>\n", para_style(a, layout), inlines(i, image))
             }
             Block::Toc => {
                 let entries: String = crate::model::headings(v)
@@ -277,6 +281,7 @@ fn boxes(header: &[Block], footer: &[Block]) -> Vec<(String, String)> {
                         flush(&mut text, &mut parts);
                         parts.push("counter(pages)".into());
                     }
+                    Inline::Image { .. } => {}
                 }
             }
         }

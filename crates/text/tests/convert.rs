@@ -286,3 +286,25 @@ fn a_header_is_read_without_a_page_setup() {
     assert_eq!(page.header, vec![Block::paragraph(vec![Inline::Text("Công ty".into(), Marks::default())])]);
     assert_eq!((page.width, page.height), (pp_office_text::model::PageSetup::default().width, pp_office_text::model::PageSetup::default().height));
 }
+
+/// Pictures beside text or each other stay in the line; one alone is a block.
+#[test]
+fn pictures_in_the_line_survive_markdown_and_yjs() {
+    let md = "Ảnh 2 ![a](asset:aa) ![b](asset:bb)\n\n![c](asset:cc)";
+    let doc = TextDoc::from_markdown(md);
+    let blocks = doc.blocks();
+    let Block::Paragraph { inlines, .. } = &blocks[0] else { panic!("{blocks:?}") };
+    let pictures: Vec<&str> = inlines.iter().filter_map(|i| if let Inline::Image { src, .. } = i { Some(src.as_str()) } else { None }).collect();
+    assert_eq!(pictures, ["asset:aa", "asset:bb"]);
+    assert!(matches!(&blocks[1], Block::Image { src, .. } if src == "asset:cc"), "{blocks:?}");
+    assert_eq!(doc.markdown(), md);
+    assert!(doc.xml().contains("<inlineImage"), "{}", doc.xml());
+    // Through a snapshot, with sizes.
+    let sized = vec![Block::paragraph(vec![
+        Inline::Image { src: "asset:aa".into(), alt: Some("a".into()), width: Some(120), height: Some(260) },
+        Inline::Text(" ".into(), Marks::default()),
+        Inline::Image { src: "asset:bb".into(), alt: None, width: None, height: None },
+    ])];
+    let back = TextDoc::from_snapshot(&TextDoc::from_blocks(sized.clone()).snapshot()).unwrap().blocks();
+    assert_eq!(back, sized);
+}

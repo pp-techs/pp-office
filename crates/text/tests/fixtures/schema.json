@@ -25,6 +25,13 @@
       "title",
       "width"
     ],
+    "inlineImage": [
+      "alt",
+      "height",
+      "src",
+      "title",
+      "width"
+    ],
     "listItem": [],
     "orderedList": [
       "start",

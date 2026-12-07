@@ -109,6 +109,9 @@ pub enum Inline {
     PageNumber,
     /// How many pages there are (headers and footers).
     PageCount,
+    /// A picture that sits in the line, as Word and Google Docs place one
+    /// beside text or other pictures. `width` and `height` in CSS pixels.
+    Image { src: String, alt: Option<String>, width: Option<u32>, height: Option<u32> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +233,7 @@ pub fn plain(inlines: &[Inline]) -> String {
             Inline::Text(t, _) => out.push_str(t),
             Inline::Break => out.push('\n'),
             Inline::PageNumber | Inline::PageCount => out.push('#'),
+            Inline::Image { .. } => {}
         }
     }
     out
@@ -262,6 +266,7 @@ pub fn tidy(inlines: Vec<Inline>) -> Vec<Inline> {
     for i in inlines {
         match (out.last_mut(), i) {
             (_, Inline::Text(t, _)) if t.is_empty() => {}
+            (_, Inline::Image { src, .. }) if src.is_empty() => {}
             (Some(Inline::Text(prev, pm)), Inline::Text(t, m)) if *pm == m => prev.push_str(&t),
             (_, i) => out.push(i),
         }

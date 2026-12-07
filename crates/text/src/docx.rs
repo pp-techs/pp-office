@@ -16,6 +16,7 @@ const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const WP: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 const REL_LINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 
@@ -277,6 +278,10 @@ impl<'a> Writer<'a> {
                 // Word fills the field in on every page; the 1 is what shows before it does.
                 Inline::PageNumber => out.push_str("<w:fldSimple w:instr=\" PAGE \"><w:r><w:t>1</w:t></w:r></w:fldSimple>"),
                 Inline::PageCount => out.push_str("<w:fldSimple w:instr=\" NUMPAGES \"><w:r><w:t>1</w:t></w:r></w:fldSimple>"),
+                Inline::Image { src, alt, width, height } => match self.drawing(src, alt, (*width, *height)) {
+                    Ok(drawing) => out.push_str(&drawing),
+                    Err(instead) => out.push_str(&self.inlines(&[*instead])),
+                },
                 Inline::Text(t, m) => {
                     let mut runs = Self::text_run(&Self::run_props(m), t);
                     if let Some(thread) = &m.comment {
@@ -312,13 +317,23 @@ impl<'a> Writer<'a> {
     }
 
     fn image(&mut self, src: &str, alt: &Option<String>, size: (Option<u32>, Option<u32>), prefix: &str) {
+        match self.drawing(src, alt, size) {
+            Ok(drawing) => {
+                let props = if prefix.is_empty() { String::new() } else { format!("<w:pPr>{prefix}</w:pPr>") };
+                self.body.push_str(&format!("<w:p>{props}{drawing}</w:p>"));
+            }
+            Err(instead) => self.para(prefix, &[*instead]),
+        }
+    }
+
+    /// A picture as a run, or what stands for it when `.docx` cannot take it.
+    fn drawing(&mut self, src: &str, alt: &Option<String>, size: (Option<u32>, Option<u32>)) -> Result<String, Box<Inline>> {
         let found = (self.image)(src);
         let Some(img) = found.filter(|i| matches!(i.mime.as_str(), "image/png" | "image/jpeg" | "image/gif")) else {
             self.report.add(if src.starts_with("asset:") { Left::WebpImage } else { Left::RemoteImage });
             let text = alt.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| src.to_string());
             let link = (!src.starts_with("asset:")).then(|| src.to_string());
-            self.para(prefix, &[Inline::Text(text, Marks { link, ..Marks::default() })]);
-            return;
+            return Err(Box::new(Inline::Text(text, Marks { link, ..Marks::default() })));
         };
         let (nw, nh) = image_size(&img.bytes).unwrap_or((600, 400));
         // The size it was given in the editor, else its own; height follows the width.
@@ -347,8 +362,7 @@ impl<'a> Writer<'a> {
         let drawing = format!(
             "<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{n}\" name=\"Picture {n}\" descr=\"{descr}\"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"{n}\" name=\"{name}\" descr=\"{descr}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
         );
-        let props = if prefix.is_empty() { String::new() } else { format!("<w:pPr>{prefix}</w:pPr>") };
-        self.body.push_str(&format!("<w:p>{props}{drawing}</w:p>"));
+        Ok(drawing)
     }
 
     fn list(&mut self, kind: ListKind, items: &[Item], depth: u32) {
@@ -753,6 +767,10 @@ fn is_w(n: &Node, name: &str) -> bool {
     n.is_element() && n.tag_name().namespace() == Some(W) && n.tag_name().name() == name
 }
 
+fn is_mc(n: &Node, name: &str) -> bool {
+    n.is_element() && n.tag_name().namespace() == Some(MC) && n.tag_name().name() == name
+}
+
 /// A switch like `<w:b/>` or `<w:b w:val="0"/>`.
 fn on(rpr: Option<Node>, name: &str) -> bool {
     match rpr.and_then(|r| child(r, name)) {
@@ -907,6 +925,11 @@ struct Reader<'a> {
     comments: docx_comments::Read,
     /// Threads whose range is open, the innermost last: `(comment id, thread)`.
     commented: Vec<(String, usize)>,
+    /// Comments on a point of the paragraph being read, no text of their
+    /// own: `(thread, inlines before it)`.
+    points: Vec<(usize, usize)>,
+    /// Such comments in a paragraph with no text, waiting for the next one's.
+    carried: Vec<usize>,
 }
 
 /// One paragraph as read, before lists and quotes are put together.
@@ -921,6 +944,68 @@ struct Para {
     inlines: Vec<Inline>,
     images: Vec<Block>,
     rule: bool,
+}
+
+impl Para {
+    /// Gives a comment on a point (Word's comment between two letters) the
+    /// word before it, or else the one after: the editor and Word keep a
+    /// comment with the text it marks, and a point marks none.
+    fn comment_point(&mut self, thread: &str, at: usize) -> Option<String> {
+        // Spaces it marked are no text of its own and may not last.
+        for i in self.inlines.iter_mut() {
+            if let Inline::Text(_, m) = i {
+                if m.comment.as_deref() == Some(thread) {
+                    m.comment = None;
+                }
+            }
+        }
+        let free = |i: &Inline| matches!(i, Inline::Text(t, m) if m.comment.is_none() && !t.trim().is_empty());
+        let at = at.min(self.inlines.len());
+        let (index, last) = match self.inlines[..at].iter().rposition(free) {
+            Some(i) => (i, true),
+            None => (at + self.inlines[at..].iter().position(free)?, false),
+        };
+        let Inline::Text(text, marks) = self.inlines[index].clone() else { return None };
+        let (start, end) = if last {
+            let end = text.trim_end().len();
+            (text[..end].rfind(char::is_whitespace).map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8)), end)
+        } else {
+            let start = text.len() - text.trim_start().len();
+            (start, text[start..].find(char::is_whitespace).map_or(text.len(), |i| start + i))
+        };
+        let word = text[start..end].to_string();
+        let mut marked = marks.clone();
+        marked.comment = Some(thread.to_string());
+        let pieces: Vec<Inline> = [(&text[..start], marks.clone()), (&text[start..end], marked), (&text[end..], marks)]
+            .into_iter()
+            .filter(|(t, _)| !t.is_empty())
+            .map(|(t, m)| Inline::Text(t.to_string(), m))
+            .collect();
+        self.inlines.splice(index..=index, pieces);
+        Some(word)
+    }
+
+    /// A picture in the line, or one kept below the paragraph.
+    fn place(&mut self, img: Block, in_line: bool) {
+        match img {
+            Block::Image { src, alt, width, height, .. } if in_line => self.inlines.push(Inline::Image { src, alt, width, height }),
+            img => self.images.push(img),
+        }
+    }
+
+    /// A picture alone in its paragraph is a picture block, as before there
+    /// were pictures in the line.
+    fn lone_picture(&mut self) {
+        let mut pictures = self.inlines.iter().filter(|i| matches!(i, Inline::Image { .. }));
+        let one = pictures.next().is_some() && pictures.next().is_none();
+        let blank = self.inlines.iter().all(|i| matches!(i, Inline::Image { .. }) || matches!(i, Inline::Text(t, _) if t.trim().is_empty()));
+        if !(one && blank) {
+            return;
+        }
+        if let Some(Inline::Image { src, alt, width, height }) = std::mem::take(&mut self.inlines).into_iter().find(|i| matches!(i, Inline::Image { .. })) {
+            self.images.insert(0, Block::Image { src, alt, title: None, width, height });
+        }
+    }
 }
 
 enum Piece {
@@ -1077,7 +1162,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Follows a comment range as it opens and closes.
-    fn range(&mut self, n: Node) {
+    fn range(&mut self, n: Node, out: Option<&Para>) {
         let Some(id) = wattr(n, "id") else { return };
         match n.tag_name().name() {
             "commentRangeStart" => {
@@ -1085,7 +1170,14 @@ impl<'a> Reader<'a> {
                     self.commented.push((id.to_string(), *thread));
                 }
             }
-            "commentRangeEnd" => self.commented.retain(|(open, _)| open != id),
+            "commentRangeEnd" => {
+                if let (Some(out), Some(&(_, thread))) = (out, self.commented.iter().find(|(open, _)| open == id)) {
+                    if self.comments.threads[thread].quote.trim().is_empty() {
+                        self.points.push((thread, out.inlines.len()));
+                    }
+                }
+                self.commented.retain(|(open, _)| open != id);
+            }
             _ => {}
         }
     }
@@ -1165,84 +1257,13 @@ impl<'a> Reader<'a> {
                 continue;
             }
             match name {
-                "commentRangeStart" | "commentRangeEnd" => self.range(c),
+                "commentRangeStart" | "commentRangeEnd" => self.range(c, Some(out)),
                 "r" => {
                     let mut m = self.run_marks(child(c, "rPr"), marks);
                     let words: String = c.children().filter(|p| is_w(p, "t")).filter_map(|p| p.text()).collect();
                     self.comment_on(&mut m, (!words.is_empty()).then_some(words.as_str()));
                     for part in c.children().filter(|p| p.is_element()) {
-                        match part.tag_name().name() {
-                            "t" if !*in_field && !self.skip_result => out.inlines.push(Inline::Text(part.text().unwrap_or("").to_string(), m.clone())),
-                            "tab" | "ptab" => out.inlines.push(Inline::Text("\t".into(), m.clone())),
-                            "br" | "cr" => match wattr(part, "type") {
-                                Some("page") => {
-                                    if out.inlines.is_empty() {
-                                        out.page_before = true;
-                                    } else {
-                                        out.page_after = true;
-                                    }
-                                }
-                                Some("column") => self.report.add(Left::ColumnBreak),
-                                _ => out.inlines.push(Inline::Break),
-                            },
-                            "noBreakHyphen" => out.inlines.push(Inline::Text("\u{2011}".into(), m.clone())),
-                            "softHyphen" => {}
-                            "sym" => {
-                                if let Some(ch) = wattr(part, "char").and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32) {
-                                    // Symbol fonts map into the private use area.
-                                    let ch = if (0xF000..=0xF0FF).contains(&(ch as u32)) { char::from_u32(ch as u32 - 0xF000).unwrap_or(ch) } else { ch };
-                                    out.inlines.push(Inline::Text(ch.to_string(), m.clone()));
-                                }
-                            }
-                            "instrText" if *in_field => self.instr.get_or_insert_with(String::new).push_str(part.text().unwrap_or("")),
-                            "fldChar" => match wattr(part, "fldCharType") {
-                                Some("begin") => {
-                                    *in_field = true;
-                                    self.instr = Some(String::new());
-                                }
-                                // The field's shown result follows `separate`.
-                                Some(t @ ("separate" | "end")) => {
-                                    *in_field = false;
-                                    if let Some(instr) = self.instr.take() {
-                                        self.skip_result = self.field(&instr, out) && t == "separate";
-                                    } else if t == "end" {
-                                        self.skip_result = false;
-                                    }
-                                }
-                                _ => {}
-                            },
-                            "drawing" => {
-                                let alt = part.descendants().find(|d| d.tag_name().name() == "docPr").and_then(|d| d.attribute("descr").or(d.attribute("title"))).map(str::to_string);
-                                let blip = part.descendants().find(|d| d.tag_name().namespace() == Some(A) && d.tag_name().name() == "blip");
-                                // Its size on the page, in EMU, as CSS pixels.
-                                let extent = part.descendants().find(|d| d.tag_name().namespace() == Some(WP) && d.tag_name().name() == "extent");
-                                let px = |name: &str| extent.and_then(|e| e.attribute(name)).and_then(|v| v.parse::<u64>().ok()).map(|v| (v / 9525) as u32).filter(|v| *v > 0);
-                                match blip.and_then(|b| b.attribute((R, "embed"))) {
-                                    Some(rid) => {
-                                        if let Some(img) = self.image(rid, alt, (px("cx"), px("cy"))) {
-                                            out.images.push(img);
-                                        }
-                                    }
-                                    None => self.report.add(Left::Drawing),
-                                }
-                                if part.descendants().any(|d| d.tag_name().name() == "txbx" || d.tag_name().name() == "txbxContent") {
-                                    self.report.add(Left::TextBox);
-                                }
-                            }
-                            "pict" | "object" => {
-                                let rid = part.descendants().find(|d| d.tag_name().name() == "imagedata").and_then(|d| d.attribute((R, "id")));
-                                match rid.and_then(|r| self.image(r, None, (None, None))) {
-                                    Some(img) => out.images.push(img),
-                                    None => self.report.add(Left::Drawing),
-                                }
-                            }
-                            "footnoteReference" => self.report.add(Left::Footnote),
-                            "endnoteReference" => self.report.add(Left::Endnote),
-                            "AlternateContent" => {
-                                self.report.add(Left::Drawing);
-                            }
-                            _ => {}
-                        }
+                        self.run_part(part, &m, out, in_field);
                     }
                 }
                 "hyperlink" => {
@@ -1274,6 +1295,95 @@ impl<'a> Reader<'a> {
                 "moveTo" => self.runs(c, marks, out, in_field),
                 _ => {}
             }
+        }
+    }
+
+    /// One child of a run: text, a break, a field, a picture.
+    fn run_part(&mut self, part: Node, m: &Marks, out: &mut Para, in_field: &mut bool) {
+        match part.tag_name().name() {
+            "t" if !*in_field && !self.skip_result => out.inlines.push(Inline::Text(part.text().unwrap_or("").to_string(), m.clone())),
+            "tab" | "ptab" => out.inlines.push(Inline::Text("\t".into(), m.clone())),
+            "br" | "cr" => match wattr(part, "type") {
+                Some("page") => {
+                    if out.inlines.is_empty() {
+                        out.page_before = true;
+                    } else {
+                        out.page_after = true;
+                    }
+                }
+                Some("column") => self.report.add(Left::ColumnBreak),
+                _ => out.inlines.push(Inline::Break),
+            },
+            "noBreakHyphen" => out.inlines.push(Inline::Text("\u{2011}".into(), m.clone())),
+            "softHyphen" => {}
+            "sym" => {
+                if let Some(ch) = wattr(part, "char").and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32) {
+                    // Symbol fonts map into the private use area.
+                    let ch = if (0xF000..=0xF0FF).contains(&(ch as u32)) { char::from_u32(ch as u32 - 0xF000).unwrap_or(ch) } else { ch };
+                    out.inlines.push(Inline::Text(ch.to_string(), m.clone()));
+                }
+            }
+            "instrText" if *in_field => self.instr.get_or_insert_with(String::new).push_str(part.text().unwrap_or("")),
+            "fldChar" => match wattr(part, "fldCharType") {
+                Some("begin") => {
+                    *in_field = true;
+                    self.instr = Some(String::new());
+                }
+                // The field's shown result follows `separate`.
+                Some(t @ ("separate" | "end")) => {
+                    *in_field = false;
+                    if let Some(instr) = self.instr.take() {
+                        self.skip_result = self.field(&instr, out) && t == "separate";
+                    } else if t == "end" {
+                        self.skip_result = false;
+                    }
+                }
+                _ => {}
+            },
+            "drawing" => {
+                let alt = part.descendants().find(|d| d.tag_name().name() == "docPr").and_then(|d| d.attribute("descr").or(d.attribute("title"))).map(str::to_string);
+                let blip = part.descendants().find(|d| d.tag_name().namespace() == Some(A) && d.tag_name().name() == "blip");
+                // Its size on the page, in EMU, as CSS pixels.
+                let extent = part.descendants().find(|d| d.tag_name().namespace() == Some(WP) && d.tag_name().name() == "extent");
+                let px = |name: &str| extent.and_then(|e| e.attribute(name)).and_then(|v| v.parse::<u64>().ok()).map(|v| (v / 9525) as u32).filter(|v| *v > 0);
+                // In the line, or floating (kept below its paragraph).
+                let in_line = part.children().any(|d| d.tag_name().namespace() == Some(WP) && d.tag_name().name() == "inline");
+                match blip.and_then(|b| b.attribute((R, "embed"))) {
+                    Some(rid) => {
+                        if let Some(img) = self.image(rid, alt, (px("cx"), px("cy"))) {
+                            out.place(img, in_line);
+                        }
+                    }
+                    None => self.report.add(Left::Drawing),
+                }
+                if part.descendants().any(|d| d.tag_name().name() == "txbx" || d.tag_name().name() == "txbxContent") {
+                    self.report.add(Left::TextBox);
+                }
+            }
+            "pict" | "object" => {
+                let rid = part.descendants().find(|d| d.tag_name().name() == "imagedata").and_then(|d| d.attribute((R, "id")));
+                let floating = part.descendants().filter_map(|d| d.attribute("style")).any(|st| st.replace(' ', "").contains("position:absolute"));
+                match rid.and_then(|r| self.image(r, None, (None, None))) {
+                    Some(img) => out.place(img, !floating),
+                    None => self.report.add(Left::Drawing),
+                }
+            }
+            "footnoteReference" => self.report.add(Left::Footnote),
+            "endnoteReference" => self.report.add(Left::Endnote),
+            // Word and Google Docs wrap pictures in a choice of markup: read the
+            // newer one, or else the older one it falls back to.
+            "AlternateContent" => {
+                let branch = part.children().find(|b| is_mc(b, "Choice")).or_else(|| part.children().find(|b| is_mc(b, "Fallback")));
+                match branch {
+                    Some(b) => {
+                        for inner in b.children().filter(|p| p.is_element()) {
+                            self.run_part(inner, m, out, in_field);
+                        }
+                    }
+                    None => self.report.add(Left::Drawing),
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1345,6 +1455,14 @@ impl<'a> Reader<'a> {
         let mut out = Para { kind, align, layout, page_before, page_after, list, inlines: vec![], images: vec![], rule };
         let mut in_field = false;
         self.runs(p, &style_marks, &mut out, &mut in_field);
+        let carried = std::mem::take(&mut self.carried).into_iter().map(|t| (t, 0));
+        for (index, at) in carried.chain(std::mem::take(&mut self.points)) {
+            let thread = &mut self.comments.threads[index];
+            match out.comment_point(&thread.id, at) {
+                Some(word) => thread.quote = word,
+                None => self.carried.push(index),
+            }
+        }
         // The size and colour the editor gives this kind of paragraph anyway
         // are left unsaid.
         let (size, colors): (u32, &[&str]) = match kind {
@@ -1392,7 +1510,7 @@ impl<'a> Reader<'a> {
                 self.report.add(Left::TrackedInsertion);
                 self.pieces(c, out);
             } else if is_w(&c, "commentRangeStart") || is_w(&c, "commentRangeEnd") {
-                self.range(c);
+                self.range(c, None);
             } else if is_w(&c, "sectPr") {
                 self.page = page_setup(c);
             } else if is_w(&c, "del") || is_w(&c, "moveFrom") {
@@ -1623,7 +1741,10 @@ fn assemble(pieces: Vec<Piece>, numbering: &HashMap<String, HashMap<u32, (bool, 
                 out.push(t);
                 continue;
             }
-            Piece::Para(p) => p,
+            Piece::Para(mut p) => {
+                p.lone_picture();
+                p
+            }
         };
         let mut inlines = crate::model::tidy(p.inlines);
         if let Some((num, level)) = p.list.clone() {
@@ -1827,12 +1948,13 @@ pub fn import_with_comments(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Resu
     };
     let doc = parse_xml(&document)?;
     let body = doc.descendants().find(|n| is_w(n, "body")).ok_or("the document has no body")?;
-    let mut reader = Reader { rels, styles, default_para, numbering, pkg: &mut pkg, store, report: Report::default(), defaults, page: None, theme, base_font, base_size, instr: None, skip_result: false, comments, commented: vec![] };
+    let mut reader = Reader { rels, styles, default_para, numbering, pkg: &mut pkg, store, report: Report::default(), defaults, page: None, theme, base_font, base_size, instr: None, skip_result: false, comments, commented: vec![], points: vec![], carried: vec![] };
     let mut pieces = Vec::new();
     reader.pieces(body, &mut pieces);
     let mut page = reader.page.clone().unwrap_or_default();
     // A header or footer carries no comments.
     reader.commented.clear();
+    reader.carried.clear();
     let threads = std::mem::take(&mut reader.comments).threads;
     // The last section's header and footer are the document's.
     if let Some(sect) = body.children().find(|n| is_w(n, "sectPr")) {
