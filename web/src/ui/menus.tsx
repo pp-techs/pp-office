@@ -84,6 +84,9 @@ export function menuBar(ctx: EditorCtx): { label: string; items: MenuItem[] }[] 
   const rows = p.r2 - p.r1 + 1;
   const cols = p.c2 - p.c1 + 1;
   const filter = cmd.filterOf(ctx);
+  // How the workbook writes numbers; formulas are always written 1,234.5.
+  const vi = session.extrasOf(0, "settings").some((e) => e.id === "numberLocale" && e.value === "vi");
+  const numberLocale = (value: "vi" | null) => session.apply([{ t: "extra", sheet: 0, kind: "settings", id: "numberLocale", value }]);
 
   const file: MenuItem[] = [
     ...(caps.admin
@@ -132,6 +135,13 @@ export function menuBar(ctx: EditorCtx): { label: string; items: MenuItem[] }[] 
       : []),
     { label: t("Lịch sử phiên bản"), icon: <History size={15} />, disabled: session.frozen, onClick: () => ui.panel("history") },
     { label: t("Đặt tên phiên bản hiện tại…"), disabled: ro, onClick: () => ui.dialog({ kind: "nameVersion" }) },
+    {
+      label: t("Định dạng số"),
+      children: [
+        { label: t("Việt Nam (1.234,5)"), checked: vi, disabled: ro, onClick: () => numberLocale("vi") },
+        { label: t("Quốc tế (1,234.5)"), checked: !vi, disabled: ro, onClick: () => numberLocale(null) },
+      ],
+    },
     ...(caps.admin ? (["sep", { label: t("Về danh sách bảng tính"), icon: <House size={15} />, onClick: ui.home }] as MenuItem[]) : []),
   ];
 

@@ -12,6 +12,7 @@ use crate::{
         text::util::{substitute, text_after, text_before, Case},
         util::from_wildcard_to_regex,
     },
+    locale::get_default_locale,
     model::Model,
     number_format::to_precision,
 };
@@ -395,7 +396,7 @@ impl<'a> Model<'a> {
                         })
                     }
                 };
-                let locale = self.locale;
+                let locale = self.number_locale;
                 let mut output = Vec::with_capacity(arr.len());
                 for row in arr {
                     let mut data_row = Vec::with_capacity(row.len());
@@ -451,7 +452,7 @@ impl<'a> Model<'a> {
                         unreachable!()
                     }
                 };
-                let d = format_number(value, &format_code, self.locale);
+                let d = format_number(value, &format_code, self.number_locale);
                 if let Some(_e) = d.error {
                     return CalcResult::Error {
                         error: Error::VALUE,
@@ -1178,9 +1179,19 @@ impl<'a> Model<'a> {
         match self.evaluate_node_in_context(&args[0], cell) {
             CalcResult::String(text) => {
                 let currencies = vec!["$", "€"];
-                if let Ok((value, _)) = parse_formatted_number(&text, &currencies, self.locale) {
+                if let Ok((value, _)) =
+                    parse_formatted_number(&text, &currencies, self.number_locale)
+                {
                     return CalcResult::Number(value);
                 };
+                // pp-office: English after a locale whose decimal mark is not ".".
+                if self.number_locale.numbers.symbols.decimal != "." {
+                    if let Ok((value, _)) =
+                        parse_formatted_number(&text, &currencies, get_default_locale())
+                    {
+                        return CalcResult::Number(value);
+                    }
+                }
                 CalcResult::Error {
                     error: Error::VALUE,
                     origin: cell,

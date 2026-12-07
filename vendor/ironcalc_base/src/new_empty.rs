@@ -659,6 +659,8 @@ impl<'a> Model<'a> {
             parsed_defined_names: HashMap::new(),
             parser,
             locale,
+            number_locale: locale,
+            number_locale_id: locale_id.to_string(),
             language,
             tz,
             variable_stack: HashMap::new(),

@@ -898,6 +898,17 @@ pub(crate) fn parse_formatted_number(
     Ok((f, None))
 }
 
+/// pp-office: a number written with `locale`'s decimal mark and grouping
+/// ("1.234,5" in `vi`), nothing else.
+pub(crate) fn parse_plain_number(value: &str, locale: &Locale) -> Option<f64> {
+    let symbols = &locale.numbers.symbols;
+    let decimal_separator = symbols.decimal.chars().next().unwrap_or('.');
+    let group_separator = symbols.group.chars().next().unwrap_or(',');
+    parse_number(value, decimal_separator, group_separator)
+        .ok()
+        .map(|(f, _)| f)
+}
+
 struct NumberOptions {
     has_commas: bool,
     is_scientific: bool,

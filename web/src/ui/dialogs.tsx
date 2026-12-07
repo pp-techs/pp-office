@@ -89,6 +89,7 @@ export function ChartDialog({ ctx, id, onClose }: { ctx: EditorCtx; id?: string;
   const [headerRow, setHeaderRow] = useState(existing?.headerRow ?? guess());
   const [labelCol, setLabelCol] = useState(existing?.labelCol ?? guessLabels());
   const [stacked, setStacked] = useState(existing?.stacked ?? false);
+  const [byRow, setByRow] = useState(existing?.byRow ?? false);
   const rect = parseRect(range);
   const save = () => {
     if (!rect) return;
@@ -105,6 +106,7 @@ export function ChartDialog({ ctx, id, onClose }: { ctx: EditorCtx; id?: string;
       headerRow,
       labelCol,
       stacked,
+      ...(byRow ? { byRow } : {}),
     };
     if (session.apply([{ t: "extra", sheet: grid.sheet, kind: "chart", id: id ?? newId(), value }])) onClose();
   };
@@ -129,10 +131,15 @@ export function ChartDialog({ ctx, id, onClose }: { ctx: EditorCtx; id?: string;
         <input value={title} onChange={(e) => setTitle(e.target.value)} />
       </label>
       <label className="check">
-        <input type="checkbox" checked={headerRow} onChange={(e) => setHeaderRow(e.target.checked)} />{" "}{t("Hàng đầu tiên là tên chuỗi")}
+        <input type="checkbox" checked={byRow} onChange={(e) => setByRow(e.target.checked)} />{" "}{t("Chuỗi theo hàng")}
       </label>
       <label className="check">
-        <input type="checkbox" checked={labelCol} onChange={(e) => setLabelCol(e.target.checked)} />{" "}{t("Cột đầu tiên là nhãn")}
+        <input type="checkbox" checked={headerRow} onChange={(e) => setHeaderRow(e.target.checked)} />{" "}
+        {byRow ? t("Cột đầu tiên là tên chuỗi") : t("Hàng đầu tiên là tên chuỗi")}
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={labelCol} onChange={(e) => setLabelCol(e.target.checked)} />{" "}
+        {byRow ? t("Hàng đầu tiên là nhãn") : t("Cột đầu tiên là nhãn")}
       </label>
       {(type === "column" || type === "bar" || type === "area") && (
         <label className="check">

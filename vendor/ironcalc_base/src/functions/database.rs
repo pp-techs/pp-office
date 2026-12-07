@@ -765,7 +765,7 @@ impl<'a> Model<'a> {
             }
         }
 
-        let formatted_number = parse_formatted_number(&criteria, &[], self.locale);
+        let formatted_number = parse_formatted_number(&criteria, &[], self.number_locale);
 
         match op {
             ">" | ">=" | "<" | "<=" => {

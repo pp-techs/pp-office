@@ -130,11 +130,9 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     }
 
     let mut fonts = Vec::new();
-    let font_nodes = style_sheet
-        .children()
-        .filter(|n| n.has_tag_name("fonts"))
-        .collect::<Vec<&XmlNode>>()[0];
-    for font in font_nodes.children() {
+    // pp-office: every part of styles.xml is optional (ECMA-376).
+    let font_nodes = style_sheet.children().find(|n| n.has_tag_name("fonts"));
+    for font in font_nodes.iter().flat_map(|n| n.children()) {
         let mut sz = 11;
         let mut name = "Inter".to_string();
         // NOTE: In Excel you can have simple underline or double underline
@@ -212,11 +210,9 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     }
 
     let mut fills = Vec::new();
-    let fill_nodes = style_sheet
-        .children()
-        .filter(|n| n.has_tag_name("fills"))
-        .collect::<Vec<&XmlNode>>()[0];
-    for fill in fill_nodes.children() {
+    // pp-office: every part of styles.xml is optional (ECMA-376).
+    let fill_nodes = style_sheet.children().find(|n| n.has_tag_name("fills"));
+    for fill in fill_nodes.iter().flat_map(|n| n.children()) {
         let pattern_fill = fill
             .children()
             .filter(|n| n.has_tag_name("patternFill"))
@@ -256,11 +252,9 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     }
 
     let mut borders = Vec::new();
-    let border_nodes = style_sheet
-        .children()
-        .filter(|n| n.has_tag_name("borders"))
-        .collect::<Vec<&XmlNode>>()[0];
-    for border in border_nodes.children() {
+    // pp-office: every part of styles.xml is optional (ECMA-376).
+    let border_nodes = style_sheet.children().find(|n| n.has_tag_name("borders"));
+    for border in border_nodes.iter().flat_map(|n| n.children()) {
         let diagonal_up = get_bool_false(border, "diagonal_up");
         let diagonal_down = get_bool_false(border, "diagonal_down");
         let left = get_border(border, "left", theme, indexed)?;
@@ -280,11 +274,9 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     }
 
     let mut cell_style_xfs = Vec::new();
-    let cell_style_xfs_nodes = style_sheet
-        .children()
-        .filter(|n| n.has_tag_name("cellStyleXfs"))
-        .collect::<Vec<&XmlNode>>()[0];
-    for xfs in cell_style_xfs_nodes.children() {
+    // pp-office: every part of styles.xml is optional (ECMA-376).
+    let cell_style_xfs_nodes = style_sheet.children().find(|n| n.has_tag_name("cellStyleXfs"));
+    for xfs in cell_style_xfs_nodes.iter().flat_map(|n| n.children()) {
         let num_fmt_id = get_number(xfs, "numFmtId");
         let font_id = get_number(xfs, "fontId");
         let fill_id = get_number(xfs, "fillId");
@@ -312,11 +304,9 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
 
     let mut cell_styles = Vec::new();
     let mut style_names = HashMap::new();
-    let cell_style_nodes = style_sheet
-        .children()
-        .filter(|n| n.has_tag_name("cellStyles"))
-        .collect::<Vec<&XmlNode>>()[0];
-    for cell_style in cell_style_nodes.children() {
+    // pp-office: every part of styles.xml is optional (ECMA-376).
+    let cell_style_nodes = style_sheet.children().find(|n| n.has_tag_name("cellStyles"));
+    for cell_style in cell_style_nodes.iter().flat_map(|n| n.children()) {
         let name = get_attribute(cell_style, "name")?.to_string();
         let xf_id = get_number(cell_style, "xfId");
         let builtin_id = get_number(cell_style, "builtinId");
@@ -335,11 +325,9 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     }
 
     let mut cell_xfs = Vec::new();
-    let cell_xfs_nodes = style_sheet
-        .children()
-        .filter(|n| n.has_tag_name("cellXfs"))
-        .collect::<Vec<&XmlNode>>()[0];
-    for xfs in cell_xfs_nodes.children() {
+    // pp-office: every part of styles.xml is optional (ECMA-376).
+    let cell_xfs_nodes = style_sheet.children().find(|n| n.has_tag_name("cellXfs"));
+    for xfs in cell_xfs_nodes.iter().flat_map(|n| n.children()) {
         // `xfId` is optional on a cellXfs <xf> (it references cellStyleXfs;
         // many Excel/LibreOffice files omit it). Default to 0 when absent.
         let xf_id = xfs
@@ -422,6 +410,27 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     }
 
     let dxfs = load_dxfs(style_sheet, theme, indexed)?;
+
+    // pp-office: an absent part keeps the default entry, which cells point at.
+    let defaults = Styles::default();
+    if fonts.is_empty() {
+        fonts = defaults.fonts;
+    }
+    if fills.is_empty() {
+        fills = defaults.fills;
+    }
+    if borders.is_empty() {
+        borders = defaults.borders;
+    }
+    if cell_style_xfs.is_empty() {
+        cell_style_xfs = defaults.cell_style_xfs;
+    }
+    if cell_xfs.is_empty() {
+        cell_xfs = defaults.cell_xfs;
+    }
+    if cell_styles.is_empty() {
+        cell_styles = defaults.cell_styles;
+    }
 
     Ok(Styles {
         num_fmts,

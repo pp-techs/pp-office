@@ -272,7 +272,8 @@ pub(crate) fn get_worksheet_xml(
                 } => {
                     let style = get_cell_style_attribute(*s);
                     row_data_str.push(format!(
-                        "<c r=\"{cell_name}\" t=\"e\"{style}><v>{ei}</v></c>"
+                        "<c r=\"{cell_name}\" t=\"e\"{style}><v>{}</v></c>",
+                        excel_error(ei)
                     ));
                 }
                 Cell::SharedString { si, s } => {
@@ -378,7 +379,8 @@ pub(crate) fn get_worksheet_xml(
                     );
                     let style = get_cell_style_attribute(*s);
                     row_data_str.push(format!(
-                        "<c r=\"{cell_name}\" t=\"e\"{style}><f>{formula}</f><v>{ei}</v></c>"
+                        "<c r=\"{cell_name}\" t=\"e\"{style}><f>{formula}</f><v>{}</v></c>",
+                        excel_error(ei)
                     ));
                 }
                 Cell::SpillCell {
@@ -552,7 +554,8 @@ pub(crate) fn get_worksheet_xml(
                         ""
                     };
                     row_data_str.push(format!(
-                        r#"<c r="{cell_name}"{style} t="e"{cm}><f t="array" ref="{range}">{formula}</f><v>{ei}</v></c>"#
+                        r#"<c r="{cell_name}"{style} t="e"{cm}><f t="array" ref="{range}">{formula}</f><v>{}</v></c>"#,
+                        excel_error(ei)
                     ));
                 }
             }
@@ -690,4 +693,17 @@ pub(crate) fn get_worksheet_xml(
   {cf_ext_lst}\
 </worksheet>"
     )
+}
+
+/// pp-office: the error as Excel can read it. `#CIRC!`, `#ERROR!` and
+/// `#N/IMPL` are IronCalc's own; Excel would call the file damaged.
+/// A circular reference is `#REF!`, as Google Sheets shows it.
+fn excel_error(error: &ironcalc_base::expressions::token::Error) -> String {
+    use ironcalc_base::expressions::token::Error;
+    match error {
+        Error::CIRC => Error::REF.to_string(),
+        Error::ERROR => Error::VALUE.to_string(),
+        Error::NIMPL => Error::NAME.to_string(),
+        other => other.to_string(),
+    }
 }

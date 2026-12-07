@@ -39,10 +39,14 @@ function chartConfig(session: Session, sheet: number, v: ChartValue): ChartConfi
   const info = session.sheet(sheet);
   const r = { ...v.rect, r2: Math.min(v.rect.r2, Math.max(info?.maxRow ?? 1, v.rect.r1)), c2: Math.min(v.rect.c2, Math.max(info?.maxCol ?? 1, v.rect.c1)) };
   const data = session.range(sheet, r.r1, r.c1, r.r2, r.c2, true);
-  const values = data.values;
-  const text = data.text ?? [];
-  const rows = r.r2 - r.r1 + 1;
-  const cols = r.c2 - r.c1 + 1;
+  // Series along rows are read as if they ran down columns.
+  const across = <T,>(m: T[][], n: number, k: number): T[][] => Array.from({ length: k }, (_, j) => Array.from({ length: n }, (_, i) => m[i]?.[j] as T));
+  const height = r.r2 - r.r1 + 1;
+  const width = r.c2 - r.c1 + 1;
+  const values = v.byRow ? across(data.values, height, width) : data.values;
+  const text = v.byRow ? across(data.text ?? [], height, width) : (data.text ?? []);
+  const rows = v.byRow ? width : height;
+  const cols = v.byRow ? height : width;
   const firstRow = v.headerRow ? 1 : 0;
   const firstCol = v.labelCol ? 1 : 0;
   const labels: string[] = [];

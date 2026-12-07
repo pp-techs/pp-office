@@ -21,6 +21,14 @@ use crate::view::{DEFAULT_FONT, DEFAULT_FONT_SIZE};
 
 const MAGIC: &[u8; 4] = b"PPO1";
 
+/// Where the workbook keeps how numbers are written: an extra on sheet 0
+/// whose value is a locale id. Absent means `en`.
+pub const SETTINGS_KIND: &str = "settings";
+pub const NUMBER_LOCALE_ID: &str = "numberLocale";
+/// The locales numbers can be written in: `en` 1,234.5 and `vi` 1.234,5.
+/// Formulas are always written in `en`.
+pub const NUMBER_LOCALES: [&str; 2] = ["en", "vi"];
+
 /// Objects attached to a workbook that the engine does not know about.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Extras {
@@ -242,9 +250,11 @@ impl Doc {
             return Err("truncated snapshot".into());
         }
         let extras: Extras = serde_json::from_slice(&bytes[8..8 + n]).map_err(|e| e.to_string())?;
-        let mut um = UserModel::from_bytes(&bytes[8 + n..], "en")?;
-        um.evaluate();
-        Ok(Doc { um, extras })
+        let um = UserModel::from_bytes(&bytes[8 + n..], "en")?;
+        let mut doc = Doc { um, extras };
+        doc.sync_number_locale();
+        doc.um.evaluate();
+        Ok(doc)
     }
 
     /// The whole workbook as bytes: the state every replica starts from.
@@ -269,6 +279,32 @@ impl Doc {
 
     pub fn name(&self) -> String {
         self.um.get_name()
+    }
+
+    /// The locale numbers are shown in and read from text in formulas.
+    pub fn number_locale(&self) -> &'static str {
+        let value = self.extras.get(0, SETTINGS_KIND, NUMBER_LOCALE_ID).and_then(Value::as_str);
+        NUMBER_LOCALES.into_iter().find(|l| Some(*l) == value).unwrap_or("en")
+    }
+
+    /// Gives the engine the workbook's number locale. True when it changed;
+    /// values follow on the next evaluation.
+    pub(crate) fn sync_number_locale(&mut self) -> bool {
+        let wanted = self.number_locale();
+        if self.model().get_number_locale() == wanted {
+            return false;
+        }
+        self.um.model_mut().set_number_locale(wanted).is_ok()
+    }
+
+    #[cfg(feature = "xlsx")]
+    /// Sets the number locale outside an op (on import) and recomputes.
+    pub(crate) fn use_number_locale(&mut self, id: &str) {
+        let value = (id != "en").then(|| json!(id));
+        self.extras.set(0, SETTINGS_KIND, NUMBER_LOCALE_ID, value);
+        if self.sync_number_locale() {
+            self.um.evaluate();
+        }
     }
 
     // ---- sheets ----
@@ -343,6 +379,7 @@ impl Doc {
     }
 
     fn settle(&mut self) {
+        self.sync_number_locale();
         self.um.clear_history();
         self.um.resume_evaluation();
         self.um.evaluate();
@@ -814,9 +851,15 @@ impl Doc {
             Op::HideRows { from, to, .. } => span_ok(*from, *to, MAX_ROW),
             Op::HideCols { from, to, .. } => span_ok(*from, *to, MAX_COL),
             Op::Link { row, col, .. } => cell_ok(*row, *col),
-            Op::Extra { kind, id, .. } => {
+            Op::Extra { sheet, kind, id, value } => {
                 if kind.is_empty() || id.is_empty() || kind.contains('/') || id.contains('/') {
                     return invalid("invalid extra key");
+                }
+                if *sheet == 0 && kind == SETTINGS_KIND && id == NUMBER_LOCALE_ID {
+                    let known = value.as_ref().is_none_or(|v| v.as_str().is_some_and(|l| NUMBER_LOCALES.contains(&l)));
+                    if !known {
+                        return invalid("unknown number locale");
+                    }
                 }
                 Ok(())
             }

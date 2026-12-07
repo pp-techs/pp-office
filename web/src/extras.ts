@@ -65,6 +65,9 @@ export interface ChartValue {
   headerRow: boolean;
   labelCol: boolean;
   stacked?: boolean;
+  /** Series run along rows, as Excel can have them: the range is read across,
+   * so `headerRow` is then the first column (names) and `labelCol` the first row (labels). */
+  byRow?: boolean;
 }
 
 export interface ImageValue {

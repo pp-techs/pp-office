@@ -25,6 +25,8 @@ Routes are defined in `crates/server/src/main.rs`. All paths below are under `/a
 
 Writing a value: a string starting with `=` is a formula; other strings stay text unless `parse` is true; `null` empties the cell.
 
+Formulas and parsed input are always English (`=SUM(A1,B1)`, `3.5`). Displayed text (`format=`, `formatted`, CSV) follows the workbook's number locale: `{"t":"extra","sheet":0,"kind":"settings","id":"numberLocale","value":"vi"}` writes numbers `1.234,5`; `null` (the default) `1,234.5`. See [xlsx-interchange.md](../architecture/xlsx-interchange.md#number-locale).
+
 Access ([levels](../architecture/host-integration.md#access-levels)): `ops`, `edit`, `apply_ops` and `edit_document` also accept `comment` callers for comment-only changes, otherwise `422`. `snapshot` answers `x-access`.
 
 `409` means the `base` revision is too old; `422` an invalid operation or text edit (the message names the failing edit).

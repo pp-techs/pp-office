@@ -2,6 +2,8 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use bitcode::{Decode, Encode};
 
+mod vi;
+
 #[derive(Encode, Decode)]
 pub struct Locale {
     pub dates: Dates,
@@ -93,7 +95,11 @@ static LOCALES: OnceLock<HashMap<String, Locale>> = OnceLock::new();
 #[allow(clippy::expect_used)]
 fn get_locales() -> &'static HashMap<String, Locale> {
     LOCALES.get_or_init(|| {
-        bitcode::decode(include_bytes!("locales.bin")).expect("Failed parsing locale")
+        let mut locales: HashMap<String, Locale> =
+            bitcode::decode(include_bytes!("locales.bin")).expect("Failed parsing locale");
+        // pp-office: Vietnamese, built in code.
+        locales.insert("vi".to_string(), vi::vi());
+        locales
     })
 }
 

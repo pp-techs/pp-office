@@ -206,6 +206,11 @@ pub struct Model<'a> {
     pub(crate) parser: Parser<'a>,
     /// The locale of the model
     pub(crate) locale: &'a Locale,
+    /// pp-office: the locale of numbers shown and read inside formulas
+    /// (display, `TEXT`, text cast to numbers). Formula syntax and cell
+    /// input keep `locale`. Not saved with the workbook.
+    pub(crate) number_locale: &'a Locale,
+    pub(crate) number_locale_id: String,
     /// The language used
     pub(crate) language: &'a Language,
     /// The timezone used to evaluate the model
@@ -504,7 +509,7 @@ impl<'a> Model<'a> {
                 Some(stripped)
             }
         } else if let Some(stripped) = value.strip_prefix(['+', '-']) {
-            if stripped.is_empty() || self.cast_number(stripped).is_some() {
+            if stripped.is_empty() || self.cast_number_in(stripped, self.locale).is_some() {
                 None
             } else {
                 Some(value)
@@ -1827,6 +1832,7 @@ impl<'a> Model<'a> {
 
         let locale =
             get_locale(&workbook.settings.locale).map_err(|_| "Invalid locale".to_string())?;
+        let workbook_locale_id = workbook.settings.locale.clone();
         let tz = Tz::parse(&workbook.settings.tz)?;
 
         let language = match get_language(language_id) {
@@ -1854,6 +1860,8 @@ impl<'a> Model<'a> {
             parser,
             language,
             locale,
+            number_locale: locale,
+            number_locale_id: workbook_locale_id,
             tz,
             variable_stack: HashMap::new(),
             last_variable_id: 0,
@@ -3041,7 +3049,7 @@ impl<'a> Model<'a> {
                 let format = self.get_style_for_cell(sheet_index, row, column)?.num_fmt;
                 let formatted_value =
                     cell.formatted_value(&self.workbook.shared_strings, self.language, |value| {
-                        format_number(value, &format, self.locale).text
+                        format_number(value, &format, self.number_locale).text
                     });
                 Ok(formatted_value)
             }
@@ -3865,10 +3873,29 @@ impl<'a> Model<'a> {
             Err(_) => return Err(format!("Invalid locale: {locale_id}")),
         };
         self.parser.set_locale(locale);
+        // Numbers follow unless they were given their own locale.
+        if self.number_locale_id == self.workbook.settings.locale {
+            self.number_locale = locale;
+            self.number_locale_id = locale_id.to_string();
+        }
         self.locale = locale;
         self.workbook.settings.locale = locale_id.to_string();
         self.evaluate();
         Ok(())
+    }
+
+    /// pp-office: sets the locale numbers are shown and read in, leaving the
+    /// formula syntax alone. Values change on the next `evaluate`.
+    pub fn set_number_locale(&mut self, locale_id: &str) -> Result<(), String> {
+        let locale = get_locale(locale_id).map_err(|_| format!("Invalid locale: {locale_id}"))?;
+        self.number_locale = locale;
+        self.number_locale_id = locale_id.to_string();
+        Ok(())
+    }
+
+    /// pp-office: the locale numbers are shown and read in.
+    pub fn get_number_locale(&self) -> String {
+        self.number_locale_id.clone()
     }
 
     /// Sets the timezone of the model

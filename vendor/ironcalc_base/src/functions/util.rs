@@ -5,7 +5,7 @@ use crate::number_format::parse_finite_number;
 use crate::{
     calc_result::CalcResult,
     expressions::token::{is_english_error_string, Error},
-    formatter::format::parse_date,
+    formatter::format::{parse_date, parse_plain_number},
     locale::Locale,
     number_format::to_excel_precision,
 };
@@ -22,6 +22,17 @@ fn parse_date_criterion(s: &str, locale: &Locale) -> Option<f64> {
     parse_date(trimmed, locale)
         .ok()
         .map(|(serial, _)| serial as f64)
+}
+
+/// pp-office: a number in a criterion, in `locale` ("3,5" where that is how
+/// numbers are written), else as a plain number.
+fn criterion_number(s: &str, locale: &Locale) -> Option<f64> {
+    if locale.numbers.symbols.decimal != "." {
+        if let Some(f) = parse_plain_number(s.trim(), locale) {
+            return Some(f);
+        }
+    }
+    parse_finite_number(s)
 }
 
 fn error_sort_rank(e: &Error) -> u8 {
@@ -377,7 +388,7 @@ pub(crate) fn build_criteria<'a>(
         CalcResult::String(s) => {
             if let Some(v) = s.strip_prefix("<=") {
                 // TODO: I am not implementing <= ERROR or <= BOOLEAN
-                if let Some(f) = parse_finite_number(v) {
+                if let Some(f) = criterion_number(v, locale) {
                     Box::new(move |x| result_is_less_or_equal_than_number(x, f))
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
@@ -388,7 +399,7 @@ pub(crate) fn build_criteria<'a>(
                 }
             } else if let Some(v) = s.strip_prefix(">=") {
                 // TODO: I am not implementing >= ERROR or >= BOOLEAN
-                if let Some(f) = parse_finite_number(v) {
+                if let Some(f) = criterion_number(v, locale) {
                     Box::new(move |x| result_is_greater_or_equal_than_number(x, f))
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
@@ -398,7 +409,7 @@ pub(crate) fn build_criteria<'a>(
                     Box::new(move |x| result_is_greater_or_equal_than_string(x, &v.to_lowercase()))
                 }
             } else if let Some(v) = s.strip_prefix("<>") {
-                if let Some(f) = parse_finite_number(v) {
+                if let Some(f) = criterion_number(v, locale) {
                     Box::new(move |x| result_is_not_equal_to_number(x, f))
                 } else if let Ok(b) = v.to_lowercase().parse::<bool>() {
                     Box::new(move |x| result_is_not_equal_to_bool(x, b))
@@ -419,7 +430,7 @@ pub(crate) fn build_criteria<'a>(
                 }
             } else if let Some(v) = s.strip_prefix('<') {
                 // TODO: I am not implementing < ERROR or < BOOLEAN
-                if let Some(f) = parse_finite_number(v) {
+                if let Some(f) = criterion_number(v, locale) {
                     Box::new(move |x| result_is_less_than_number(x, f))
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
@@ -430,7 +441,7 @@ pub(crate) fn build_criteria<'a>(
                 }
             } else if let Some(v) = s.strip_prefix('>') {
                 // TODO: I am not implementing > ERROR or > BOOLEAN
-                if let Some(f) = parse_finite_number(v) {
+                if let Some(f) = criterion_number(v, locale) {
                     Box::new(move |x| result_is_greater_than_number(x, f))
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
@@ -445,7 +456,7 @@ pub(crate) fn build_criteria<'a>(
                 } else {
                     s
                 };
-                if let Some(f) = parse_finite_number(v) {
+                if let Some(f) = criterion_number(v, locale) {
                     Box::new(move |x| result_is_equal_to_number(x, f))
                 } else if let Ok(b) = v.to_lowercase().parse::<bool>() {
                     Box::new(move |x| result_is_equal_to_bool(x, b))

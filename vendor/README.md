@@ -34,6 +34,20 @@ Local changes, all in `src/user_model/common.rs` under the
   Sheets draw them: a column width unit is 7 px (was 9), a point of row height
   4/3 px (was 1.5625), rounded to whole pixels; a new sheet's columns are 100 px
   and its rows 21 px (were 90 and 25).
+- A number locale apart from the formula syntax locale (`Model::number_locale`,
+  `set_number_locale`, `get_number_locale` in `src/model.rs`; set in
+  `new_empty.rs` and `from_workbook` to the workbook's locale, and follows
+  `set_locale` until set on its own; not saved in the workbook). Used by
+  `get_formatted_cell_value`, `TEXT` and `VALUE` (`functions/text/common.rs`),
+  `cast_number` (`src/cast.rs`; in a locale whose decimal mark is not "." it
+  reads that locale first, then English), the criteria of the *IF(S)
+  functions (`functions/util.rs` `criterion_number`, `functions/statistical/if_ifs.rs`)
+  and of the database functions (`functions/database.rs`).
+  `formatter/format.rs`: `parse_plain_number`. Lexer, parser, stringify,
+  `move_formula`, cell input (`formula_without_prefix` uses `cast_number_in`
+  with the syntax locale) keep `locale`.
+- `src/locale/vi.rs`: a Vietnamese locale (CLDR `vi`) built in code and added
+  to the map read from `locales.bin` (`src/locale/mod.rs`).
 
 To upgrade: replace the directory with the new release and re-apply these.
 
@@ -54,3 +68,8 @@ To upgrade: replace the directory with the new release and re-apply these.
   (`mediumDashed`), `dotted` is read.
 - `src/export/styles_util.rs`: border styles are written in the file's camelCase
   (`mediumDashed`, `slantDashDot`).
+- `src/import/styles.rs`: every part of `styles.xml` is optional; a file
+  without `<cellStyleXfs>`, `<cellStyles>`, `<fonts>`… opens with the defaults
+  instead of panicking.
+- `src/export/worksheets.rs`: `excel_error` writes IronCalc's own errors as
+  Excel ones (`#CIRC!` → `#REF!`, `#ERROR!` → `#VALUE!`, `#N/IMPL` → `#NAME?`).

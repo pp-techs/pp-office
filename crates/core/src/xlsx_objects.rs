@@ -1,7 +1,10 @@
 //! What an `.xlsx` holds beside cells, which the library neither reads into the
-//! workbook nor writes back: pictures, comments, data validation, the filter.
-//! Also the formatting of parts of a cell's text. In a workbook these are the
-//! `image`, `comment`, `validation`, `filter` and `rich` objects of a sheet.
+//! workbook nor writes back: pictures, charts, comments, data validation, the
+//! filter, tables. Also the formatting of parts of a cell's text. In a workbook
+//! these are the `image`, `chart`, `comment`, `validation`, `filter`, `table`
+//! and `rich` objects of a sheet.
+
+mod charts;
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Cursor, Read, Write};
@@ -148,7 +151,7 @@ pub(crate) fn import(bytes: &[u8], book: &mut Doc) {
             list
         };
         for drawing in targets("/drawing") {
-            import_pictures(&mut zip, &drawing, book, sheet, &mut found);
+            import_drawing(&mut zip, &drawing, book, sheet, &mut found);
         }
         let mut threaded = BTreeSet::new();
         for part in targets("/threadedComment") {
@@ -160,6 +163,11 @@ pub(crate) fn import(bytes: &[u8], book: &mut Doc) {
         for comments in targets("/comments") {
             if let Some(xml) = text(&mut zip, &comments) {
                 import_comments(&xml, book, sheet, &mut found, &threaded);
+            }
+        }
+        for table in targets("/table") {
+            if let Some(xml) = text(&mut zip, &table) {
+                import_table(&xml, book, sheet, &mut found);
             }
         }
         let Some(xml) = text(&mut zip, &part) else { continue };
@@ -190,63 +198,73 @@ impl Found {
     }
 }
 
-fn import_pictures(zip: &mut Zip, drawing: &str, book: &mut Doc, sheet: u32, found: &mut Found) {
-    let pictures = relationships(zip, drawing);
+/// Pictures and charts of one drawing part.
+fn import_drawing(zip: &mut Zip, drawing: &str, book: &mut Doc, sheet: u32, found: &mut Found) {
+    let links = relationships(zip, drawing);
     let Some(xml) = text(zip, drawing) else { return };
     let Ok(parsed) = Document::parse(&xml) else { return };
     for anchor in parsed.root_element().children() {
-        let kind = anchor.tag_name().name();
-        if !matches!(kind, "oneCellAnchor" | "twoCellAnchor" | "absoluteAnchor") {
+        if !matches!(anchor.tag_name().name(), "oneCellAnchor" | "twoCellAnchor" | "absoluteAnchor") {
             continue;
         }
-        let Some(rid) = anchor
+        let picture = anchor
             .descendants()
             .find(|n| n.tag_name().name() == "blip")
             .and_then(|b| b.attributes().find(|a| a.name() == "embed"))
-            .map(|a| a.value())
-        else {
+            .map(|a| a.value());
+        let (kind, mut value) = if let Some(rid) = picture {
+            let Some((_, media)) = links.get(rid) else { continue };
+            let Some(data) = read(zip, media, MAX_IMAGE) else { continue };
+            let Some(mime) = mime(media, &data) else { continue };
+            if found.total + data.len() as u64 > MAX_ALL {
+                continue;
+            }
+            found.total += data.len() as u64;
+            ("image", json!({"src": format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&data))}))
+        } else if let Some((_, part)) = charts::link(anchor).and_then(|rid| links.get(rid)) {
+            // One the page cannot draw as Excel did is left out; see `charts`.
+            let Ok(chart) = charts::read(zip, part, book, sheet) else { continue };
+            ("chart", chart)
+        } else {
             continue;
         };
-        let Some((_, media)) = pictures.get(rid) else { continue };
-        let Some(data) = read(zip, media, MAX_IMAGE) else { continue };
-        let Some(mime) = mime(media, &data) else { continue };
-        if found.total + data.len() as u64 > MAX_ALL {
-            return;
+        let (row, col, dx, dy, w, h) = place(anchor, book, sheet);
+        value["anchor"] = json!({"r": row, "c": col});
+        for (key, n) in [("dx", dx), ("dy", dy), ("w", w), ("h", h)] {
+            value[key] = json!(n.round());
         }
-        found.total += data.len() as u64;
-
-        let (row, col, dx, dy) = marker(child(anchor, "from"));
-        // The picture's own size, used when the anchor gives none.
-        let own = anchor
-            .descendants()
-            .find(|n| n.tag_name().name() == "xfrm")
-            .and_then(|x| child(x, "ext"));
-        let (row, col, dx, dy, w, h) = match kind {
-            "twoCellAnchor" => {
-                let (row2, col2, dx2, dy2) = marker(child(anchor, "to"));
-                let (w, h) = span(book, sheet, (row, col, dx, dy), (row2, col2, dx2, dy2));
-                (row, col, dx, dy, w, h)
-            }
-            "oneCellAnchor" => {
-                let ext = child(anchor, "ext");
-                (row, col, dx, dy, attr(ext, "cx") / EMU, attr(ext, "cy") / EMU)
-            }
-            _ => {
-                let pos = child(anchor, "pos");
-                let ext = child(anchor, "ext");
-                (1, 1, attr(pos, "x") / EMU, attr(pos, "y") / EMU, attr(ext, "cx") / EMU, attr(ext, "cy") / EMU)
-            }
-        };
-        let w = if w >= 1.0 { w } else { (attr(own, "cx") / EMU).max(100.0) };
-        let h = if h >= 1.0 { h } else { (attr(own, "cy") / EMU).max(100.0) };
-        let src = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&data));
-        found.add(
-            book,
-            sheet,
-            "image",
-            json!({"anchor": {"r": row, "c": col}, "dx": dx.round(), "dy": dy.round(), "w": w.round(), "h": h.round(), "src": src}),
-        );
+        found.add(book, sheet, kind, value);
     }
+}
+
+/// Where an anchor puts what it holds: the cell, the offset into it and the
+/// size, in pixels.
+fn place(anchor: Node, book: &Doc, sheet: u32) -> (i32, i32, f64, f64, f64, f64) {
+    let (row, col, dx, dy) = marker(child(anchor, "from"));
+    // The object's own size, used when the anchor gives none.
+    let own = anchor
+        .descendants()
+        .find(|n| n.tag_name().name() == "xfrm")
+        .and_then(|x| child(x, "ext"));
+    let (row, col, dx, dy, w, h) = match anchor.tag_name().name() {
+        "twoCellAnchor" => {
+            let (row2, col2, dx2, dy2) = marker(child(anchor, "to"));
+            let (w, h) = span(book, sheet, (row, col, dx, dy), (row2, col2, dx2, dy2));
+            (row, col, dx, dy, w, h)
+        }
+        "oneCellAnchor" => {
+            let ext = child(anchor, "ext");
+            (row, col, dx, dy, attr(ext, "cx") / EMU, attr(ext, "cy") / EMU)
+        }
+        _ => {
+            let pos = child(anchor, "pos");
+            let ext = child(anchor, "ext");
+            (1, 1, attr(pos, "x") / EMU, attr(pos, "y") / EMU, attr(ext, "cx") / EMU, attr(ext, "cy") / EMU)
+        }
+    };
+    let w = if w >= 1.0 { w } else { (attr(own, "cx") / EMU).max(100.0) };
+    let h = if h >= 1.0 { h } else { (attr(own, "cy") / EMU).max(100.0) };
+    (row, col, dx, dy, w, h)
 }
 
 /// The size in pixels between two markers, from the sheet's own rows and columns.
@@ -635,6 +653,55 @@ fn import_validations(parsed: &Document, book: &mut Doc, sheet: SheetId, found: 
     }
 }
 
+// ---- tables ----
+
+/// A table as an object, so that it moves with its cells. The library also
+/// reads tables, for formulas, but its copy does not follow edits.
+fn import_table(xml: &str, book: &mut Doc, sheet: SheetId, found: &mut Found) {
+    let Ok(parsed) = Document::parse(xml) else { return };
+    let table = parsed.root_element();
+    let Some(rect) = table.attribute("ref").and_then(parse_rect) else { return };
+    let Some(name) = table.attribute("displayName").or_else(|| table.attribute("name")) else { return };
+    let count = |name: &str, default: i64| table.attribute(name).and_then(|v| v.parse::<i64>().ok()).unwrap_or(default).clamp(0, 1);
+    let flag = |node: Node, name: &str, default: bool| node.attribute(name).map_or(default, |v| v == "1" || v == "true");
+    let columns: Vec<Value> = child(table, "tableColumns")
+        .into_iter()
+        .flat_map(|n| n.children())
+        .filter(|n| n.tag_name().name() == "tableColumn")
+        .map(|n| {
+            let mut column = json!({"name": n.attribute("name").unwrap_or("")});
+            // A custom total is a formula of its own, which is in the cell.
+            if let Some(function) = n.attribute("totalsRowFunction").filter(|f| !matches!(*f, "none" | "custom")) {
+                column["fn"] = json!(function);
+            }
+            if let Some(label) = n.attribute("totalsRowLabel") {
+                column["label"] = json!(label);
+            }
+            column
+        })
+        .collect();
+    let style = child(table, "tableStyleInfo").map(|s| {
+        json!({
+            "name": s.attribute("name"),
+            "firstColumn": flag(s, "showFirstColumn", false),
+            "lastColumn": flag(s, "showLastColumn", false),
+            "rowStripes": flag(s, "showRowStripes", false),
+            "columnStripes": flag(s, "showColumnStripes", false),
+        })
+    });
+    let value = json!({
+        "rect": rect,
+        "name": name,
+        "header": count("headerRowCount", 1),
+        "totals": count("totalsRowCount", 0),
+        "totalsShown": flag(table, "totalsRowShown", true),
+        "columns": columns,
+        "style": style,
+        "filter": child(table, "autoFilter").is_some(),
+    });
+    found.add(book, sheet, "table", value);
+}
+
 // ---- filter ----
 
 /// The displayed values of rows `first..=last` of a column.
@@ -769,7 +836,11 @@ struct Package {
     /// `(extension, content type)`.
     defaults: BTreeSet<(&'static str, &'static str)>,
     media: usize,
+    charts: usize,
     shapes: usize,
+    tables: usize,
+    /// Names taken in the workbook, in lower case: tables and defined names.
+    names: BTreeSet<String>,
 }
 
 fn objects<'a>(book: &'a Doc, sheet: SheetId, kind: &'a str) -> impl Iterator<Item = &'a Value> + 'a {
@@ -920,18 +991,32 @@ fn data_url(src: &str) -> Option<(&'static str, &'static str, Vec<u8>)> {
     Some((extension, mime, base64::engine::general_purpose::STANDARD.decode(data).ok()?))
 }
 
-fn write_pictures(book: &Doc, sheet: SheetId, number: usize, package: &mut Package, adds: &mut Additions) {
-    let Some(idx) = book.sheet_index(sheet) else { return };
+/// A one-cell anchor's `<xdr:from>` and `<xdr:ext>`, and the size in EMU.
+fn one_cell(book: &Doc, idx: u32, value: &Value) -> Option<(String, i64, i64)> {
     let model = book.model();
+    let (row, col) = anchor_of(value)?;
+    let size = |name: &str| value.get(name).and_then(Value::as_f64).unwrap_or(0.0);
+    let (col, dx) = settle(col, size("dx"), MAX_COL, |c| model.get_column_width(idx, c).unwrap_or(0.0));
+    let (row, dy) = settle(row, size("dy"), MAX_ROW, |r| model.get_row_height(idx, r).unwrap_or(0.0));
+    let emu = |px: f64| (px.max(0.0) * EMU).round() as i64;
+    let (w, h) = (emu(size("w").max(1.0)), emu(size("h").max(1.0)));
+    let from = format!(
+        "<xdr:from><xdr:col>{}</xdr:col><xdr:colOff>{}</xdr:colOff><xdr:row>{}</xdr:row><xdr:rowOff>{}</xdr:rowOff></xdr:from><xdr:ext cx=\"{w}\" cy=\"{h}\"/>",
+        col - 1,
+        emu(dx),
+        row - 1,
+        emu(dy),
+    );
+    Some((from, w, h))
+}
+
+/// The sheet's pictures and charts, in one drawing part.
+fn write_drawing(book: &Doc, sheet: SheetId, number: usize, package: &mut Package, adds: &mut Additions) {
+    let Some(idx) = book.sheet_index(sheet) else { return };
     let (mut anchors, mut rels, mut count) = (String::new(), String::new(), 0);
     for value in objects(book, sheet, "image") {
-        let Some((row, col)) = anchor_of(value) else { continue };
         let Some((extension, mime, data)) = value.get("src").and_then(Value::as_str).and_then(data_url) else { continue };
-        let size = |name: &str| value.get(name).and_then(Value::as_f64).unwrap_or(0.0);
-        let (col, dx) = settle(col, size("dx"), MAX_COL, |c| model.get_column_width(idx, c).unwrap_or(0.0));
-        let (row, dy) = settle(row, size("dy"), MAX_ROW, |r| model.get_row_height(idx, r).unwrap_or(0.0));
-        let emu = |px: f64| (px.max(0.0) * EMU).round() as i64;
-        let (w, h) = (emu(size("w").max(1.0)), emu(size("h").max(1.0)));
+        let Some((from, w, h)) = one_cell(book, idx, value) else { continue };
         count += 1;
         package.media += 1;
         let file = format!("image{}.{extension}", package.media);
@@ -939,14 +1024,27 @@ fn write_pictures(book: &Doc, sheet: SheetId, number: usize, package: &mut Packa
         package.defaults.insert((extension, mime));
         rels.push_str(&relationship(&format!("rId{count}"), "image", &format!("../media/{file}")));
         anchors.push_str(&format!(
-            "<xdr:oneCellAnchor><xdr:from><xdr:col>{}</xdr:col><xdr:colOff>{}</xdr:colOff><xdr:row>{}</xdr:row><xdr:rowOff>{}</xdr:rowOff></xdr:from><xdr:ext cx=\"{w}\" cy=\"{h}\"/>\
+            "<xdr:oneCellAnchor>{from}\
              <xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"{count}\" name=\"Picture {count}\"/><xdr:cNvPicPr/></xdr:nvPicPr>\
              <xdr:blipFill><a:blip r:embed=\"rId{count}\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>\
              <xdr:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>",
-            col - 1,
-            emu(dx),
-            row - 1,
-            emu(dy),
+        ));
+    }
+    for value in objects(book, sheet, "chart") {
+        let Some((from, w, h)) = one_cell(book, idx, value) else { continue };
+        let Some(chart) = charts::write(book, sheet, value) else { continue };
+        count += 1;
+        package.charts += 1;
+        let path = format!("xl/charts/chart{}.xml", package.charts);
+        package.overrides.push((path.clone(), "application/vnd.openxmlformats-officedocument.drawingml.chart+xml"));
+        package.parts.push((path, chart.into_bytes()));
+        rels.push_str(&relationship(&format!("rId{count}"), "chart", &format!("../charts/chart{}.xml", package.charts)));
+        anchors.push_str(&format!(
+            "<xdr:oneCellAnchor>{from}\
+             <xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"{count}\" name=\"Chart {count}\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
+             <xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></xdr:xfrm>\
+             <a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+             <c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" r:id=\"rId{count}\"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor>",
         ));
     }
     if count == 0 {
@@ -961,6 +1059,142 @@ fn write_pictures(book: &Doc, sheet: SheetId, number: usize, package: &mut Packa
     package.parts.push((format!("xl/drawings/_rels/drawing{number}.xml.rels"), relationships_part(&rels).into_bytes()));
     adds.rels.push_str(&relationship("rIdPpDrawing", "drawing", &format!("../drawings/drawing{number}.xml")));
     adds.elements.push(("drawing", "<drawing r:id=\"rIdPpDrawing\"/>".to_string()));
+}
+
+fn overlaps(a: &Rect, b: &Rect) -> bool {
+    a.r1 <= b.r2 && b.r1 <= a.r2 && a.c1 <= b.c2 && b.c1 <= a.c2
+}
+
+/// `name`, or `name_2`, `name_3`… when a name like it, in any case, is taken.
+fn unique(name: &str, taken: &mut BTreeSet<String>) -> String {
+    let mut out = name.to_string();
+    let mut n = 1;
+    while !taken.insert(out.to_lowercase()) {
+        n += 1;
+        out = format!("{name}_{n}");
+    }
+    out
+}
+
+/// A name a formula can use: letters, digits, `_`, `.` and `\`, not starting
+/// with a digit or a dot, and not read as a cell.
+fn table_name(name: &str) -> String {
+    let mut out: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, '_' | '.' | '\\') { c } else { '_' }).collect();
+    let cell = (out.contains(|c: char| c.is_ascii_digit()) && parse_rect(&out).is_some()) || matches!(out.to_lowercase().as_str(), "r" | "c");
+    if out.is_empty() || cell || out.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        out.insert(0, '_');
+    }
+    if out == "_" {
+        out = "Table".to_string();
+    }
+    out
+}
+
+/// Excel's own table styles. A style the file defined itself is not carried,
+/// and a table naming a style the file lacks is broken.
+fn built_in_style(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("TableStyle") else { return false };
+    let (number, last) = if let Some(n) = rest.strip_prefix("Light") {
+        (n, 21)
+    } else if let Some(n) = rest.strip_prefix("Medium") {
+        (n, 28)
+    } else if let Some(n) = rest.strip_prefix("Dark") {
+        (n, 11)
+    } else {
+        return false;
+    };
+    number.parse::<u32>().is_ok_and(|n| (1..=last).contains(&n))
+}
+
+/// Writes the sheet's tables and returns where they are. A table that no longer
+/// fits, with no row of data or sharing cells with a merge or another table, is
+/// left out: Excel would not open the file.
+fn write_tables(book: &Doc, sheet: SheetId, package: &mut Package, adds: &mut Additions) -> Vec<Rect> {
+    let Some(idx) = book.sheet_index(sheet) else { return Vec::new() };
+    let model = book.model();
+    let merges = book.merges(idx);
+    let (mut written, mut parts) = (Vec::new(), String::new());
+    for value in objects(book, sheet, "table") {
+        let Some(rect) = rect_of(value) else { continue };
+        let count = |name: &str| value.get(name).and_then(Value::as_i64).unwrap_or(0).clamp(0, 1) as i32;
+        let (header, totals) = (count("header"), count("totals"));
+        if rect.full_columns() || rect.full_rows() || rect.height() <= header + totals {
+            continue;
+        }
+        if written.iter().chain(&merges).any(|r| overlaps(r, &rect)) {
+            continue;
+        }
+        let name = unique(&table_name(value.get("name").and_then(Value::as_str).unwrap_or("")), &mut package.names);
+        // Excel names a column by its header cell; totals follow columns only
+        // while none was added or removed.
+        let stored: &[Value] = value.get("columns").and_then(Value::as_array).map_or(&[], Vec::as_slice);
+        let same = stored.len() == rect.width() as usize;
+        let (mut columns, mut seen) = (String::new(), BTreeSet::new());
+        for i in 0..rect.width() {
+            let kept = stored.get(i as usize);
+            let cell = if header == 1 { model.get_formatted_cell_value(idx, rect.r1, rect.c1 + i).unwrap_or_default() } else { String::new() };
+            let column = match kept.and_then(|c| c.get("name")).and_then(Value::as_str) {
+                _ if !cell.is_empty() => cell,
+                Some(n) if !n.is_empty() => n.to_string(),
+                _ => format!("Column{}", i + 1),
+            };
+            let column = unique(&column, &mut seen);
+            let mut total = String::new();
+            if let Some(c) = kept.filter(|_| same) {
+                if let Some(f) = c.get("fn").and_then(Value::as_str) {
+                    total.push_str(&format!(" totalsRowFunction=\"{}\"", escape(f)));
+                }
+                if let Some(l) = c.get("label").and_then(Value::as_str) {
+                    total.push_str(&format!(" totalsRowLabel=\"{}\"", escape(l)));
+                }
+            }
+            columns.push_str(&format!("<tableColumn id=\"{}\" name=\"{}\"{total}/>", i + 1, escape(&column)));
+        }
+        let mut attrs = String::new();
+        if header == 0 {
+            attrs.push_str(" headerRowCount=\"0\"");
+        }
+        if totals == 1 {
+            attrs.push_str(" totalsRowCount=\"1\"");
+        } else if value.get("totalsShown").and_then(Value::as_bool) == Some(false) {
+            attrs.push_str(" totalsRowShown=\"0\"");
+        }
+        // Filter buttons sit on the header row, so a table without one has none.
+        let filter = if header == 1 && value.get("filter").and_then(Value::as_bool) == Some(true) {
+            format!("<autoFilter ref=\"{}\"/>", area(&Rect { r2: rect.r2 - totals, ..rect }))
+        } else {
+            String::new()
+        };
+        let style = value.get("style").filter(|s| s.is_object()).map_or(String::new(), |s| {
+            let flag = |name: &str| if s.get(name).and_then(Value::as_bool) == Some(true) { 1 } else { 0 };
+            let named = s.get("name").and_then(Value::as_str).filter(|n| built_in_style(n)).map_or(String::new(), |n| format!(" name=\"{n}\""));
+            format!(
+                "<tableStyleInfo{named} showFirstColumn=\"{}\" showLastColumn=\"{}\" showRowStripes=\"{}\" showColumnStripes=\"{}\"/>",
+                flag("firstColumn"),
+                flag("lastColumn"),
+                flag("rowStripes"),
+                flag("columnStripes"),
+            )
+        });
+        package.tables += 1;
+        let n = package.tables;
+        let xml = format!(
+            "{DECLARATION}<table xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" id=\"{n}\" name=\"{name}\" displayName=\"{name}\" ref=\"{}\"{attrs}>{filter}<tableColumns count=\"{}\">{columns}</tableColumns>{style}</table>",
+            area(&rect),
+            rect.width(),
+            name = escape(&name),
+        );
+        let path = format!("xl/tables/table{n}.xml");
+        package.overrides.push((path.clone(), "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"));
+        package.parts.push((path, xml.into_bytes()));
+        adds.rels.push_str(&relationship(&format!("rIdPpTable{n}"), "table", &format!("../tables/table{n}.xml")));
+        parts.push_str(&format!("<tablePart r:id=\"rIdPpTable{n}\"/>"));
+        written.push(rect);
+    }
+    if !written.is_empty() {
+        adds.elements.push(("tableParts", format!("<tableParts count=\"{}\">{parts}</tableParts>", written.len())));
+    }
+    written
 }
 
 const THREADS: &str = "http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments";
@@ -1077,12 +1311,17 @@ fn write_comments(book: &Doc, sheet: SheetId, number: usize, package: &mut Packa
 /// Adds the sheets' objects to the file the library wrote, whose
 /// `sheet{n}.xml` is the n-th sheet.
 pub(crate) fn export(book: &Doc, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
-    let mut package = Package::default();
+    // A table may not take the name of a defined name.
+    let names = book.model().workbook.defined_names.iter().map(|d| d.name.to_lowercase()).collect();
+    let mut package = Package { names, ..Package::default() };
     let mut sheets: HashMap<String, Additions> = HashMap::new();
     for (index, sheet) in book.sheet_ids().into_iter().enumerate() {
         let number = index + 1;
         let mut adds = Additions::default();
-        if let Some(element) = objects(book, sheet, "filter").find_map(|v| filter_element(book, sheet, v)) {
+        let tables = write_tables(book, sheet, &mut package, &mut adds);
+        // A table has a filter of its own, and the sheet's may not cover it.
+        let apart = |v: &&Value| rect_of(v).is_some_and(|r| !tables.iter().any(|t| overlaps(t, &r)));
+        if let Some(element) = objects(book, sheet, "filter").filter(apart).find_map(|v| filter_element(book, sheet, v)) {
             adds.elements.push(("autoFilter", element));
         }
         let rules: Vec<String> = objects(book, sheet, "validation").filter_map(validation).collect();
@@ -1090,7 +1329,7 @@ pub(crate) fn export(book: &Doc, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
             let element = format!("<dataValidations count=\"{}\">{}</dataValidations>", rules.len(), rules.concat());
             adds.elements.push(("dataValidations", element));
         }
-        write_pictures(book, sheet, number, &mut package, &mut adds);
+        write_drawing(book, sheet, number, &mut package, &mut adds);
         write_comments(book, sheet, number, &mut package, &mut adds);
         adds.rich = objects(book, sheet, "rich").next().map(|_| sheet);
         if !adds.elements.is_empty() || adds.rich.is_some() {

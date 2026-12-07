@@ -14,7 +14,9 @@ agent / host (HTTP, MCP) ──┘        orders, applies, persists, broadcasts
 
 `Op` (`crates/core/src/ops.rs`) is one edit; a transaction is a `Vec<Op>` applied atomically. Rows and columns are 1-based. Sheets are addressed by stable numeric id, never by position. The same `Doc` code applies operations on the server and in the browser.
 
-Objects the spreadsheet engine does not model (`filter`, `validation`, `comment`, `chart`, `image`) are keyed JSON written with `Op::Extra`. A top-level `rect` or `anchor` in the value moves with inserted and removed rows and columns.
+Objects the spreadsheet engine does not model (`filter`, `validation`, `comment`, `chart`, `image`, `table`) are keyed JSON written with `Op::Extra`. A top-level `rect` or `anchor` in the value moves with inserted and removed rows and columns.
+
+Workbook settings are extras on sheet 0 of kind `settings`. `numberLocale` (`"vi"`, or absent for `en`) is how numbers are shown and read from text inside formulas; `Doc` hands it to the engine after every transaction and on loading a snapshot, so the server and every browser compute the same values. It lives in the extras rather than in the engine's workbook, whose snapshot encoding is positional.
 
 ## Ordering and concurrency
 

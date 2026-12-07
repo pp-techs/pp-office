@@ -8,6 +8,7 @@ use crate::{
         types::CellReferenceIndex,
     },
     formatter::format::parse_formatted_number,
+    locale::{get_default_locale, Locale},
     model::Model,
 };
 
@@ -58,18 +59,32 @@ pub(crate) fn array_node_to_string(node: &ArrayNode) -> Result<String, Error> {
 }
 
 impl<'a> Model<'a> {
+    /// Text read as a number inside a formula, in the number locale.
     pub(crate) fn cast_number(&self, s: &str) -> Option<f64> {
+        let locale = self.number_locale;
+        // pp-office: where the decimal mark is not "." ("1.000" is a thousand
+        // in `vi`), that locale reads first and English after it.
+        if locale.numbers.symbols.decimal != "." {
+            let currencies = [locale.currency.symbol.as_str(), "$", "€"];
+            if let Ok((v, _)) = parse_formatted_number(s, &currencies, locale) {
+                return Some(v);
+            }
+            return self.cast_number_in(s, get_default_locale());
+        }
+        self.cast_number_in(s, locale)
+    }
+
+    pub(crate) fn cast_number_in(&self, s: &str, locale: &Locale) -> Option<f64> {
         match parse_finite_number(s.trim()) {
             Some(f) => Some(f),
             None => {
-                let currency = &self.locale.currency.symbol;
+                let currency = &locale.currency.symbol;
                 let mut currencies = vec!["$", "€"];
                 if !currencies.iter().any(|e| *e == currency) {
                     currencies.push(currency);
                 }
                 // Try to parse as a formatted number (e.g., dates, currencies, percentages)
-                if let Ok((v, _number_format)) = parse_formatted_number(s, &currencies, self.locale)
-                {
+                if let Ok((v, _number_format)) = parse_formatted_number(s, &currencies, locale) {
                     return Some(v);
                 }
                 // Or as a time of the day ("12:00", "3:30 PM")

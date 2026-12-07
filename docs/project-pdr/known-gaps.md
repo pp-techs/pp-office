@@ -41,6 +41,8 @@ Printing (File > Print) is the current sheet as a table with its charts and imag
 
 Pivot tables are formulas written on a new sheet: one grouping column and one value, a source range fixed at creation, no editor afterwards.
 
+Number locale (`vi`, 1.234,5) is for display and for text read inside formulas only. Typing (`3,5`), pasted text, `parse` writes and CSV import still read English, and formulas are always written in English. Numbers turned into text inside a formula (`A1&""`, `LEFT(A1,3)`, `FIXED`, `DOLLAR`), `NUMBERVALUE`'s default separators, `DATEVALUE` and the formats picked for typed dates and currencies stay English. Only `en` and `vi`.
+
 Imported sheets look larger than in Google Sheets (seen 2026-12-04: columns about 28% wider, rows about 17% taller), from the engine's unit factors. Formatting of parts of a cell's text can be shown and exported but not edited.
 
 ## Docs (text documents)
