@@ -42,6 +42,15 @@ fn parse_indexed_colors(style_sheet: &XmlNode) -> Option<Vec<String>> {
     }
 }
 
+/// A font size in points. OnlyOffice writes `14.000000`, Excel `14` or `10.5`;
+/// the model holds whole points.
+fn font_size(val: Option<&str>) -> i32 {
+    val.and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| (v.round() as i32).clamp(1, 409))
+        .unwrap_or(11)
+}
+
 fn get_border(
     node: &XmlNode,
     name: &str,
@@ -56,20 +65,24 @@ fn get_border(
         .collect::<Vec<&XmlNode>>();
     if border_nodes.len() == 1 {
         let border = border_nodes[0];
-        style = match border.attribute("style") {
+        // The file says `slantDashDot`; older writers of this library said
+        // `slantdashdot`. `none`, which OnlyOffice writes for every side
+        // without a line, is no border.
+        style = match border.attribute("style").map(|s| s.to_ascii_lowercase()).as_deref() {
             Some("thin") => BorderStyle::Thin,
             Some("medium") => BorderStyle::Medium,
             Some("thick") => BorderStyle::Thick,
             Some("double") => BorderStyle::Double,
+            Some("dotted") => BorderStyle::Dotted,
             Some("slantdashdot") => BorderStyle::SlantDashDot,
             Some("mediumdashed") => BorderStyle::MediumDashed,
             Some("mediumdashdot") => BorderStyle::MediumDashDot,
             Some("mediumdashdotdot") => BorderStyle::MediumDashDotDot,
-            // TODO: Should we fail in this case or set the border to None?
-            Some(_) => BorderStyle::Thin,
-            None => {
+            Some("none") | None => {
                 return Ok(None);
             }
+            // hair, dashed, dashDot, dashDotDot: the closest is a thin line.
+            Some(_) => BorderStyle::Thin,
         };
 
         let color_node = border
@@ -141,11 +154,7 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
         for feature in font.children() {
             match feature.tag_name() {
                 "sz" => {
-                    sz = feature
-                        .attribute("val")
-                        .unwrap_or("11")
-                        .parse::<i32>()
-                        .unwrap_or(11);
+                    sz = font_size(feature.attribute("val"));
                 }
                 "color" => {
                     color = get_color_indexed(feature, theme, indexed)?;
@@ -481,12 +490,7 @@ pub(super) fn parse_dxf(
                             f.strike = Some(true);
                         }
                         "sz" => {
-                            f.sz = Some(
-                                feat.attribute("val")
-                                    .unwrap_or("11")
-                                    .parse::<i32>()
-                                    .unwrap_or(11),
-                            );
+                            f.sz = Some(font_size(feat.attribute("val")));
                         }
                         _ => {}
                     }
@@ -701,5 +705,33 @@ mod indexed_color_tests {
             resolve(r#"<c theme="3" tint="0.0"/>"#),
             Color::Theme(3, 0.0)
         );
+    }
+}
+
+#[cfg(test)]
+mod onlyoffice_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn font_sizes_written_as_decimals() {
+        assert_eq!(font_size(Some("14.000000")), 14);
+        assert_eq!(font_size(Some("9.000000")), 9);
+        assert_eq!(font_size(Some("10.5")), 11);
+        assert_eq!(font_size(Some("12")), 12);
+        assert_eq!(font_size(Some("big")), 11);
+        assert_eq!(font_size(Some("-3")), 11);
+        assert_eq!(font_size(None), 11);
+    }
+
+    #[test]
+    fn border_sides_named_none_have_no_line() {
+        let xml = r#"<border><left style="none"/><right style="mediumDashed"><color rgb="FF000000"/></right><top style="slantdashdot"/><bottom/></border>"#;
+        let node = XmlNode::parse_str(xml).unwrap();
+        let theme = Theme::default();
+        assert!(get_border(&node, "left", &theme, None).unwrap().is_none());
+        assert_eq!(get_border(&node, "right", &theme, None).unwrap().unwrap().style, BorderStyle::MediumDashed);
+        assert_eq!(get_border(&node, "top", &theme, None).unwrap().unwrap().style, BorderStyle::SlantDashDot);
+        assert!(get_border(&node, "bottom", &theme, None).unwrap().is_none());
     }
 }

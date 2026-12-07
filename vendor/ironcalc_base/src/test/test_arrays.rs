@@ -136,3 +136,41 @@ fn comparison_size_one_broadcast() {
     assert_eq!(model._get_text("A2"), "FALSE");
     assert_eq!(model._get_text("B2"), "TRUE");
 }
+
+// The IS functions test each element of a range or an array. A timesheet
+// counts the days marked "S" with SUMPRODUCT over SEARCH; ISNUMBER gave one
+// FALSE for the whole range and the count was 0.
+#[test]
+fn is_functions_over_a_range() {
+    let mut model = new_empty_model();
+    model._set("A1", "S");
+    model._set("B1", "xS");
+    model._set("C1", "C");
+    model._set("D1", "Nghỉ");
+    model._set("A3", "=SUMPRODUCT(--ISNUMBER(SEARCH(\"S\",A1:D1)))");
+    model._set(
+        "A4",
+        "=SUMPRODUCT(--ISNUMBER(IFERROR(SEARCH(\"S\",A1:D1),\"\"))*(1-ISNUMBER(IFERROR(SEARCH(\"Nghỉ\",A1:D1),\"\"))))",
+    );
+    model._set("A5", "=SUMPRODUCT(--ISTEXT(A1:E1))");
+    model._set("A6", "=SUMPRODUCT(--ISBLANK(A1:E1))");
+    model._set("A7", "=SUMPRODUCT(--ISERROR(1/{0,1,0}))");
+    model._set("A8", "=SUMPRODUCT(--ISNA({1,2}+{1,2,3}))");
+    // A range spills, one cell answers once.
+    model._set("A10", "=ISNUMBER(SEARCH(\"S\",A1:D1))");
+    model._set("A11", "=ISBLANK(E1:E1)");
+    model._set("A12", "=ISNUMBER(A1)");
+    model.evaluate();
+    assert_eq!(model._get_text("A3"), "2");
+    assert_eq!(model._get_text("A4"), "2");
+    assert_eq!(model._get_text("A5"), "4");
+    assert_eq!(model._get_text("A6"), "1");
+    assert_eq!(model._get_text("A7"), "2");
+    assert_eq!(model._get_text("A8"), "1");
+    assert_eq!(model._get_text("A10"), "TRUE");
+    assert_eq!(model._get_text("B10"), "TRUE");
+    assert_eq!(model._get_text("C10"), "FALSE");
+    assert_eq!(model._get_text("D10"), "FALSE");
+    assert_eq!(model._get_text("A11"), "TRUE");
+    assert_eq!(model._get_text("A12"), "FALSE");
+}

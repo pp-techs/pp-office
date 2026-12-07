@@ -79,6 +79,20 @@ fn simple_test() {
         ("INDIRECT(A1:A10)", "@INDIRECT(@A1:A10)"),
         ("INDIRECT(A1:A10,FALSE)", "@INDIRECT(@A1:A10,FALSE)"),
         ("SUM(INDIRECT(A1,FALSE))", "SUM(INDIRECT(A1,FALSE))"),
+        // Array arguments are evaluated as arrays all the way down, as Excel
+        // did before dynamic arrays: nothing inside them is intersected.
+        (
+            "SUMPRODUCT(--ISNUMBER(IFERROR(SEARCH(\"S\",C1:F1),\"\")))",
+            "SUMPRODUCT(--ISNUMBER(IFERROR(SEARCH(\"S\",C1:F1),\"\")))",
+        ),
+        ("SUMPRODUCT(ABS(A1:A10),B1:B10)", "SUMPRODUCT(ABS(A1:A10),B1:B10)"),
+        ("SUMXMY2(SIN(A1:A10),B1:B10)", "SUMXMY2(SIN(A1:A10),B1:B10)"),
+        (
+            "LOOKUP(2,1/ISNUMBER(SEARCH(\"x\",A1:A10)),B1:B10)",
+            "LOOKUP(2,1/ISNUMBER(SEARCH(\"x\",A1:A10)),B1:B10)",
+        ),
+        // SUM is not one of them.
+        ("SUM(ABS(A1:A10))", "SUM(ABS(@A1:A10))"),
         // Information
         // ("ISBLANK(A1:A10)", "ISBLANK(A1:A10)"),
         // ("ISERR(A1:A10)", "ISERR(A1:A10)"),

@@ -205,3 +205,21 @@ fn array_formulas_keep_every_intersection() {
         );
     }
 }
+
+// Inside an array argument the import adds no `@`, so one written there is
+// meaningful and is kept.
+#[test]
+fn sumproduct_keeps_explicit_intersection() {
+    check(&[
+        (
+            "SUMPRODUCT(ABS(_xlfn.SINGLE(A1:A10)))",
+            "SUMPRODUCT(ABS(@A1:A10))",
+            "SUMPRODUCT(ABS(_xlfn.SINGLE(A1:A10)))",
+        ),
+        (
+            "SUMPRODUCT(ABS(A1:A10))",
+            "SUMPRODUCT(ABS(A1:A10))",
+            "SUMPRODUCT(ABS(A1:A10))",
+        ),
+    ]);
+}

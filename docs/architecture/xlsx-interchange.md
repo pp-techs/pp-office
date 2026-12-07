@@ -3,6 +3,8 @@
 `.xlsx` is an import and export format, never the stored document.
 
 - Import: IronCalc reads cells, formulas, styles, tables and conditional formatting into the model; `crates/core/src/xlsx_objects.rs` then reads what the library does not and turns it into sheet objects.
+  - Conditional formatting is read from the main list and from Excel's `x14` extension, where OnlyOffice and WPS write every rule (text, cell value, blanks, errors, duplicates, formulas, icon sets, data bars).
+  - Formulas written before dynamic arrays get the automatic `@` in scalar positions, except inside an argument that Excel evaluated as an array (SUMPRODUCT, SUMX2MY2, SUMX2PY2, SUMXMY2, MMULT, MDETERM, MINVERSE, LOOKUP's vectors): `SUMPRODUCT(--ISNUMBER(SEARCH("S",C9:AF9)))` counts the cells, as in Excel.
 - Export: IronCalc writes the package; `xlsx_objects.rs` rewrites it, adding XML and parts for the sheet objects.
 
 ## Carried by `xlsx_objects.rs`

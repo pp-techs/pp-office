@@ -171,6 +171,11 @@ pub fn add_implicit_intersection(node: &mut Node, add: bool) {
             let arg_count = args.len();
             let signature = get_function_args_signature(kind, arg_count);
             for index in 0..arg_count {
+                if is_array_argument(kind, index) {
+                    // Evaluated as an array all the way down: nothing in it
+                    // is intersected.
+                    continue;
+                }
                 if matches!(signature[index], Signature::Scalar)
                     && matches!(
                         run_static_analysis_on_node(&args[index]),
@@ -198,6 +203,26 @@ pub fn add_implicit_intersection(node: &mut Node, add: bool) {
             }
         }
     };
+}
+
+/// Whether argument `index` of `kind` is one that Excel, before dynamic
+/// arrays, evaluated as an array: the whole expression in it, function calls
+/// included, works element by element without being entered as an array
+/// formula. `SUMPRODUCT(--ISNUMBER(SEARCH("x",A1:A9)))` counts the cells that
+/// hold "x"; intersecting `A1:A9` would look at one cell only.
+fn is_array_argument(kind: &Function, index: usize) -> bool {
+    match kind {
+        Function::Sumproduct
+        | Function::Sumx2my2
+        | Function::Sumx2py2
+        | Function::Sumxmy2
+        | Function::Mmult
+        | Function::Mdeterm
+        | Function::Minverse => true,
+        // LOOKUP(value, lookup_vector, [result_vector])
+        Function::Lookup => index > 0,
+        _ => false,
+    }
 }
 
 /// Inverse of [`add_implicit_intersection`], used when exporting to Excel.
@@ -274,6 +299,11 @@ pub fn remove_redundant_implicit_intersection(node: &mut Node, add: bool) {
             let arg_count = args.len();
             let signature = get_function_args_signature(kind, arg_count);
             for index in 0..arg_count {
+                if is_array_argument(kind, index) {
+                    // The import adds nothing here, so every `@` in it is
+                    // meaningful and is kept.
+                    continue;
+                }
                 // Scalar arguments are an intersecting context; vector arguments
                 // (ranges/arrays) are not.
                 let child_add = matches!(signature[index], Signature::Scalar);
@@ -1755,19 +1785,19 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Tan => scalar_arguments(args),
         Function::Tanh => scalar_arguments(args),
         Function::ErrorType => not_implemented(args),
-        Function::Isblank => not_implemented(args),
-        Function::Iserr => not_implemented(args),
-        Function::Iserror => not_implemented(args),
+        Function::Isblank => scalar_arguments(args),
+        Function::Iserr => scalar_arguments(args),
+        Function::Iserror => scalar_arguments(args),
         Function::Iseven => not_implemented(args),
         Function::Isformula => not_implemented(args),
-        Function::Islogical => not_implemented(args),
-        Function::Isna => not_implemented(args),
-        Function::Isnontext => not_implemented(args),
-        Function::Isnumber => not_implemented(args),
+        Function::Islogical => scalar_arguments(args),
+        Function::Isna => scalar_arguments(args),
+        Function::Isnontext => scalar_arguments(args),
+        Function::Isnumber => scalar_arguments(args),
         Function::Isodd => not_implemented(args),
         Function::Isomitted => not_implemented(args),
         Function::Isref => not_implemented(args),
-        Function::Istext => not_implemented(args),
+        Function::Istext => scalar_arguments(args),
         Function::Na => StaticResult::Scalar,
         Function::Sheet => StaticResult::Scalar,
         Function::Type => not_implemented(args),

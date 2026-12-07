@@ -184,10 +184,10 @@ fn rating_icon_color(icon_set_attr: &str) -> (Icon, Color) {
 }
 
 /// Parses standalone x14 conditional-formatting rules from the worksheet's
-/// `<extLst>`: extended icon sets and `expression` rules that live only in the
-/// x14 extension (e.g. formulas with cross-sheet references). `expression`
-/// rules carry an inline `<x14:dxf>` format, which is appended to `dxfs` and
-/// referenced back by index.
+/// `<extLst>`: extended icon sets and the rules that live only in the x14
+/// extension (formulas with cross-sheet references in Excel; every rule in
+/// files from OnlyOffice and WPS). These carry an inline `<x14:dxf>` format,
+/// which is appended to `dxfs` and referenced back by index.
 ///
 /// Unlike data bars (see [`parse_x14_data_bars`]), these rules are not merged
 /// into a simple counterpart: they own their range (`<xm:sqref>`) and format.
@@ -228,8 +228,11 @@ fn parse_x14_standalone_rules(
                                 Some(r) => r,
                                 None => continue,
                             },
-                            Some("expression") => parse_x14_expression_rule(rule, theme, dxfs)?,
-                            _ => continue,
+                            Some(kind) => match parse_x14_dxf_rule(kind, rule, theme, dxfs)? {
+                                Some(r) => r,
+                                None => continue,
+                            },
+                            None => continue,
                         };
 
                         result.push(ConditionalFormatting {
@@ -333,34 +336,96 @@ fn parse_x14_icon_set_rule(rule: &XmlNode) -> Option<CfRule> {
 
 /// Builds a [`CfRule::Formula`] from an x14 `expression` cfRule node. The inline
 /// `<x14:dxf>` format is appended to `dxfs` and referenced back by index.
-fn parse_x14_expression_rule(
+/// An x14 rule that formats with an inline `<x14:dxf>`: `expression`, the text
+/// rules, `cellIs`, blanks, errors, duplicate and unique values. Writers such as
+/// OnlyOffice and WPS put every rule here, not only those Excel moves out of the
+/// main list. `None` for a rule this does not read.
+fn parse_x14_dxf_rule(
+    kind: &str,
     rule: &XmlNode,
     theme: &Theme,
     dxfs: &mut Vec<Dxf>,
-) -> Result<CfRule, XlsxError> {
-    // Formula lives in <xm:f> (local name "f").
-    let formula = rule
+) -> Result<Option<CfRule>, XlsxError> {
+    // Formulas live in <xm:f> (local name "f").
+    let formulas: Vec<String> = rule
         .children()
-        .find(|n| n.has_tag_name("f"))
-        .and_then(|n| n.text())
-        .unwrap_or("")
-        .to_string();
+        .filter(|n| n.has_tag_name("f"))
+        .map(|n| n.text().unwrap_or("").to_string())
+        .collect();
+    let formula = formulas.first().cloned().unwrap_or_default();
     let stop_if_true = rule.attribute("stopIfTrue") == Some("1");
-    // Inline <x14:dxf> format; append it to the shared dxfs and reference by index.
-    let dxf_id = match rule.children().find(|n| n.has_tag_name("dxf")) {
-        Some(dxf_node) => {
-            let dxf = parse_dxf(dxf_node, theme, None)?;
-            let id = dxfs.len() as u32;
-            dxfs.push(dxf);
-            id
+    // The inline format is appended to the shared list only once the rule is
+    // known to be read; until then this is the index it will get.
+    let dxf_node = rule.children().find(|n| n.has_tag_name("dxf"));
+    let dxf_id = if dxf_node.is_some() { dxfs.len() as u32 } else { 0 };
+    let cf_rule = match kind {
+        "expression" => CfRule::Formula {
+            formula: format!("={formula}"),
+            dxf_id,
+            stop_if_true,
+        },
+        "containsText" | "notContainsText" | "beginsWith" | "endsWith" => {
+            match (parse_text_operator(kind), rule.attribute("text")) {
+                (Some(operator), Some(value)) => CfRule::Text {
+                    operator,
+                    value: value.to_string(),
+                    dxf_id,
+                    stop_if_true,
+                },
+                // The text is a cell reference: only the formula says which.
+                _ if !formula.is_empty() => CfRule::Formula {
+                    formula: format!("={formula}"),
+                    dxf_id,
+                    stop_if_true,
+                },
+                _ => return Ok(None),
+            }
         }
-        None => 0,
+        "cellIs" => {
+            let Ok(operator) = parse_operator(rule.attribute("operator").unwrap_or("")) else {
+                return Ok(None);
+            };
+            if formula.is_empty() {
+                return Ok(None);
+            }
+            CfRule::CellIs {
+                operator,
+                formula,
+                formula2: formulas.get(1).cloned(),
+                dxf_id,
+                stop_if_true,
+            }
+        }
+        "containsBlanks" => CfRule::Blanks {
+            dxf_id,
+            stop_if_true,
+        },
+        "notContainsBlanks" => CfRule::NotBlanks {
+            dxf_id,
+            stop_if_true,
+        },
+        "containsErrors" => CfRule::Errors {
+            dxf_id,
+            stop_if_true,
+        },
+        "notContainsErrors" => CfRule::NoErrors {
+            dxf_id,
+            stop_if_true,
+        },
+        "duplicateValues" => CfRule::DuplicateValues {
+            dxf_id,
+            stop_if_true,
+        },
+        "uniqueValues" => CfRule::UniqueValues {
+            dxf_id,
+            stop_if_true,
+        },
+        _ => return Ok(None),
     };
-    Ok(CfRule::Formula {
-        formula: format!("={formula}"),
-        dxf_id,
-        stop_if_true,
-    })
+    if let Some(dxf_node) = dxf_node {
+        dxfs.push(parse_dxf(dxf_node, theme, None)?);
+    }
+    Ok(Some(cf_rule))
 }
 
 fn parse_operator(s: &str) -> Result<ValueOperator, XlsxError> {
@@ -818,6 +883,82 @@ mod tests {
         assert_eq!(
             dxfs[0].fill.as_ref().map(|f| &f.color),
             Some(&Color::Rgb("#C6EFCE".to_string()))
+        );
+    }
+
+    #[test]
+    fn test_x14_text_and_cell_is_rules() {
+        // OnlyOffice writes every rule in the x14 extension, text rules included.
+        let xml = r#"<worksheet
+            xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
+            xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">
+            <extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}">
+            <x14:conditionalFormattings>
+              <x14:conditionalFormatting>
+                <x14:cfRule type="containsText" priority="1" operator="containsText" text="Nghỉ">
+                  <xm:f>NOT(ISERROR(SEARCH("Nghỉ",C9)))</xm:f>
+                  <x14:dxf><fill><patternFill patternType="solid">
+                    <fgColor rgb="FFFCE4D6"/><bgColor rgb="FFFCE4D6"/>
+                  </patternFill></fill></x14:dxf>
+                </x14:cfRule>
+                <xm:sqref>C9:AF24</xm:sqref>
+              </x14:conditionalFormatting>
+              <x14:conditionalFormatting>
+                <x14:cfRule type="containsText" priority="2" operator="containsText">
+                  <xm:f>NOT(ISERROR(SEARCH($A$1,C9)))</xm:f>
+                  <x14:dxf><font><b/></font></x14:dxf>
+                </x14:cfRule>
+                <x14:cfRule type="cellIs" priority="3" operator="between">
+                  <xm:f>1</xm:f><xm:f>5</xm:f>
+                  <x14:dxf><font><i/></font></x14:dxf>
+                </x14:cfRule>
+                <x14:cfRule type="cellIs" priority="4" operator="nonsense">
+                  <xm:f>1</xm:f>
+                  <x14:dxf><font><i/></font></x14:dxf>
+                </x14:cfRule>
+                <xm:sqref>A1:A5</xm:sqref>
+              </x14:conditionalFormatting>
+            </x14:conditionalFormattings>
+            </ext></extLst>
+        </worksheet>"#;
+        let doc = parse_ws(xml);
+        let mut dxfs: Vec<Dxf> = Vec::new();
+        let rules = load_conditional_formatting(&doc, &dummy_theme(), &mut dxfs).unwrap();
+        // The rule with an unknown operator is skipped, and so is its format.
+        assert_eq!(rules.len(), 3);
+        assert_eq!(dxfs.len(), 3);
+        assert_eq!(
+            rules[0].cf_rule,
+            CfRule::Text {
+                operator: TextOperator::Contains,
+                value: "Nghỉ".to_string(),
+                dxf_id: 0,
+                stop_if_true: false,
+            }
+        );
+        assert_eq!(rules[0].range, "C9:AF24");
+        assert_eq!(
+            dxfs[0].fill.as_ref().map(|f| &f.color),
+            Some(&Color::Rgb("#FCE4D6".to_string()))
+        );
+        // Without a `text` attribute the text is a reference: kept as a formula.
+        assert_eq!(
+            rules[1].cf_rule,
+            CfRule::Formula {
+                formula: "=NOT(ISERROR(SEARCH($A$1,C9)))".to_string(),
+                dxf_id: 1,
+                stop_if_true: false,
+            }
+        );
+        assert_eq!(
+            rules[2].cf_rule,
+            CfRule::CellIs {
+                operator: ValueOperator::Between,
+                formula: "1".to_string(),
+                formula2: Some("5".to_string()),
+                dxf_id: 2,
+                stop_if_true: false,
+            }
         );
     }
 

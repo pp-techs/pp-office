@@ -1,5 +1,5 @@
 use ironcalc_base::types::{
-    Alignment, Border, BorderItem, Color, Fill, HorizontalAlignment, VerticalAlignment,
+    Alignment, Border, BorderItem, BorderStyle, Color, Fill, HorizontalAlignment, VerticalAlignment,
 };
 
 pub(crate) fn get_color_xml(color: &Color, name: &str) -> String {
@@ -41,7 +41,19 @@ pub(crate) fn get_alignment(alignment: &Alignment) -> String {
 fn get_border_xml_inner(border: &Option<BorderItem>, name: &str) -> String {
     if let Some(border_item) = border {
         let color = get_color_xml(&border_item.color, "color");
-        return format!("<{name} style=\"{}\">{color}</{name}>", border_item.style);
+        // The file's names are camelCase.
+        let style = match border_item.style {
+            BorderStyle::Thin => "thin",
+            BorderStyle::Medium => "medium",
+            BorderStyle::Thick => "thick",
+            BorderStyle::Double => "double",
+            BorderStyle::Dotted => "dotted",
+            BorderStyle::SlantDashDot => "slantDashDot",
+            BorderStyle::MediumDashed => "mediumDashed",
+            BorderStyle::MediumDashDot => "mediumDashDot",
+            BorderStyle::MediumDashDotDot => "mediumDashDotDot",
+        };
+        return format!("<{name} style=\"{style}\">{color}</{name}>");
     }
     format!("<{name}/>")
 }
