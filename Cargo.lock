@@ -1077,7 +1077,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "pp-office-core"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "base64 0.23.1",
  "ironcalc",
@@ -1092,7 +1092,7 @@ dependencies = [
 
 [[package]]
 name = "pp-office-server"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "anyhow",
  "axum",
@@ -1114,7 +1114,7 @@ dependencies = [
 
 [[package]]
 name = "pp-office-text"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "base64 0.23.1",
  "pulldown-cmark",
@@ -1128,7 +1128,7 @@ dependencies = [
 
 [[package]]
 name = "pp-office-wasm"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
