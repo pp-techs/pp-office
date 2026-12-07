@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/button";
 import { DEFAULT_SHEET_FONT } from "../fonts";
 import { locale, t } from "../i18n";
 import { caps } from "../caps";
-import { askToShare, useCanShare, useReportName } from "../embed";
+import { askToShare, useCanShare, useReportName, useReportSaveState } from "../embed";
 import { SaveState } from "./save-state";
 import { FileSpreadsheet, History, LoaderCircle, Lock } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -10,6 +10,7 @@ import * as cmd from "../commands";
 import type { Ctx } from "../commands";
 import type { ValidationValue } from "../extras";
 import { GridView } from "../grid/grid-view";
+import { DEFAULT_FONT_SIZE } from "../grid/render";
 import { api, apiUrl, credentials, newId, Session } from "../sync";
 import { MAX_COL, MAX_ROW, rectName, type Op } from "../types";
 import { CellCard } from "./cell-card";
@@ -244,7 +245,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
         ["font.u", st.u ? "true" : "false"],
         ["font.strike", st.st ? "true" : "false"],
         ["font.color", st.fc ?? "#000000"],
-        ["font.size", String(st.sz ?? 12)],
+        ["font.size", String(st.sz ?? DEFAULT_FONT_SIZE)],
         ["font.name", st.fn ?? DEFAULT_SHEET_FONT],
         ["fill.color", st.bg ?? ""],
         ["num_fmt", src.numFmt ?? "general"],
@@ -262,6 +263,16 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
     el.style.cursor = "copy";
     return () => el.removeEventListener("mouseup", up);
   }, [painting, grid, session, ctx]);
+
+  // Text typed into a cell is not an edit until it is entered: ask before it goes.
+  useEffect(() => {
+    if (!grid) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      if (grid.editing) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [grid]);
 
   useEffect(() => {
     if (!grid || !ctx) return;
@@ -337,6 +348,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
   useReportName(session.id, session.frozen ? null : info.name);
   const canShare = useCanShare();
   const status = session.frozen ? null : session.status === "online" ? (session.pending > 0 ? "saving" : "saved") : session.status;
+  useReportSaveState(session.id, status, session.frozen ? 0 : session.pending);
   const bar = ctx ? menuBar(ctx) : [];
   const p = grid?.usedRanges()[grid.sel.ranges.length - 1];
   const stats = grid && p && (p.r1 !== p.r2 || p.c1 !== p.c2) ? session.stats(grid.sheet, p.r1, p.c1, p.r2, p.c2) : null;
@@ -508,7 +520,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
         <Prompt
           title={t("Chiều cao hàng")}
           label={t("Chiều cao (px)")}
-          initial={String(Math.round(grid.rows.sizeOf(grid.sel.ar)) || 25)}
+          initial={String(Math.round(grid.rows.sizeOf(grid.sel.ar)) || 21)}
           action={t("Áp dụng")}
           onClose={closeDialog}
           onSubmit={(v) => {
@@ -521,7 +533,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
         <Prompt
           title={t("Chiều rộng cột")}
           label={t("Chiều rộng (px)")}
-          initial={String(Math.round(grid.cols.sizeOf(grid.sel.ac)) || 90)}
+          initial={String(Math.round(grid.cols.sizeOf(grid.sel.ac)) || 100)}
           action={t("Áp dụng")}
           onClose={closeDialog}
           onSubmit={(v) => {

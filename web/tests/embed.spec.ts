@@ -25,7 +25,10 @@ test("the host gives a token and a theme, and hears of a rename", async ({ page,
   const title = editor.getByLabel("Tên tài liệu");
   await title.fill("Tên mới");
   await title.press("Enter");
-  await expect.poll(() => page.evaluate(() => (window as unknown as { heard: unknown[] }).heard)).toEqual([{ type: "pp-office:renamed", id, name: "Tên mới" }]);
+  const heard = () => page.evaluate(() => (window as unknown as { heard: { type: string }[] }).heard);
+  await expect.poll(async () => (await heard()).filter((m) => m.type === "pp-office:renamed")).toEqual([{ type: "pp-office:renamed", id, name: "Tên mới" }]);
+  // It also says whether everything is on the server.
+  await expect.poll(async () => (await heard()).filter((m) => m.type === "pp-office:save-state").at(-1)).toEqual({ type: "pp-office:save-state", id, state: "saved", pending: 0 });
 });
 
 test("the address chooses the language and the theme", async ({ page, request }) => {

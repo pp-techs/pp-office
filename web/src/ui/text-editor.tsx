@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { t } from "../i18n";
 import { caps } from "../caps";
 import { EditorContent, useEditor, useEditorState, type Editor as Tiptap } from "@tiptap/react";
-import { askToShare, reportMentions, useCanShare, useReportName } from "../embed";
+import { askToShare, reportMentions, useCanShare, useReportName, useReportSaveState } from "../embed";
 import { SaveState } from "./save-state";
 import { FileText, History, List, LoaderCircle, Lock, MessageSquareText } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
@@ -468,6 +468,7 @@ function Writer({
   const peers = [...session.peers.values()];
   useReportName(session.id, session.frozen ? null : name);
   const status = session.frozen ? null : session.status === "online" ? (session.pending > 0 ? "saving" : "saved") : session.status;
+  useReportSaveState(session.id, status, session.frozen ? 0 : session.pending);
 
   return (
     <div className="app doc-app">

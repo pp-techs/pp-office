@@ -10,6 +10,7 @@ import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
 import { Connection, mayStill, type Status } from "./connection";
 import { apiFetch, apiUrl, socketUrl } from "./sync";
+import { forget, orphans, Outbox } from "./outbox";
 import type { Peer } from "./types";
 
 /** Origin of changes that came from the server, so they are not sent back. */
@@ -27,6 +28,11 @@ type Events = {
 interface Unacked {
   cid: string;
   u: string;
+}
+
+/** What a text tab keeps of its unconfirmed updates. */
+interface TextBox {
+  updates: Unacked[];
 }
 
 const toB64 = (u: Uint8Array) => {
@@ -70,6 +76,8 @@ export class TextSession {
   private peerClient = new Map<string, number>();
   private listeners: { [K in keyof Events]: Set<Events[K]> } = { status: new Set(), peers: new Set(), error: new Set(), renamed: new Set() };
   private client = Math.random().toString(36).slice(2, 10);
+  private outbox: Outbox<TextBox> | null = null;
+  private storageRetry = 0;
 
   private constructor(readonly id: string, frozen: boolean) {
     this.frozen = frozen;
@@ -125,7 +133,10 @@ export class TextSession {
       if ([...added, ...updated, ...removed].includes(s.doc.clientID)) s.sendAwareness();
     });
     window.addEventListener("beforeunload", s.warnUnsaved);
+    s.outbox = new Outbox<TextBox>(id, s.client, () => s.flush());
+    const taken = await s.adopt();
     s.line.connect();
+    if (taken) setTimeout(() => s.emit("error", t("Đã khôi phục {} thay đổi chưa kịp gửi từ lần mở trước.", taken)), 500);
     return s;
   }
 
@@ -136,6 +147,30 @@ export class TextSession {
     s.canWrite = false;
     s.canComment = false;
     return s;
+  }
+
+  /** Takes over the updates of tabs that closed before the server confirmed
+   * them. Yjs merges repeats, and the server knows their ids. */
+  private async adopt(): Promise<number> {
+    let taken = 0;
+    for (const o of await orphans<TextBox>(this.id).catch(() => [])) {
+      for (const u of o.data?.updates ?? []) {
+        try {
+          Y.applyUpdate(this.doc, fromB64(u.u), REMOTE);
+        } catch {
+          continue;
+        }
+        this.unacked.set(++this.next, u);
+        taken++;
+      }
+      this.persist();
+      if (!this.outbox?.failed) forget(o.key);
+    }
+    return taken;
+  }
+
+  private persist() {
+    this.outbox?.save(this.unacked.size ? { updates: [...this.unacked.values()] } : null);
   }
 
   /** Merges the server's state into the replica; nothing local is lost. */
@@ -177,27 +212,45 @@ export class TextSession {
         break;
       case "ack":
         this.unacked.delete(msg.id);
+        this.storageRetry = 0;
+        this.persist();
         this.rev = Math.max(this.rev, msg.rev ?? 0);
         this.emit("status");
         break;
       case "reject":
+        if (msg.reason === "storage") {
+          // Nothing was written; it stays to be sent again.
+          this.storageFailed();
+          break;
+        }
         this.unacked.delete(msg.id);
+        this.persist();
         if (msg.reason === "comment-only") {
           // This replica holds a change the server does not: start again from the server's.
           this.unacked.clear();
+          this.persist();
           window.alert(t("Thay đổi vừa rồi vượt quá quyền nhận xét. Trang sẽ được tải lại."));
           location.reload();
         } else if (msg.reason === "read-only") {
           this.canWrite = false;
           this.emit("error", t("Bạn chỉ có quyền xem tài liệu này."));
-        } else if (msg.reason === "storage") this.emit("error", t("Máy chủ không lưu được thay đổi vừa rồi. Tải lại trang để tiếp tục."));
-        else this.emit("error", t("Thay đổi không áp dụng được: {}", msg.detail ?? ""));
+        } else this.emit("error", t("Thay đổi không áp dụng được: {}", msg.detail ?? ""));
         this.emit("status");
         break;
       case "renamed":
         this.emit("renamed", String(msg.name));
         break;
     }
+  }
+
+  private storageFailed() {
+    if (this.storageRetry === 0) this.emit("error", t("Máy chủ chưa lưu được thay đổi; sẽ thử lại."));
+    const wait = Math.min(30_000, 1000 * 2 ** this.storageRetry++);
+    this.emit("status");
+    // Reconnecting sends every unconfirmed update again.
+    setTimeout(() => {
+      if (!this.line.isClosed) this.line.restart();
+    }, wait);
   }
 
   private applyRemote(u: string, rev: number) {
@@ -222,6 +275,7 @@ export class TextSession {
     const id = ++this.next;
     const entry = { cid: `${this.client}-${id}`, u: toB64(u) };
     this.unacked.set(id, entry);
+    this.persist();
     if (this.status === "online") this.line.send(JSON.stringify({ t: "update", id, ...entry }));
   }
 
@@ -255,6 +309,7 @@ export class TextSession {
   close() {
     this.flush();
     window.removeEventListener("beforeunload", this.warnUnsaved);
+    this.outbox?.close();
     this.line.close();
     this.awareness.destroy();
   }

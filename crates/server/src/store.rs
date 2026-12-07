@@ -183,6 +183,9 @@ impl Store {
         // Databases written before text documents existed hold only workbooks.
         add_column(&conn, "docs", "kind", "TEXT NOT NULL DEFAULT 'sheet'").map_err(e)?;
         add_column(&conn, "ops", "bin", "BLOB").map_err(e)?;
+        // Every edit from a socket is looked up by its client id, so that one
+        // sent twice is applied once.
+        conn.execute_batch("CREATE INDEX IF NOT EXISTS ops_cid ON ops (doc_id, cid) WHERE cid IS NOT NULL").map_err(e)?;
         Ok(Store { conn: Arc::new(Mutex::new(conn)) })
     }
 

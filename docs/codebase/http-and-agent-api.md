@@ -32,7 +32,7 @@ Access ([levels](../architecture/host-integration.md#access-levels)): `ops`, `ed
 ## WebSocket frames
 
 Client → server: `op` (`id`, `cid`, `base`, `tx`) for workbooks, `update` (`id`, `cid`, `u`: base64 Yjs v1 update) for text documents, `presence`, `ping`.
-Server → client: `welcome` (with `kind`; catch-up entries carry `tx` or `u`), `ack`, `op` / `update`, `reject`, `presence`, `peer`, `reload`, `pong`. A `reject` has a `reason` (`read-only`, `comment-only`, `stale`, `invalid`, `storage`) to branch on and a `detail` for people.
+Server → client: `welcome` (with `kind`; catch-up entries carry `tx` or `u`), `ack`, `op` / `update`, `reject`, `presence`, `peer`, `reload`, `pong`. A `reject` has a `reason` (`read-only`, `comment-only`, `stale`, `invalid`, `storage`, `duplicate`) to branch on and a `detail` for people. `duplicate` answers a workbook transaction whose `cid` the log already has, with the `rev` it got: the client drops its copy once its replica is at that revision. `storage` means nothing was written; clients send the edit again later.
 
 ## MCP
 

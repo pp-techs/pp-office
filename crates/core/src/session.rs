@@ -78,6 +78,20 @@ impl Session {
     pub fn pending_txs(&self) -> Vec<Vec<Op>> {
         self.pending.iter().map(|p| p.tx.clone()).collect()
     }
+    /// The same with each one's id, so a replica that takes them over can
+    /// send them under the ids the server may already know.
+    pub fn pending_entries(&self) -> Vec<(u64, Vec<Op>)> {
+        self.pending.iter().map(|p| (p.id, p.tx.clone())).collect()
+    }
+    /// The id the next edit made here will get.
+    pub fn next_id(&self) -> u64 {
+        self.next_id
+    }
+    /// Makes the next edit's id at least `id`: ids are never given twice,
+    /// also across replicas that carry on one another's edits.
+    pub fn skip_to(&mut self, id: u64) {
+        self.next_id = self.next_id.max(id);
+    }
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

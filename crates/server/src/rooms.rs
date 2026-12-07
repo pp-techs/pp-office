@@ -256,6 +256,23 @@ impl RoomState {
         self.content.snapshot()
     }
 
+    /// The revision of an edit sent under `cid` before: seen lately, or in
+    /// the log (the room was closed since, or the edit came from a tab that
+    /// was closed before it heard back).
+    fn known(&self, cid: Option<&str>) -> Option<u64> {
+        let cid = cid?;
+        if let Some(rev) = self.seen.get(cid) {
+            return Some(*rev);
+        }
+        match self.store.rev_of_cid(&self.id, cid) {
+            Ok(rev) => rev,
+            Err(e) => {
+                tracing::error!(doc = %self.id, "cannot look up {cid}: {e}");
+                None
+            }
+        }
+    }
+
     fn remember(&mut self, cid: Option<&str>, rev: u64) {
         if let Some(cid) = cid {
             if self.seen.len() > 20_000 {
@@ -291,11 +308,15 @@ impl RoomState {
     /// against, the latest when absent.
     pub fn edit_ops(&mut self, who: Author, from: Option<(&str, u64)>, cid: Option<&str>, base: Option<u64>, tx: Vec<Op>) -> Result<Sequenced, Refusal> {
         self.last_used = Instant::now();
-        if let Some(rev) = cid.and_then(|c| self.seen.get(c)) {
-            // Sent twice (a reconnect): it already has its place, and is not
-            // judged again. No ack: an old revision would make the replica
-            // reload and send it once more; its catch-up carries the cid.
-            return Ok(Sequenced { rev: *rev, tx: vec![], changed: true });
+        if let Some(rev) = self.known(cid) {
+            // Sent twice (a reconnect, or a tab that took over the edits of
+            // one that was closed): it already has its place, and is not
+            // judged again. Its author is told where, and drops its copy once
+            // its replica has reached that revision.
+            if let Some((peer, id)) = from {
+                self.send_to(peer, json!({"t": "reject", "id": id, "reason": "duplicate", "rev": rev}).to_string());
+            }
+            return Ok(Sequenced { rev, tx: vec![], changed: true });
         }
         let base = base.unwrap_or(self.rev());
         self.permit_ops(who, base, &tx)?;
@@ -306,8 +327,7 @@ impl RoomState {
     /// (or, for one that carries nothing, the current revision).
     pub fn edit_update(&mut self, who: Author, from: Option<(&str, u64)>, cid: Option<&str>, update: &[u8]) -> Result<u64, Refusal> {
         self.last_used = Instant::now();
-        if let Some(rev) = cid.and_then(|c| self.seen.get(c)) {
-            let rev = *rev;
+        if let Some(rev) = self.known(cid) {
             if let Some((peer, id)) = from {
                 self.send_to(peer, json!({"t": "ack", "id": id, "rev": rev}).to_string());
             }
@@ -770,6 +790,24 @@ mod tests {
         text.edit_update(by(Access::Write), None, Some("a"), &u).unwrap();
         assert_eq!(text.edit_update(by(Access::Read), None, Some("a"), &u), Ok(1));
         assert_eq!((sheet.rev(), text.rev()), (1, 1));
+    }
+
+    #[test]
+    fn an_edit_sent_again_after_the_room_was_closed_is_applied_once() {
+        let mut sheet = open(Kind::Sheet);
+        sheet.edit_ops(by(Access::Write), None, Some("tab:1"), None, rename_sheet()).unwrap();
+        let mut again = RoomState::load("d", &sheet.store).unwrap();
+        assert!(again.seen.is_empty());
+        assert_eq!(again.edit_ops(by(Access::Write), None, Some("tab:1"), Some(0), rename_sheet()).unwrap().rev, 1);
+        assert_eq!(again.rev(), 1);
+        assert_eq!(again.edit_ops(by(Access::Write), None, Some("tab:2"), None, op(json!({"t": "addSheet", "name": "Q4"}))).unwrap().rev, 2);
+
+        let mut text = open(Kind::Text);
+        let u = update(&text, json!({"op": "append", "markdown": "more"}));
+        text.edit_update(by(Access::Write), None, Some("tab:1"), &u).unwrap();
+        let mut again = RoomState::load("d", &text.store).unwrap();
+        assert_eq!(again.edit_update(by(Access::Write), None, Some("tab:1"), &u), Ok(1));
+        assert_eq!(again.rev(), 1);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 import { t } from "./i18n";
 import init, { Workbook } from "./wasm/pp_office";
 import { Connection, mayStill, type Status } from "./connection";
+import { forget, orphans, Outbox } from "./outbox";
 import type { CellInfo, Extra, Layout, Op, Peer, PeerSel, SheetInfo, Viewport } from "./types";
 
 let wasmReady: Promise<unknown> | null = null;
@@ -100,6 +101,14 @@ type Events = {
   shift: (shifts: Shift[]) => void;
 };
 
+/** What a workbook tab keeps of its unconfirmed edits: they apply on top of
+ * the workbook at `rev`, and edits made after them get ids from `next`. */
+interface SheetBox {
+  rev: number;
+  next: number;
+  entries: { id: number; tx: unknown }[];
+}
+
 export interface Shift {
   sheet: number;
   axis: "rows" | "cols";
@@ -136,8 +145,13 @@ export class Session {
   readonly frozen: boolean;
 
   private line: Connection;
-  /** Names this replica in the ids of its transactions; a fresh replica gets a fresh one, so ids are never reused. */
+  /** Names this replica in the ids of its transactions (`client:id`). It
+   * stays when the workbook is loaded again, and so do the ids: an edit sent
+   * twice has one id, and the server applies it once. */
   private client = Math.random().toString(36).slice(2, 10);
+  private outbox: Outbox<SheetBox> | null = null;
+  private boxed = false;
+  private storageRetry = 0;
   private listeners: { [K in keyof Events]: Set<Events[K]> } = {
     change: new Set(),
     status: new Set(),
@@ -163,8 +177,10 @@ export class Session {
       },
       message: (msg, frame) => {
         if (msg.t !== "op" && msg.t !== "ack" && msg.t !== "reject") return;
+        if (msg.t === "reject" && msg.reason === "storage") return this.storageFailed();
+        if (msg.t === "ack") this.storageRetry = 0;
         this.feed(frame);
-        if (msg.t === "reject" && msg.reason !== "stale") this.emit("error", rejectText(msg));
+        if (msg.t === "reject" && msg.reason !== "stale" && msg.reason !== "duplicate") this.emit("error", rejectText(msg));
       },
       peers: () => this.emit("peers"),
       presence: (peer, sel) => {
@@ -194,11 +210,109 @@ export class Session {
   }
 
   static async open(id: string): Promise<Session> {
-    const s = new Session(id, false);
     await loadWasm();
+    const recovered = await recover(id);
+    const s = new Session(id, false);
     await s.load();
+    s.keep();
     s.line.connect();
+    if (recovered.sent) s.later(t("Đã lưu {} thay đổi chưa kịp gửi từ lần mở trước.", recovered.sent));
+    if (recovered.lost) s.later(t("{} thay đổi từ lần mở trước không áp dụng được nữa.", recovered.lost));
     return s;
+  }
+
+  /** Starts keeping unconfirmed edits on disk, and warns before the tab closes with some. */
+  private keep() {
+    this.outbox = new Outbox<SheetBox>(this.id, this.client);
+    window.addEventListener("beforeunload", this.warnUnsaved);
+    this.persist();
+  }
+
+  private warnUnsaved = (e: BeforeUnloadEvent) => {
+    if (this.pending > 0) e.preventDefault();
+  };
+
+  /** Writes down what waits, after every change to it. */
+  private persist() {
+    if (!this.outbox) return;
+    const n = this.wb.pending();
+    if (n === 0) {
+      if (this.boxed) this.outbox.save(null);
+      this.boxed = false;
+      return;
+    }
+    let entries: SheetBox["entries"] = [];
+    try {
+      entries = JSON.parse(this.wb.pendingEntries());
+    } catch {
+      return;
+    }
+    this.outbox.save({ rev: this.wb.rev(), next: this.wb.nextId(), entries });
+    this.boxed = true;
+  }
+
+  /** An error said once the page listens. */
+  private later(message: string) {
+    setTimeout(() => this.emit("error", message), 500);
+  }
+
+  /** The server could not write the edit down; nothing changed there. Send it again later. */
+  private storageFailed() {
+    if (this.storageRetry === 0) this.emit("error", t("Máy chủ chưa lưu được thay đổi; sẽ thử lại."));
+    const wait = Math.min(30_000, 1000 * 2 ** this.storageRetry++);
+    this.wb.connectionReset();
+    this.emit("status");
+    setTimeout(() => {
+      if (!this.line.isClosed) this.line.restart();
+    }, wait);
+  }
+
+  /**
+   * Sends the edits of a tab that closed before the server confirmed them,
+   * as that tab: same client, same ids. Resolves once they are confirmed (or
+   * refused), or after `ms` with them still kept for the next time.
+   */
+  static async resume(id: string, client: string, box: SheetBox, ms = 20_000): Promise<{ sent: number; lost: number; done: boolean }> {
+    const s = new Session(id, false);
+    s.client = client;
+    let res = await apiFetch(`/docs/${id}/versions/${box.rev}/snapshot`);
+    let rev = box.rev;
+    if (!res.ok) {
+      // That revision cannot be had: carry the edits over the latest instead
+      // (the server says which of them it already has).
+      res = await apiFetch(`/docs/${id}/snapshot`);
+      if (!res.ok) throw new Error(String(res.status));
+      rev = Number(res.headers.get("x-rev") ?? 0);
+    }
+    s.wb = new Workbook(new Uint8Array(await res.arrayBuffer()), rev, client);
+    let lost = 0;
+    for (const e of box.entries) {
+      try {
+        s.wb.restore(e.id, JSON.stringify(e.tx));
+      } catch {
+        lost++;
+      }
+    }
+    s.wb.skipTo(box.next);
+    const total = box.entries.length - lost;
+    s.keep();
+    let rejected = 0;
+    s.on("error", () => rejected++);
+    s.line.connect();
+    const done = await new Promise<boolean>((resolve) => {
+      const check = () => {
+        if (s.status === "online" && s.pending === 0) resolve(true);
+      };
+      const off = s.on("status", check);
+      const off2 = s.on("change", check);
+      setTimeout(() => {
+        off();
+        off2();
+        resolve(false);
+      }, ms);
+    });
+    s.close();
+    return { sent: done ? total - rejected : 0, lost: lost + (done ? rejected : 0), done };
   }
 
   /** A read-only replica of the workbook as it was at `rev`. */
@@ -227,23 +341,28 @@ export class Session {
     this.canComment = res.headers.get("x-access") !== "read";
     const bytes = new Uint8Array(await res.arrayBuffer());
     const old = this.wb as Workbook | undefined;
-    let rescued: unknown[] = [];
+    let rescued: { id: number; tx: unknown }[] = [];
+    let next = 1;
     try {
-      rescued = old ? JSON.parse(old.pendingOps()) : [];
+      rescued = old ? JSON.parse(old.pendingEntries()) : [];
+      next = old?.nextId() ?? 1;
     } catch {
       /* nothing to rescue */
     }
-    this.client = Math.random().toString(36).slice(2, 10);
+    // The same client and the same ids: the server may already have the
+    // oldest of them, and then says so instead of applying it twice.
     this.wb = new Workbook(bytes, rev, this.client);
     old?.free();
     let lost = 0;
-    for (const tx of rescued) {
+    for (const e of rescued) {
       try {
-        this.wb.local(JSON.stringify(tx));
+        this.wb.restore(e.id, JSON.stringify(e.tx));
       } catch {
         lost++;
       }
     }
+    this.wb.skipTo(next);
+    this.persist();
     this.bump();
     return lost;
   }
@@ -269,6 +388,7 @@ export class Session {
       return;
     }
     if (out.shifts?.length) this.emit("shift", out.shifts);
+    this.persist();
     if (out.changed) this.bump();
     else this.emit("status");
     this.pump();
@@ -305,6 +425,8 @@ export class Session {
 
   close() {
     this.line.close();
+    window.removeEventListener("beforeunload", this.warnUnsaved);
+    this.outbox?.close();
   }
 
   // ---- editing ----
@@ -323,6 +445,7 @@ export class Session {
       this.emit("error", String((e as Error).message ?? e));
       return false;
     }
+    this.persist();
     this.bump();
     this.pump();
     return true;
@@ -332,6 +455,7 @@ export class Session {
     if (!this.canWrite) return;
     try {
       if (this.wb.undo()) {
+        this.persist();
         this.bump();
         this.pump();
       }
@@ -344,6 +468,7 @@ export class Session {
     if (!this.canWrite) return;
     try {
       if (this.wb.redo()) {
+        this.persist();
         this.bump();
         this.pump();
       }
@@ -432,11 +557,35 @@ export class Session {
   }
 }
 
+/** Sends what tabs closed before the server confirmed. */
+async function recover(id: string): Promise<{ sent: number; lost: number }> {
+  const total = { sent: 0, lost: 0 };
+  let found: Awaited<ReturnType<typeof orphans<SheetBox>>> = [];
+  try {
+    found = await orphans<SheetBox>(id);
+  } catch {
+    return total;
+  }
+  for (const o of found) {
+    if (!o.data?.entries?.length) {
+      forget(o.key);
+      continue;
+    }
+    try {
+      const r = await Session.resume(id, o.client, o.data);
+      total.sent += r.sent;
+      total.lost += r.lost;
+    } catch {
+      // Not reachable now: kept for the next time.
+    }
+  }
+  return total;
+}
+
 function rejectText(msg: any): string {
   if (msg.reason === "invalid") return t("Thay đổi không áp dụng được: {}", msg.detail ?? "");
   if (msg.reason === "comment-only") return t("Bạn chỉ có quyền nhận xét bảng tính này.");
   if (msg.reason === "read-only") return t("Bạn chỉ có quyền xem bảng tính này.");
-  if (msg.reason === "storage") return t("Máy chủ không lưu được thay đổi vừa rồi.");
   return String(msg.detail ?? msg.reason);
 }
 

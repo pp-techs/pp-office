@@ -53,6 +53,33 @@ impl Workbook {
         serde_json::to_string(&self.session.pending_txs()).unwrap_or_else(|_| "[]".into())
     }
 
+    /// The same as `[{id, tx}]`, oldest first: what a tab keeps on disk so
+    /// that its edits survive it, under the ids the server may already know.
+    #[wasm_bindgen(js_name = pendingEntries)]
+    pub fn pending_entries(&self) -> String {
+        let entries: Vec<Value> = self.session.pending_entries().into_iter().map(|(id, tx)| json!({"id": id, "tx": tx})).collect();
+        Value::Array(entries).to_string()
+    }
+
+    /// The id the next edit made here will get.
+    #[wasm_bindgen(js_name = nextId)]
+    pub fn next_id(&self) -> f64 {
+        self.session.next_id() as f64
+    }
+
+    /// An edit another replica of this tab's `client` made and did not get
+    /// confirmed, taken over under its own `id` (ids must come in order).
+    pub fn restore(&mut self, id: f64, tx: &str) -> Result<(), JsError> {
+        self.session.skip_to(id as u64);
+        self.local(tx)
+    }
+
+    /// Ids of edits made from now on start at `id` or later.
+    #[wasm_bindgen(js_name = skipTo)]
+    pub fn skip_to(&mut self, id: f64) {
+        self.session.skip_to(id as u64);
+    }
+
     // ---- reading ----
 
     pub fn sheets(&self) -> String {
@@ -206,11 +233,19 @@ impl Workbook {
             }
             Some("reject") => {
                 let id = v.get("id").and_then(|i| i.as_u64()).unwrap_or(0);
-                if v.get("reason").and_then(|r| r.as_str()) == Some("stale") {
-                    Err("stale".into())
-                } else {
-                    self.session.reject(id);
-                    Ok(true)
+                match v.get("reason").and_then(|r| r.as_str()) {
+                    Some("stale") => Err("stale".into()),
+                    // The server already has it, at `rev`. Shown here only if
+                    // this replica is past that revision; else start again.
+                    Some("duplicate") if rev <= self.session.rev() => {
+                        self.session.reject(id);
+                        Ok(true)
+                    }
+                    Some("duplicate") => Err(format!("transaction {id} is at {rev}, ahead of this replica")),
+                    _ => {
+                        self.session.reject(id);
+                        Ok(true)
+                    }
                 }
             }
             _ => Ok(false),

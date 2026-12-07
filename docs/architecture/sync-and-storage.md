@@ -29,6 +29,16 @@ Objects the spreadsheet engine does not model (`filter`, `validation`, `comment`
 - A snapshot is taken every 500 transactions and when a room closes (idle for 120 s, or shutdown). Revision 0, named versions and the three latest unnamed snapshots are kept. The log is never trimmed: it is the version history.
 - Viewing an old revision loads the nearest earlier snapshot and replays the log.
 - One server per data directory, enforced by a lock file.
+- An edit is sent under a client id (`cid`, `<client>:<n>`). The room looks each one up, first among recent ones and then in the log (indexed), so an edit sent twice is applied once, also after the room was closed or by another tab. A workbook edit already in the log is answered `reject` `duplicate` with its revision; a text update is acknowledged again.
+- A `storage` refusal changes nothing on the server; the client keeps the edit and reconnects with backoff (1 s doubling to 30 s), which sends it again.
+
+## Unconfirmed edits in the browser
+
+- Each open replica keeps its unconfirmed edits in `localStorage` (`web/src/outbox.ts`), rewritten whenever they change: for a workbook its pending transactions with their ids, the revision they apply on and the next id; for a text document its unacknowledged updates with their `cid`s. Text typed within the last 40 ms is saved when the page hides.
+- A box belongs to its tab while the tab holds its Web Lock (or, without Web Locks, until `pagehide` or three minutes of silence). Opening the document takes over the boxes of tabs that are gone: a workbook replays each in a hidden replica under the old client id, from the snapshot at the box's revision (the latest if that fails), so the catch-up or a `duplicate` settles what the server already had; a text document merges the updates and sends them under their old `cid`s. The page says how many were saved.
+- The workbook keeps its client id and the ids of pending edits when it loads the workbook again (`stale`), so a rescued edit the server already has is not applied twice.
+- Both editors warn before the tab closes with unconfirmed edits; Sheets also while a cell is being typed in.
+- Boxes stay only in the browser and origin that wrote them (inside a frame, browsers keep a separate store per embedding site). Unclaimed boxes are dropped after 30 days. Storage full or blocked: edits are kept in memory only, as before.
 - Deleting a workbook is a soft delete (`docs.deleted_at`).
 
 ## Undo

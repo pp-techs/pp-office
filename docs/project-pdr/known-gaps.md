@@ -22,6 +22,7 @@ No security review has been done.
 - Replicas can still differ until reloaded in rare cases around merged cells: the convergence test first fails at seed 5767 (`SEEDS=12000`).
 - Undo of a paste that carried conditional formatting is not exact.
 - HTTP/MCP writes are not idempotent on retry.
+- A host that removes the editor's frame without checking `pp-office:save-state` leaves unsent edits in the browser until the document is opened there again. PP Hub does not handle `save-state` or `token-request` yet.
 - No restore from history in place: view an old revision and make a copy.
 - The compose file takes daily backups onto the same machine; nothing ships them elsewhere.
 - Engine upgrades can break old snapshots and change how logs replay.
@@ -48,7 +49,7 @@ Imported sheets look larger than in Google Sheets (seen 2026-12-04: columns abou
 - The server cannot check that an update keeps the document valid for the editor's schema; a client can write any Yjs content.
 - An update that is logged but then refused by Yrs keeps its revision and is not sent to others; its author is told `invalid`.
 - Images are kept forever: an image removed from a document stays in `assets`.
-- Edits made offline are kept only while the tab stays open (no `y-indexeddb`).
+- Edits made offline are kept in `localStorage` and sent the next time the document opens in the same browser (and, when embedded, the same host site); not on another device.
 - Agent edits address top-level blocks only; text inside a table or list is changed with `replaceText` or by replacing the whole block.
 - `.docx` limits (footnotes, headers, equations, …) are listed in [text-documents.md](../architecture/text-documents.md#docx); they are reported, not silently dropped.
 - Print layout is worked out in the browser: a table, image or list item taller than a page is not split (its sheet grows), nested list items move with their parent, and the browser's own print can break pages a little differently. Body text does not make room for a header or footer taller than its margin.
