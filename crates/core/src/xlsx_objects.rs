@@ -228,13 +228,30 @@ fn import_drawing(zip: &mut Zip, drawing: &str, book: &mut Doc, sheet: u32, foun
         } else {
             continue;
         };
-        let (row, col, dx, dy, w, h) = place(anchor, book, sheet);
+        let (row, col, mut dx, mut dy, mut w, mut h) = place(anchor, book, sheet);
+        if kind == "image" {
+            (dx, dy, w, h) = fill_rect(anchor, (dx, dy, w, h));
+        }
         value["anchor"] = json!({"r": row, "c": col});
         for (key, n) in [("dx", dx), ("dy", dy), ("w", w), ("h", h)] {
             value[key] = json!(n.round());
         }
         found.add(book, sheet, kind, value);
     }
+}
+
+/// A picture drawn inside its anchor's box, as `<a:stretch><a:fillRect l t r b/>`
+/// says: each side moved in by thousandths of a percent of the box (out when
+/// negative). Generators keep a logo's shape this way in a box of cells.
+fn fill_rect(anchor: Node, (dx, dy, w, h): (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
+    let Some(rect) = anchor.descendants().find(|n| n.tag_name().name() == "fillRect") else { return (dx, dy, w, h) };
+    let side = |name: &str| rect.attribute(name).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) / 100_000.0;
+    let (l, t, r, b) = (side("l"), side("t"), side("r"), side("b"));
+    let (nw, nh) = (w * (1.0 - l - r), h * (1.0 - t - b));
+    if nw < 1.0 || nh < 1.0 {
+        return (dx, dy, w, h);
+    }
+    (dx + w * l, dy + h * t, nw, nh)
 }
 
 /// Where an anchor puts what it holds: the cell, the offset into it and the
@@ -416,13 +433,16 @@ fn rich_strings(zip: &mut Zip) -> HashMap<usize, Vec<Run>> {
         .children()
         .filter(|n| n.tag_name().name() == "si")
         .enumerate()
-        .filter_map(|(index, si)| {
-            let runs: Vec<Run> = si.children().filter(|n| n.tag_name().name() == "r").map(run).filter(|r| !r.text.is_empty()).collect();
-            // One look throughout is the cell's style, not formatting of a part.
-            let look = |r: &Run| (r.b, r.i, r.u, r.st, r.fc.clone(), r.sz.map(f64::to_bits), r.name.clone());
-            runs.windows(2).any(|w| look(&w[0]) != look(&w[1])).then_some((index, runs))
-        })
+        .filter_map(|(index, si)| Some((index, parts(si)?)))
         .collect()
+}
+
+/// The runs of a string (`<si>`, or a cell's inline `<is>`) when they look
+/// different; one look throughout is the cell's style, not formatting of a part.
+fn parts(string: Node) -> Option<Vec<Run>> {
+    let runs: Vec<Run> = string.children().filter(|n| n.tag_name().name() == "r").map(run).filter(|r| !r.text.is_empty()).collect();
+    let look = |r: &Run| (r.b, r.i, r.u, r.st, r.fc.clone(), r.sz.map(f64::to_bits), r.name.clone());
+    runs.windows(2).any(|w| look(&w[0]) != look(&w[1])).then_some(runs)
 }
 
 /// Keeps, for each such cell, what each run says differently from the cell, so
@@ -430,13 +450,23 @@ fn rich_strings(zip: &mut Zip) -> HashMap<usize, Vec<Run>> {
 /// object holds the text it belongs to; once the cell says something else it
 /// no longer applies.
 fn import_rich(xml: &str, strings: &HashMap<usize, Vec<Run>>, book: &mut Doc, sheet: SheetId, found: &mut Found) {
-    if strings.is_empty() {
+    // Strings in the sheet itself (`inlineStr`), as some generators write them.
+    if strings.is_empty() && !(xml.contains("inlineStr") && xml.contains("rPr")) {
         return;
     }
     let Ok(parsed) = Document::parse(xml) else { return };
     let Some(idx) = book.sheet_index(sheet) else { return };
-    for cell in parsed.descendants().filter(|n| n.tag_name().name() == "c" && n.attribute("t") == Some("s")) {
-        let Some(runs) = child(cell, "v").and_then(|v| v.text()?.trim().parse::<usize>().ok()).and_then(|i| strings.get(&i)) else { continue };
+    for cell in parsed.descendants().filter(|n| n.tag_name().name() == "c") {
+        let inline;
+        let runs = match cell.attribute("t") {
+            Some("s") => child(cell, "v").and_then(|v| v.text()?.trim().parse::<usize>().ok()).and_then(|i| strings.get(&i)),
+            Some("inlineStr") => {
+                inline = child(cell, "is").and_then(parts);
+                inline.as_ref()
+            }
+            _ => None,
+        };
+        let Some(runs) = runs else { continue };
         let Some(at) = cell.attribute("r").and_then(parse_rect) else { continue };
         let Ok(style) = book.model().get_style_for_cell(idx, at.r1, at.c1) else { continue };
         let font = style.font;

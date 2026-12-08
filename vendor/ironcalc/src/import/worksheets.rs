@@ -574,12 +574,15 @@ pub(super) fn get_cell_from_excel(
                     s: cell_style,
                 }
             }
-            "inlineStr" => {
-                let s = rich_text_inline.unwrap_or_default();
-                let si = shared_strings.index_of(&s);
-
-                Cell::SharedString { si, s: cell_style }
-            }
+            // pp-office: `<c t="inlineStr"/>` with no `<is>` holds nothing, as
+            // Excel reads it; an empty string would stop text spilling into it.
+            "inlineStr" => match rich_text_inline {
+                Some(s) => {
+                    let si = shared_strings.index_of(&s);
+                    Cell::SharedString { si, s: cell_style }
+                }
+                None => Cell::EmptyCell { s: cell_style },
+            },
             "empty" => Cell::EmptyCell { s: cell_style },
             _ => {
                 // error

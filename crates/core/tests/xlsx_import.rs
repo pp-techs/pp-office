@@ -99,3 +99,104 @@ fn only_excel_errors_are_written() {
     assert!(sheet.contains("<v>#REF!</v>"), "{sheet}");
     assert!(sheet.contains("<v>#DIV/0!</v>"), "{sheet}");
 }
+
+#[test]
+fn inline_strings_without_text_are_empty() {
+    // Some generators style every cell of a form as `<c t="inlineStr"/>`.
+    let data = r#"<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Lịch sử giao dịch dài</t></is></c><c r="B1" s="0" t="inlineStr"></c><c r="C1" t="inlineStr"><is><t></t></is></c></row></sheetData>"#;
+    let file = rewrite(&workbook(json!([[1, 1, "x"]])), "xl/worksheets/sheet1.xml", |mut xml| {
+        let (start, end) = between(&xml, "<sheetData", "</sheetData>");
+        xml.replace_range(start..end, data);
+        xml
+    });
+    let doc = xlsx::import(&file, "t").unwrap();
+    let model = doc.model();
+    assert_eq!(shown(&doc, 1, 1), "Lịch sử giao dịch dài");
+    assert!(model.is_empty_cell(0, 1, 2).unwrap(), "no <is>: nothing in the cell");
+    assert!(!model.is_empty_cell(0, 1, 3).unwrap(), "an empty <t> is an empty string");
+}
+
+#[test]
+fn font_flags_that_say_off_are_off() {
+    // As some generators write every flag of every font, on or off.
+    let mut doc = Doc::new("t").unwrap();
+    let sheet = doc.sheet_ids()[0];
+    let rect = |c: i32| serde_json::from_value(json!({"r1": 1, "c1": c, "r2": 1, "c2": c})).unwrap();
+    let bold = |c: i32| Op::Style { sheet, rect: rect(c), path: "font.b".into(), value: "true".into() };
+    let cells: Op = serde_json::from_value(json!({"t": "input", "sheet": sheet, "cells": [[1, 1, "tắt"], [1, 2, "bật"]]})).unwrap();
+    let italic = Op::Style { sheet, rect: rect(2), path: "font.i".into(), value: "true".into() };
+    doc.apply(&[cells, bold(1), bold(2), italic]).unwrap();
+    let file = rewrite(&xlsx::export(&doc).unwrap(), "xl/styles.xml", |xml| {
+        // The bold font says every flag is off; the bold italic one says on.
+        let mut out = String::new();
+        let mut rest = xml.as_str();
+        while let Some(start) = rest.find("<font>") {
+            let end = start + rest[start..].find("</font>").unwrap() + "</font>".len();
+            let font = &rest[start..end];
+            let font = match (font.contains("<b/>"), font.contains("<i/>")) {
+                (true, false) => font.replace("<b/>", r#"<b val="false"/><i val="0"/><u val="none"/><strike val="off"/>"#),
+                (true, true) => font.replace("<b/>", r#"<b val="true"/><u val="single"/><strike/>"#).replace("<i/>", r#"<i val="1"/>"#),
+                _ => font.to_string(),
+            };
+            out.push_str(&rest[..start]);
+            out.push_str(&font);
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        out
+    });
+    let back = xlsx::import(&file, "t").unwrap();
+    let style = |c: i32| back.model().get_style_for_cell(0, 1, c).unwrap().font;
+    let off = style(1);
+    assert!(!off.b && !off.i && !off.u && !off.strike, "{off:?}");
+    let on = style(2);
+    assert!(on.b && on.i && on.u && on.strike, "{on:?}");
+}
+
+#[test]
+fn a_picture_drawn_inside_its_box_keeps_its_shape() {
+    // A logo in a box of cells, moved in at the top and bottom (fillRect)
+    // so it is not stretched.
+    const PIXEL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let mut doc = Doc::new("t").unwrap();
+    let sheet = doc.sheet_ids()[0];
+    let image = json!({"anchor": {"r": 2, "c": 2}, "dx": 0.0, "dy": 0.0, "w": 200.0, "h": 100.0, "src": PIXEL});
+    doc.apply(&[Op::Extra { sheet, kind: "image".into(), id: "i".into(), value: Some(image) }]).unwrap();
+    let file = rewrite(&xlsx::export(&doc).unwrap(), "xl/drawings/drawing1.xml", |xml| {
+        assert!(xml.contains("<a:fillRect/>"), "{xml}");
+        xml.replace("<a:fillRect/>", r#"<a:fillRect l="10000" t="12500" r="0" b="12500"/>"#)
+    });
+    let back = xlsx::import(&file, "t").unwrap();
+    let got: Vec<_> = back.extras.items.values().filter(|i| i.kind == "image").map(|i| i.value.clone()).collect();
+    assert_eq!(got.len(), 1);
+    let v = &got[0];
+    assert_eq!((v["dx"].as_f64(), v["dy"].as_f64(), v["w"].as_f64(), v["h"].as_f64()), (Some(20.0), Some(13.0), Some(180.0), Some(75.0)), "{v}");
+}
+
+#[test]
+fn inline_strings_keep_the_formatting_of_their_parts() {
+    // As a bank's statement generator writes them: runs in the sheet itself.
+    let data = r#"<sheetData><row r="1"><c r="A1" t="inlineStr"><is><r><rPr><rFont val="Times"/><b val="true"/></rPr><t xml:space="preserve">Số tài khoản</t></r><r><rPr><rFont val="Times"/><i val="true"/></rPr><t xml:space="preserve">/Account No: </t></r><r><rPr><rFont val="Times"/><b val="true"/></rPr><t xml:space="preserve">0948</t></r></is></c><c r="B1" t="inlineStr"><is><r><rPr><b val="true"/></rPr><t>Một kiểu</t></r></is></c></row></sheetData>"#;
+    let file = rewrite(&workbook(json!([[1, 1, "x"]])), "xl/worksheets/sheet1.xml", |mut xml| {
+        let (start, end) = between(&xml, "<sheetData", "</sheetData>");
+        xml.replace_range(start..end, data);
+        xml
+    });
+    let doc = xlsx::import(&file, "t").unwrap();
+    assert_eq!(shown(&doc, 1, 1), "Số tài khoản/Account No: 0948");
+    let rich: Vec<_> = doc.extras.items.values().filter(|i| i.kind == "rich").map(|i| i.value.clone()).collect();
+    // One look throughout (B1) is not formatting of a part.
+    assert_eq!(rich.len(), 1, "{rich:?}");
+    let runs = &rich[0]["runs"];
+    assert_eq!(runs[0]["t"], "Số tài khoản");
+    assert_eq!(runs[0]["b"], true);
+    assert_eq!(runs[1]["i"], true);
+    assert!(runs[1].get("b").is_none(), "{runs}");
+    assert_eq!(runs[2]["b"], true);
+    assert_eq!(rich[0]["text"], "Số tài khoản/Account No: 0948");
+
+    // And out again, as rich shared strings.
+    let back = xlsx::import(&xlsx::export(&doc).unwrap(), "t").unwrap();
+    let again: Vec<_> = back.extras.items.values().filter(|i| i.kind == "rich").map(|i| i.value.clone()).collect();
+    assert_eq!(again, rich);
+}

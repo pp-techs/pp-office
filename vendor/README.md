@@ -73,3 +73,8 @@ To upgrade: replace the directory with the new release and re-apply these.
   instead of panicking.
 - `src/export/worksheets.rs`: `excel_error` writes IronCalc's own errors as
   Excel ones (`#CIRC!` → `#REF!`, `#ERROR!` → `#VALUE!`, `#N/IMPL` → `#NAME?`).
+- `src/import/worksheets.rs`: an `inlineStr` cell with no `<is>` is an empty
+  cell with its style, not an empty string.
+- `src/import/styles.rs`: `<b val="false"/>`, `<i val="0"/>`, `<strike val="off"/>`
+  and `<u val="none"/>` are off (`on`, `underline_on`), in cell and
+  conditional formatting fonts; any such element turned the style on.

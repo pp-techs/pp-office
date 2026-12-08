@@ -158,16 +158,16 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
                     color = get_color_indexed(feature, theme, indexed)?;
                 }
                 "u" => {
-                    u = true;
+                    u = underline_on(feature.attribute("val"));
                 }
                 "b" => {
-                    b = true;
+                    b = on(feature.attribute("val"));
                 }
                 "i" => {
-                    i = true;
+                    i = on(feature.attribute("val"));
                 }
                 "strike" => {
-                    strike = true;
+                    strike = on(feature.attribute("val"));
                 }
                 // ECMA-376 §18.8.29 (`name`): the `val` attribute is the font's typeface.
                 "name" => {
@@ -487,16 +487,16 @@ pub(super) fn parse_dxf(
                             f.color = get_color_indexed(feat, theme, indexed)?;
                         }
                         "b" => {
-                            f.b = Some(true);
+                            f.b = Some(on(feat.attribute("val")));
                         }
                         "i" => {
-                            f.i = Some(true);
+                            f.i = Some(on(feat.attribute("val")));
                         }
                         "u" => {
-                            f.u = Some(true);
+                            f.u = Some(underline_on(feat.attribute("val")));
                         }
                         "strike" => {
-                            f.strike = Some(true);
+                            f.strike = Some(on(feat.attribute("val")));
                         }
                         "sz" => {
                             f.sz = Some(font_size(feat.attribute("val")));
@@ -743,4 +743,15 @@ mod onlyoffice_tests {
         assert_eq!(get_border(&node, "top", &theme, None).unwrap().unwrap().style, BorderStyle::SlantDashDot);
         assert!(get_border(&node, "bottom", &theme, None).unwrap().is_none());
     }
+}
+
+/// pp-office: `<b/>`, `<i/>`, `<strike/>` are on unless `val` says off
+/// (ST_OnOff: `false`, `0`, `off`); some generators write `<b val="false"/>`.
+fn on(val: Option<&str>) -> bool {
+    !matches!(val.map(str::trim), Some(v) if v.eq_ignore_ascii_case("false") || v == "0" || v.eq_ignore_ascii_case("off"))
+}
+
+/// pp-office: `<u/>` is a single line; `val="none"` is no underline.
+fn underline_on(val: Option<&str>) -> bool {
+    !matches!(val.map(str::trim), Some(v) if v.eq_ignore_ascii_case("none"))
 }

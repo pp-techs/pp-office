@@ -14,12 +14,12 @@
 
 | Object | Import | Export |
 | ------ | ------ | ------ |
-| Images | drawing anchors (one-cell, two-cell, absolute); PNG, JPEG, GIF, WebP, BMP, SVG | one-cell anchors; SVG is skipped |
+| Images | drawing anchors (one-cell, two-cell, absolute), drawn inside the box as `fillRect` insets say (a cropped picture, `srcRect`, is shown whole); PNG, JPEG, GIF, WebP, BMP, SVG | one-cell anchors; SVG is skipped |
 | Charts | column, bar, line, area (stacked or not), pie, doughnut, scatter, and their 3D variants as the flat type; the title (its text, a cell, or Excel's automatic one); series down columns or along rows | one-cell anchor in the same drawing as the pictures; one series per column (per row with `byRow`), names and labels as references, cached values, title, type and stacking |
 | Comments | threaded comments with replies, authors, times and resolved; else legacy notes (no timestamp) | threaded comments plus a note for older programs; one thread per cell (open threads joined, else the last resolved) |
 | Data validation | list (typed or from a range), checkbox, whole, decimal, text length, date; also Excel's `x14` extension | same, as standard `dataValidation` |
 | Filter | the sheet's `autoFilter`, value lists | same |
-| Formatting of parts of a cell's text | runs of rich shared strings: bold, italic, underline, strikethrough, RGB colour, size, font (a `rich` object) | rich shared strings, while the cell still holds the same text |
+| Formatting of parts of a cell's text | runs of rich shared strings, and of inline strings (`inlineStr`) in the sheet itself: bold, italic, underline, strikethrough, RGB colour, size, font (a `rich` object) | rich shared strings, while the cell still holds the same text |
 | Tables | range, display name, header and totals row counts, column names, totals functions and labels, style options, whether it has filter buttons (a `table` object) | same; a column is named by its header cell |
 
 A chart is drawn from one range of its own sheet (`rect`): one series per column, names on the first row (`headerRow`), labels in the first column (`labelCol`); with `byRow`, which Excel's charts often need, the range is read across, so series are rows, names are in the first column and labels on the first row. A chart is imported only when its series fit that: all on the chart's sheet, each one range, side by side in order, every name just before its values and the labels (or scatter x values) just before the first series. The look (colours, axes, legend, data labels, fonts) is the page's own on import and Excel's default on export.
