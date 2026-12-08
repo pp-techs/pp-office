@@ -4,11 +4,12 @@
 import { FunctionHelp } from "./function-help";
 import { t } from "../i18n";
 import { fontsLoaded } from "../fonts";
-import { fits, type FilterValue, type ValidationValue } from "../extras";
-import type { Session, Shift } from "../sync";
-import { cellName, colName, inRect, MAX_COL, MAX_ROW, parseRect, rectName, rectOf, type Layout, type Op, type Rect } from "../types";
+import { fits, type FilterValue, type RichValue, type ValidationValue } from "../extras";
+import { newId, type Session, type Shift } from "../sync";
+import { cellName, colName, inRect, MAX_COL, MAX_ROW, parseRect, rectName, rectOf, type Layout, type Op, type Rect, type RStyle } from "../types";
 import { Axis } from "./axis";
 import { CELL_PAD, DEFAULT_FONT_SIZE, fontOf, FONT_SCALE, LINE_HEIGHT, REF_COLORS, render, wrapLines } from "./render";
+import { fillBox, formatRuns, lookAt, lookRuns, placeCaret, readBox, runsAfterEdit, selectIn, selectionOf, tidyRuns, typeInto, type Look, type Mark, type Run } from "./rich-edit";
 
 export interface Selection {
   /** The last range is the one being extended; the active cell is in it. */
@@ -71,6 +72,13 @@ export class GridView {
   readonly objects: HTMLDivElement;
   private objectsClip: HTMLDivElement;
   readonly input: HTMLTextAreaElement;
+  /** The editor for a cell formatted in parts, which a text area cannot show. */
+  private box: HTMLDivElement;
+  /** That cell's formatting while it is edited: `shown` is what the box's
+   * spans were made from, `runs` how the text looks now. */
+  private rich: { id: string; value: RichValue; shown: Run[]; runs: Run[] } | null = null;
+  /** The box's selection as last seen there. */
+  private boxSel: { start: number; end: number } | null = null;
 
   sheet = 0;
   zoom = 1;
@@ -146,7 +154,18 @@ export class GridView {
     this.input.setAttribute("autocomplete", "off");
     this.input.setAttribute("autocorrect", "off");
     this.input.setAttribute("aria-label", t("Ô đang chọn"));
-    this.overlay.append(this.objectsClip, this.input);
+    this.box = document.createElement("div");
+    this.box.className = "grid-input grid-rich idle";
+    try {
+      this.box.contentEditable = "plaintext-only";
+    } catch {
+      this.box.contentEditable = "true";
+    }
+    this.box.spellcheck = false;
+    this.box.setAttribute("role", "textbox");
+    this.box.setAttribute("aria-multiline", "true");
+    this.box.setAttribute("aria-label", t("Ô đang chọn"));
+    this.overlay.append(this.objectsClip, this.input, this.box);
     this.help = new FunctionHelp(this.overlay, (name, typed) => {
       const ed = this.editing;
       if (!ed) return;
@@ -182,6 +201,23 @@ export class GridView {
     on(this.input, "select", () => this.trackCaret());
     on(this.input, "keyup", () => this.trackCaret());
     on(this.input, "mouseup", () => this.trackCaret());
+    on(this.box, "keydown", (e) => this.onKeyDown(e));
+    on(this.box, "input", () => this.onBoxInput());
+    on(this.box, "keyup", () => this.trackCaret());
+    on(this.box, "mouseup", () => this.trackCaret());
+    on(this.box, "paste", (e: ClipboardEvent) => {
+      e.preventDefault();
+      this.typeInBox((e.clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n"));
+    });
+    on(this.box, "drop", (e: DragEvent) => e.preventDefault());
+    on(document, "selectionchange", () => {
+      if (document.activeElement !== this.box || !this.boxShown()) return;
+      const at = selectionOf(this.box);
+      if (!at || (this.boxSel && at.start === this.boxSel.start && at.end === this.boxSel.end)) return;
+      this.boxSel = at;
+      // The toolbar shows how the selected part looks.
+      this.emit("edit");
+    });
     const ro = new ResizeObserver(() => this.resize());
     ro.observe(host);
     this.cleanup.push(() => ro.disconnect());
@@ -213,7 +249,12 @@ export class GridView {
   }
 
   focus() {
-    if (document.activeElement !== this.input) this.input.focus({ preventScroll: true });
+    const target = this.boxShown() ? this.box : this.input;
+    if (document.activeElement !== target) target.focus({ preventScroll: true });
+  }
+
+  private boxShown(): boolean {
+    return !!this.rich && !this.box.classList.contains("idle");
   }
 
   // ---- geometry ----
@@ -1168,8 +1209,8 @@ export class GridView {
   // ---- editing ----
 
   private placeEditor() {
-    const input = this.input;
     const ed = this.editing;
+    const input = this.boxShown() ? this.box : this.input;
     const row = ed ? ed.row : this.sel.ar;
     const col = ed ? ed.col : this.sel.ac;
     const b = this.cellBox(row, col);
@@ -1202,8 +1243,12 @@ export class GridView {
     input.style.color = st.fc ?? "#1f1f1f";
     input.style.background = st.bg ?? "#fff";
     input.style.textAlign = st.ha === "r" ? "right" : st.ha === "c" ? "center" : "left";
-    input.style.padding = `${Math.max(1, (b.h - lineH) / 2 - 1)}px ${CELL_PAD * z}px 0`;
+    // The text where the cell draws it (render's `y0`), less the box's border.
+    const total = wrapped * lineH;
+    const y0 = total > b.h ? 1 : st.va === "t" ? 2 * z : st.va === "m" ? (b.h - total) / 2 : b.h - total - 2 * z;
+    input.style.padding = `${Math.max(1, y0 - 1)}px ${CELL_PAD * z}px 0`;
     input.style.whiteSpace = w >= maxW ? "pre-wrap" : "pre";
+    if (input === this.box) input.style.overflowWrap = "anywhere";
   }
 
   private readOnlyNotice() {
@@ -1225,10 +1270,22 @@ export class GridView {
     const original = this.session.cell(this.sheet, row, col).input;
     const value = text ?? original;
     this.editing = { sheet: this.sheet, row, col, original, mode, source, text: value, caret: value.length, point: null };
-    this.input.classList.remove("idle");
-    if (setInput) {
+    this.rich = text === null ? this.richAt(this.sheet, row, col, original) : null;
+    if (this.rich) {
       this.input.value = value;
-      if (source === "cell") this.input.setSelectionRange(value.length, value.length);
+      fillBox(this.box, value, this.rich.runs, this.session.cell(this.sheet, row, col).style ?? {});
+      this.box.classList.remove("idle");
+      this.placeEditor();
+      if (source === "cell") {
+        this.box.focus({ preventScroll: true });
+        placeCaret(this.box, value.length);
+      }
+    } else {
+      this.input.classList.remove("idle");
+      if (setInput) {
+        this.input.value = value;
+        if (source === "cell") this.input.setSelectionRange(value.length, value.length);
+      }
     }
     this.ensureVisible(row, col);
     this.invalidate();
@@ -1243,9 +1300,11 @@ export class GridView {
     ed.source = "bar";
     ed.mode = "full";
     if (ed.text !== text) ed.point = null;
+    const before = ed.text;
     ed.text = text;
     ed.caret = caret;
     this.input.value = text;
+    this.followText(before);
     this.invalidate();
     this.emit("edit");
   }
@@ -1280,8 +1339,10 @@ export class GridView {
 
   private trackCaret() {
     const ed = this.editing;
-    if (!ed || ed.source !== "cell") return;
-    const caret = this.input.selectionStart ?? ed.text.length;
+    if (!ed) return;
+    if (this.boxShown() && document.activeElement === this.box) ed.source = "cell";
+    if (ed.source !== "cell") return;
+    const caret = this.boxShown() ? (selectionOf(this.box)?.end ?? ed.text.length) : (this.input.selectionStart ?? ed.text.length);
     if (caret !== ed.caret) {
       ed.caret = caret;
       if (!ed.point || ed.point.end !== caret) ed.point = null;
@@ -1294,7 +1355,8 @@ export class GridView {
     if (!ed) return;
     if (ed.source === "cell") {
       this.focus();
-      this.input.setSelectionRange(ed.caret, ed.caret);
+      if (this.boxShown()) placeCaret(this.box, ed.caret);
+      else this.input.setSelectionRange(ed.caret, ed.caret);
     }
     this.emit("edit");
   }
@@ -1325,6 +1387,7 @@ export class GridView {
     ed.point = { start, end: ed.caret };
     this.help.hide();
     this.input.value = ed.text;
+    this.followText(ed.text.slice(0, start) + ed.text.slice(ed.caret));
     this.invalidate();
     this.emit("edit");
   }
@@ -1354,9 +1417,125 @@ export class GridView {
     return out;
   }
 
+  /** The formatting of a cell that holds `text`, if it is formatted in parts. */
+  private richAt(sheet: number, row: number, col: number, text: string): GridView["rich"] {
+    if (text === "" || text.startsWith("=")) return null;
+    for (const e of this.session.extrasOf(sheet, "rich")) {
+      const v = e.value as RichValue;
+      if (v?.rect && v.rect.r1 === row && v.rect.c1 === col && v.text === text && v.runs?.length) {
+        return { id: e.id, value: v, shown: v.runs, runs: v.runs };
+      }
+    }
+    return null;
+  }
+
+  /** Reads what was typed in the box. */
+  private onBoxInput() {
+    const ed = this.editing;
+    if (!ed || !this.rich) return;
+    const now = readBox(this.box, this.rich.shown);
+    this.rich.runs = now.runs;
+    ed.source = "cell";
+    ed.text = now.text;
+    ed.caret = selectionOf(this.box)?.end ?? now.text.length;
+    ed.point = null;
+    this.input.value = now.text;
+    this.invalidate();
+    this.emit("edit");
+  }
+
+  /**
+   * While a cell's text is edited, turns `mark` on or off for the selected
+   * part of it, as Excel does. False when there is no such part: a formula,
+   * or nothing selected in a cell without formatting, where the mark is for
+   * the whole cell.
+   */
+  formatPart(mark: Mark): boolean {
+    return this.formatSelected((runs, start, end, cell) => formatRuns(runs, start, end, mark, cell));
+  }
+
+  /** The same for a colour, size or font. */
+  lookPart(look: Look): boolean {
+    return this.formatSelected((runs, start, end, cell) => lookRuns(runs, start, end, look, cell));
+  }
+
+  /** How the selected text in the cell being edited looks, where its parts
+   * are formatted; null otherwise. */
+  partStyle(): RStyle | null {
+    const ed = this.editing;
+    if (!ed || !this.rich || !this.boxShown()) return null;
+    const at = this.boxSel ?? { start: ed.caret, end: ed.caret };
+    const cell = this.session.cell(ed.sheet, ed.row, ed.col).style ?? {};
+    return lookAt(this.rich.runs, at.start === at.end ? Math.max(0, at.start - 1) : at.start, cell);
+  }
+
+  private formatSelected(change: (runs: Run[], start: number, end: number, cell: RStyle) => Run[]): boolean {
+    const ed = this.editing;
+    if (!ed || ed.text.startsWith("=")) return false;
+    const boxed = this.boxShown();
+    if (!boxed && ed.source !== "cell") return false;
+    // A menu of the toolbar may have taken the focus, and the box its selection.
+    const at = boxed ? (document.activeElement === this.box ? selectionOf(this.box) : this.boxSel) : { start: this.input.selectionStart ?? 0, end: this.input.selectionEnd ?? 0 };
+    if (!at || at.start === at.end) return boxed;
+    const cell = this.session.cell(ed.sheet, ed.row, ed.col).style ?? {};
+    if (!this.rich) {
+      // A plain cell: from now on it is edited in the box.
+      const rect = { r1: ed.row, c1: ed.col, r2: ed.row, c2: ed.col };
+      this.rich = { id: newId(), value: { rect, text: ed.text, runs: [] }, shown: [], runs: [{ t: ed.text }] };
+      this.input.classList.add("idle");
+      this.input.removeAttribute("style");
+      this.box.classList.remove("idle");
+    } else if (boxed) {
+      this.rich.runs = readBox(this.box, this.rich.shown).runs;
+    }
+    const runs = change(this.rich.runs, at.start, at.end, cell);
+    this.rich.shown = this.rich.runs = runs;
+    fillBox(this.box, ed.text, runs, cell);
+    ed.source = "cell";
+    this.placeEditor();
+    this.box.focus({ preventScroll: true });
+    selectIn(this.box, at.start, at.end);
+    this.boxSel = at;
+    this.invalidate();
+    this.emit("edit");
+    return true;
+  }
+
+  /** Types `typed` over the box's selection. */
+  private typeInBox(typed: string) {
+    const ed = this.editing;
+    if (!ed || !this.rich) return;
+    const next = typeInto(this.box, this.rich.shown, this.session.cell(ed.sheet, ed.row, ed.col).style ?? {}, typed);
+    this.rich.shown = this.rich.runs = next.runs;
+    this.onBoxInput();
+  }
+
+  /** The text changed from `before` other than by typing in the box: the
+   * formatting moves with it, and the box shows it. */
+  private followText(before: string) {
+    const ed = this.editing;
+    if (!ed || !this.rich || before === ed.text) return;
+    this.rich.runs = runsAfterEdit(this.rich.runs, before, ed.text);
+    if (this.box.classList.contains("idle")) return;
+    this.rich.shown = this.rich.runs;
+    fillBox(this.box, ed.text, this.rich.runs, this.session.cell(ed.sheet, ed.row, ed.col).style ?? {});
+    if (document.activeElement === this.box) placeCaret(this.box, ed.caret);
+  }
+
+  private closeBox() {
+    const had = document.activeElement === this.box;
+    this.rich = null;
+    this.boxSel = null;
+    this.box.replaceChildren();
+    this.box.classList.add("idle");
+    this.box.removeAttribute("style");
+    if (had) this.input.focus({ preventScroll: true });
+  }
+
   cancelEdit() {
     if (!this.editing) return;
     this.editing = null;
+    this.closeBox();
     this.input.value = "";
     this.help.hide();
     this.input.classList.add("idle");
@@ -1375,7 +1554,10 @@ export class GridView {
       this.emit("notice", t("Giá trị không hợp lệ cho ô {}.", cellName(ed.row, ed.col)));
       return false;
     }
+    if (this.boxShown()) this.onBoxInput();
+    const rich = this.rich;
     this.editing = null;
+    this.closeBox();
     this.input.value = "";
     this.help.hide();
     this.input.classList.add("idle");
@@ -1388,6 +1570,16 @@ export class GridView {
         for (let row = r.r1; row <= r2; row++) for (let col = r.c1; col <= c2; col++) cells.push([row, col, text]);
       }
       this.session.apply([{ t: "input", sheet: ed.sheet, cells }]);
+    } else if (rich) {
+      // The formatting follows the text; a formula has none.
+      const runs = text.startsWith("=") ? null : tidyRuns(rich.runs);
+      const ops: Op[] = [];
+      if (text !== ed.original) ops.push({ t: "input", sheet: ed.sheet, cells: [[ed.row, ed.col, text]] });
+      const had = rich.value.runs.length > 0;
+      if (runs ? text !== ed.original || JSON.stringify(runs) !== JSON.stringify(rich.value.runs) : had) {
+        ops.push({ t: "extra", sheet: ed.sheet, kind: "rich", id: rich.id, value: runs ? { ...rich.value, text, runs } : null });
+      }
+      if (ops.length) this.session.apply(ops);
     } else if (text !== ed.original) {
       this.session.apply([{ t: "input", sheet: ed.sheet, cells: [[ed.row, ed.col, text]] }]);
     }
@@ -1644,9 +1836,22 @@ export class GridView {
       e.stopPropagation();
     };
     if (this.help.key(e)) return;
+    if (mod && !e.altKey) {
+      const key = e.key.toLowerCase();
+      const mark: Mark | null = e.shiftKey ? (key === "x" ? "st" : null) : key === "b" || key === "i" || key === "u" ? key : null;
+      if (mark) {
+        stop();
+        if (!this.formatPart(mark)) this.emit("command", { b: "bold", i: "italic", u: "underline", st: "strike" }[mark]);
+        return;
+      }
+    }
     switch (e.key) {
       case "Enter":
         if (e.altKey || (mod && e.shiftKey)) {
+          if (this.boxShown()) {
+            this.typeInBox("\n");
+            return stop();
+          }
           const s = this.input.selectionStart ?? ed.text.length;
           const t = this.input.selectionEnd ?? s;
           this.input.setRangeText("\n", s, t, "end");
@@ -1708,10 +1913,12 @@ export class GridView {
           return `${to & 2 ? "$" : ""}${p[2]}${to & 1 ? "$" : ""}${p[4]}`;
         })
         .join(":");
+      const before = ed.text;
       ed.text = ed.text.slice(0, start) + prefix + next + ed.text.slice(end);
       ed.caret = start + prefix.length + next.length;
       this.input.value = ed.text;
       if (ed.source === "cell") this.input.setSelectionRange(ed.caret, ed.caret);
+      this.followText(before);
       this.invalidate();
       this.emit("edit");
       return;

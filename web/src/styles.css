@@ -510,6 +510,11 @@ body {
   z-index: 5;
 }
 
+.grid-rich {
+  cursor: text;
+  overflow-wrap: anywhere;
+}
+
 .grid-input.idle {
   width: 2px;
   height: 2px;

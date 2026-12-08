@@ -15,14 +15,24 @@ const fullCols = (r: Rect) => r.r1 === 1 && r.r2 === MAX_ROW;
 const fullRows = (r: Rect) => r.c1 === 1 && r.c2 === MAX_COL;
 
 export function setStyle({ session, grid }: Ctx, path: string, value: string) {
+  // While the cell's text is edited, a selected part of it.
+  if (grid.editing) {
+    const look = path === "font.color" ? { key: "fc" as const, value } : path === "font.size" ? { key: "sz" as const, value: Number(value) } : path === "font.name" ? { key: "fn" as const, value } : null;
+    if (look && grid.lookPart(look)) return;
+  }
   session.apply(grid.sel.ranges.map((rect) => ({ t: "style", sheet: grid.sheet, rect, path, value })));
 }
 
 export function activeStyle({ session, grid }: Ctx) {
-  return session.cell(grid.sheet, grid.sel.ar, grid.sel.ac);
+  const cell = session.cell(grid.sheet, grid.sel.ar, grid.sel.ac);
+  // While a cell formatted in parts is edited: how the selected part looks.
+  const part = grid.partStyle();
+  return part ? { ...cell, style: part } : cell;
 }
 
 export function toggle(ctx: Ctx, key: "b" | "i" | "u" | "st") {
+  // While the cell's text is edited, a selected part of it.
+  if (ctx.grid.editing && ctx.grid.formatPart(key)) return;
   const on = !!activeStyle(ctx).style?.[key];
   const path = { b: "font.b", i: "font.i", u: "font.u", st: "font.strike" }[key];
   setStyle(ctx, path, on ? "false" : "true");
