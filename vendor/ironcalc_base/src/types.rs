@@ -816,6 +816,8 @@ pub enum BorderStyle {
     MediumDashed,
     MediumDashDotDot,
     MediumDashDot,
+    /// Excel's finest line. Last, so stored models keep their numbers.
+    Hair,
 }
 
 impl Display for BorderStyle {
@@ -830,6 +832,7 @@ impl Display for BorderStyle {
             BorderStyle::Medium => write!(formatter, "medium"),
             BorderStyle::Double => write!(formatter, "double"),
             BorderStyle::Dotted => write!(formatter, "dotted"),
+            BorderStyle::Hair => write!(formatter, "hair"),
         }
     }
 }

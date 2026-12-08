@@ -78,10 +78,11 @@ fn get_border(
             Some("mediumdashed") => BorderStyle::MediumDashed,
             Some("mediumdashdot") => BorderStyle::MediumDashDot,
             Some("mediumdashdotdot") => BorderStyle::MediumDashDotDot,
+            Some("hair") => BorderStyle::Hair,
             Some("none") | None => {
                 return Ok(None);
             }
-            // hair, dashed, dashDot, dashDotDot: the closest is a thin line.
+            // dashed, dashDot, dashDotDot: the closest is a thin line.
             Some(_) => BorderStyle::Thin,
         };
 
@@ -103,6 +104,7 @@ fn get_border(
 pub(super) fn load_styles<R: Read + std::io::Seek>(
     archive: &mut zip::read::ZipArchive<R>,
     theme: &Theme,
+    theme_fonts: &super::theme::ThemeFonts,
 ) -> Result<Styles, XlsxError> {
     let file = archive.by_name("xl/styles.xml")?;
     let doc = XmlNode::parse(BufReader::new(file))?;
@@ -132,7 +134,12 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     let mut fonts = Vec::new();
     // pp-office: every part of styles.xml is optional (ECMA-376).
     let font_nodes = style_sheet.children().find(|n| n.has_tag_name("fonts"));
+    // pp-office: a font without a size or a name has the workbook's default
+    // font's (the first one), as Google Sheets writes them.
+    let mut unsaid: Vec<(bool, bool)> = Vec::new();
     for font in font_nodes.iter().flat_map(|n| n.children()) {
+        let has = |tag: &str| font.children().any(|f| f.tag_name() == tag);
+        unsaid.push((!has("sz"), !has("name")));
         let mut sz = 11;
         let mut name = "Inter".to_string();
         // NOTE: In Excel you can have simple underline or double underline
@@ -207,6 +214,27 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
             family,
             scheme,
         });
+    }
+    // A name nobody gave is the theme's for the font's scheme.
+    let theme_name = |scheme: &FontScheme| match scheme {
+        FontScheme::Major => theme_fonts.major.clone(),
+        _ => theme_fonts.minor.clone(),
+    };
+    if let (Some(first), Some(&(_, first_unnamed))) = (fonts.first_mut(), unsaid.first()) {
+        if first_unnamed {
+            first.name = theme_name(&first.scheme);
+        }
+    }
+    if let Some(first) = fonts.first().cloned() {
+        let first_named = unsaid.first().is_some_and(|(_, no_name)| !no_name);
+        for (font, (no_size, no_name)) in fonts.iter_mut().zip(&unsaid).skip(1) {
+            if *no_size {
+                font.sz = first.sz;
+            }
+            if *no_name {
+                font.name = if first_named { first.name.clone() } else { theme_name(&font.scheme) };
+            }
+        }
     }
 
     let mut fills = Vec::new();
@@ -646,7 +674,7 @@ mod indexed_color_tests {
     #[test]
     fn indexed_override_wins_over_default_palette() {
         let mut archive = archive_of(&styles_xml(OVERRIDE));
-        let styles = load_styles(&mut archive, &Theme::default()).unwrap();
+        let styles = load_styles(&mut archive, &Theme::default(), &super::theme::ThemeFonts::default()).unwrap();
         // fill 2: fgColor indexed=13 -> the file's #FFD931 (default 13 is #FFFF00).
         assert_eq!(styles.fills[2].color, Color::Rgb("#FFD931".to_string()));
         // font 1: color indexed=14 -> the file's #FE634D (default 14 is #FF00FF).
@@ -657,7 +685,7 @@ mod indexed_color_tests {
     #[test]
     fn no_override_keeps_default_palette() {
         let mut archive = archive_of(&styles_xml(""));
-        let styles = load_styles(&mut archive, &Theme::default()).unwrap();
+        let styles = load_styles(&mut archive, &Theme::default(), &super::theme::ThemeFonts::default()).unwrap();
         assert_eq!(styles.fills[2].color, Color::Rgb("#FFFF00".to_string()));
         assert_eq!(styles.fonts[1].color, Color::Rgb("#FF00FF".to_string()));
     }

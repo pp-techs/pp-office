@@ -492,6 +492,16 @@ pub(super) fn get_cell_from_excel(
     //   s (Shared String)
     //   str (String)
 
+    // pp-office: a cell with no value (`<c t="n"/>`, or an empty `<v>` where a
+    // number, a boolean, an error or a date belongs) holds nothing; it was 0 or
+    // an empty string. An inline string has its text in `<is>`.
+    let blank = match cell_value {
+        None => cell_type != "inlineStr",
+        Some(v) => v.trim().is_empty() && matches!(cell_type, "n" | "b" | "e" | "d"),
+    };
+    if formula_index == -1 && blank && anchor_cell.is_none() {
+        return Cell::EmptyCell { s: cell_style };
+    }
     if formula_index == -1 {
         match cell_type {
             "b" => {

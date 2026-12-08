@@ -52,6 +52,7 @@ fn get_border_xml_inner(border: &Option<BorderItem>, name: &str) -> String {
             BorderStyle::MediumDashed => "mediumDashed",
             BorderStyle::MediumDashDot => "mediumDashDot",
             BorderStyle::MediumDashDotDot => "mediumDashDotDot",
+            BorderStyle::Hair => "hair",
         };
         return format!("<{name} style=\"{style}\">{color}</{name}>");
     }

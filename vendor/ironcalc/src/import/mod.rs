@@ -101,11 +101,12 @@ fn load_xlsx_from_reader<R: Read + std::io::Seek>(
     let rels = load_relationships(&mut archive)?;
     let theme_path = resolve_theme_path(&rels);
     let theme = theme::load(&mut archive, theme_path.as_deref());
+    let theme_fonts = theme::fonts(&mut archive, theme_path.as_deref());
     let mut tables = HashMap::new();
     // Styles must be loaded before the worksheets: conditional-formatting rules
     // stored in x14 `extLst` extensions carry inline `<x14:dxf>` formats that we
     // append to `styles.dxfs`, referencing them back by index from the rule.
-    let mut styles = load_styles(&mut archive, &theme)?;
+    let mut styles = load_styles(&mut archive, &theme, &theme_fonts)?;
     let worksheets = load_sheets(
         &mut archive,
         &rels,

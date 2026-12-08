@@ -133,6 +133,8 @@ function borderLine(ctx: CanvasRenderingContext2D, spec: BorderSpec, x1: number,
   if (style === "medium" || style.startsWith("medium")) width = 2;
   if (style === "thick") width = 3;
   if (style === "dotted") ctx.setLineDash([1, 2]);
+  // Excel's finest line, which it draws as fine dots.
+  else if (style === "hair") ctx.setLineDash([1, 1]);
   else if (style.includes("dash")) ctx.setLineDash([4, 2]);
   ctx.lineWidth = width;
   const off = width % 2 === 1 ? 0.5 : 0;

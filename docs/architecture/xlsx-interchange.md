@@ -6,6 +6,9 @@
   - Conditional formatting is read from the main list and from Excel's `x14` extension, where OnlyOffice and WPS write every rule (text, cell value, blanks, errors, duplicates, formulas, icon sets, data bars).
   - Formulas written before dynamic arrays get the automatic `@` in scalar positions, except inside an argument that Excel evaluated as an array (SUMPRODUCT, SUMX2MY2, SUMX2PY2, SUMXMY2, MMULT, MDETERM, MINVERSE, LOOKUP's vectors): `SUMPRODUCT(--ISNUMBER(SEARCH("S",C9:AF9)))` counts the cells, as in Excel.
   - Every part of `styles.xml` is optional: a file without `<cellStyleXfs>`, `<cellStyles>` or the others opens with the defaults.
+  - A font that does not say its size or name has the first font's; when no font names itself, the theme's body or heading typeface (its `scheme`), else Calibri.
+  - Border lines keep their style, the finest (`hair`) included; `dashed`, `dashDot` and `dashDotDot` become thin lines.
+  - A cell with a type but no value (`<c t="n"/>`, as many exports write for formatted blanks) is an empty cell with its format, not 0.
   - Google Sheets writes an array result (IMPORTRANGE, FILTER, QUERY…) as `IFERROR(__xludf.DUMMYFUNCTION("…"), first value)` in its first cell and a `"COMPUTED_VALUE"` fragment in each other cell. Those fragments become the values the file saved, as Google and Excel show them; the first cell stays a formula.
 - Export: IronCalc's own errors are written as Excel's (`#CIRC!` as `#REF!`, as Google Sheets shows a circular reference; `#ERROR!` as `#VALUE!`; `#N/IMPL` as `#NAME?`).
 - Export: IronCalc writes the package; `xlsx_objects.rs` rewrites it, adding XML and parts for the sheet objects.

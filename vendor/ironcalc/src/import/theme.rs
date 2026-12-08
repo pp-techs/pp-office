@@ -25,6 +25,39 @@ pub(crate) fn load<R: Read + std::io::Seek>(
     }
 }
 
+/// pp-office: the theme's body and heading typefaces (`minorFont`, `majorFont`),
+/// which a font that names none but its scheme has. Office's when there is no
+/// theme or it says none.
+pub(crate) struct ThemeFonts {
+    pub minor: String,
+    pub major: String,
+}
+
+impl Default for ThemeFonts {
+    fn default() -> Self {
+        ThemeFonts { minor: "Calibri".to_string(), major: "Calibri Light".to_string() }
+    }
+}
+
+pub(crate) fn fonts<R: Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>, path: Option<&str>) -> ThemeFonts {
+    let mut out = ThemeFonts::default();
+    let Some(doc) = path.and_then(|p| archive.by_name(p).ok()).and_then(|f| XmlNode::parse(BufReader::new(f)).ok()) else {
+        return out;
+    };
+    let typeface = |tag: &str| {
+        let font = doc.descendants().find(|n| n.has_tag_name(tag))?;
+        let latin = font.children().find(|n| n.has_tag_name("latin"))?;
+        latin.attribute("typeface").map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+    };
+    if let Some(minor) = typeface("minorFont") {
+        out.minor = minor;
+    }
+    if let Some(major) = typeface("majorFont") {
+        out.major = major;
+    }
+    out
+}
+
 // XML tag name → setter closure, in OOXML declaration order.
 type Setter = fn(&mut Theme, String);
 const SLOTS: [(&str, Setter); 12] = [

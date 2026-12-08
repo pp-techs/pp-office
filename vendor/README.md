@@ -78,3 +78,14 @@ To upgrade: replace the directory with the new release and re-apply these.
 - `src/import/styles.rs`: `<b val="false"/>`, `<i val="0"/>`, `<strike val="off"/>`
   and `<u val="none"/>` are off (`on`, `underline_on`), in cell and
   conditional formatting fonts; any such element turned the style on.
+- `src/import/styles.rs`, `src/import/theme.rs`: a font with no `<sz>` or
+  `<name>` takes the first font's; when the first font has no name either, the
+  theme's minor or major typeface (`<scheme>`, `ThemeFonts`), else Calibri /
+  Calibri Light. Fonts without a name were empty, without a size 11.
+- `src/import/worksheets.rs`: a cell with no `<v>`, or an empty one, of type
+  `n`, `b`, `e` or `d` and no formula is an empty cell with its style; it was 0
+  (or FALSE).
+- `src/types.rs` (ironcalc_base), `src/import/styles.rs`, `src/export/styles_util.rs`:
+  `BorderStyle::Hair`, Excel's finest line, was read as thin. It is the last
+  variant, so bitcode keeps the numbers of models stored before it (nine and
+  ten variants pack alike).

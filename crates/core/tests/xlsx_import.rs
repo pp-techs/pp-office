@@ -200,3 +200,106 @@ fn inline_strings_keep_the_formatting_of_their_parts() {
     let again: Vec<_> = back.extras.items.values().filter(|i| i.kind == "rich").map(|i| i.value.clone()).collect();
     assert_eq!(again, rich);
 }
+
+#[test]
+fn a_font_without_size_or_name_has_the_default_fonts() {
+    // Google Sheets writes fonts that only say what differs from the first.
+    let mut doc = Doc::new("t").unwrap();
+    let sheet = doc.sheet_ids()[0];
+    let cells: Op = serde_json::from_value(json!({"t": "input", "sheet": sheet, "cells": [[1, 1, "đậm"]]})).unwrap();
+    let rect = serde_json::from_value(json!({"r1": 1, "c1": 1, "r2": 1, "c2": 1})).unwrap();
+    doc.apply(&[cells, Op::Style { sheet, rect, path: "font.b".into(), value: "true".into() }]).unwrap();
+    let drop = |font: &str, tag: &str| -> String {
+        let Some(at) = font.find(&format!("<{tag} ")) else { return font.to_string() };
+        let end = at + font[at..].find("/>").unwrap() + 2;
+        format!("{}{}", &font[..at], &font[end..])
+    };
+    let file = rewrite(&xlsx::export(&doc).unwrap(), "xl/styles.xml", |xml| {
+        let mut out = String::new();
+        let mut rest = xml.as_str();
+        let mut first = true;
+        while let Some(start) = rest.find("<font>") {
+            let end = start + rest[start..].find("</font>").unwrap() + "</font>".len();
+            let font = if first { r#"<font><sz val="10"/><name val="Arial"/></font>"#.to_string() } else { drop(&drop(&rest[start..end], "sz"), "name") };
+            first = false;
+            out.push_str(&rest[..start]);
+            out.push_str(&font);
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        assert!(out.contains("<b/>") && !out.contains(r#"<sz val="11"#), "{out}");
+        out
+    });
+    let back = xlsx::import(&file, "t").unwrap();
+    let font = back.model().get_style_for_cell(0, 1, 1).unwrap().font;
+    assert!(font.b, "{font:?}");
+    assert_eq!((font.sz, font.name.as_str()), (10, "Arial"), "{font:?}");
+}
+
+#[test]
+fn cells_without_a_value_are_empty() {
+    // `<c t="n"/>` is a styled empty cell, not 0.
+    let data = r#"<sheetData><row r="1"><c r="A1" t="n"></c><c r="B1" t="n"><v></v></c><c r="C1" t="s"/><c r="D1" t="b"/><c r="E1"><v>0</v></c></row></sheetData>"#;
+    let file = rewrite(&workbook(json!([[1, 1, "x"]])), "xl/worksheets/sheet1.xml", |mut xml| {
+        let (start, end) = between(&xml, "<sheetData", "</sheetData>");
+        xml.replace_range(start..end, data);
+        xml
+    });
+    let doc = xlsx::import(&file, "t").unwrap();
+    let model = doc.model();
+    for column in 1..=4 {
+        assert!(model.is_empty_cell(0, 1, column).unwrap(), "column {column} holds {:?}", shown(&doc, 1, column));
+    }
+    assert_eq!(shown(&doc, 1, 5), "0");
+}
+
+#[test]
+fn a_font_named_by_no_one_has_the_themes() {
+    // Every font says only its scheme: the theme's typeface, Excel's when there
+    // is no theme.
+    let mut doc = Doc::new("t").unwrap();
+    let sheet = doc.sheet_ids()[0];
+    let cells: Op = serde_json::from_value(json!({"t": "input", "sheet": sheet, "cells": [[1, 1, "a"]]})).unwrap();
+    doc.apply(&[cells]).unwrap();
+    let unnamed = |xml: String| {
+        let mut out = xml.clone();
+        while let Some(at) = out.find("<name ") {
+            let end = at + out[at..].find("/>").unwrap() + 2;
+            out.replace_range(at..end, "");
+        }
+        out
+    };
+    let file = rewrite(&xlsx::export(&doc).unwrap(), "xl/styles.xml", unnamed);
+    let name = |bytes: &[u8]| xlsx::import(bytes, "t").unwrap().model().get_style_for_cell(0, 1, 1).unwrap().font.name;
+    let themed = rewrite(&file, "xl/theme/theme1.xml", |xml| {
+        let at = xml.find("<a:minorFont>").unwrap() + "<a:minorFont>".len();
+        let end = at + xml[at..].find("/>").unwrap() + 2;
+        format!("{}<a:latin typeface=\"Aptos\"/>{}", &xml[..at], &xml[end..])
+    });
+    assert_eq!(name(&themed), "Aptos");
+}
+
+#[test]
+fn hair_borders_stay_hair() {
+    // Excel's finest line was written back as a thin one.
+    let mut doc = Doc::new("t").unwrap();
+    let sheet = doc.sheet_ids()[0];
+    let ops: Vec<Op> = serde_json::from_value(json!([
+        {"t": "input", "sheet": sheet, "cells": [[1, 1, "a"]]},
+        {"t": "border", "sheet": sheet, "rect": {"r1": 1, "c1": 1, "r2": 1, "c2": 1}, "kind": "All", "style": "hair", "color": "#000000"}
+    ]))
+    .unwrap();
+    doc.apply(&ops).unwrap();
+    let styles = |bytes: &[u8]| {
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut xml = String::new();
+        zip.by_name("xl/styles.xml").unwrap().read_to_string(&mut xml).unwrap();
+        xml
+    };
+    let file = xlsx::export(&doc).unwrap();
+    assert!(styles(&file).contains("style=\"hair\""));
+    let again = xlsx::import(&file, "t").unwrap();
+    assert_eq!(again.model().get_style_for_cell(0, 1, 1).unwrap().border.top.unwrap().style.to_string(), "hair");
+    let stored = Doc::from_snapshot(&again.snapshot()).unwrap();
+    assert!(styles(&xlsx::export(&stored).unwrap()).contains("style=\"hair\""));
+}
