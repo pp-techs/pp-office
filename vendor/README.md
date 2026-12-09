@@ -89,3 +89,21 @@ To upgrade: replace the directory with the new release and re-apply these.
   `BorderStyle::Hair`, Excel's finest line, was read as thin. It is the last
   variant, so bitcode keeps the numbers of models stored before it (nine and
   ten variants pack alike).
+- `src/import/sheet_data.rs`: a `<c>` without `r` is the cell after the last in
+  its row, and a `<row>` without `r` the row after the last (the schema makes
+  both optional; `InlineString.xlsx` from Apache POI has them). Both were an
+  error, and an empty row with no `r` too.
+- `src/import/xml.rs` (`relationship_id`), `workbook.rs`, `worksheets.rs`: `r:id`
+  is read in ISO 29500 Strict's namespace (`purl.oclc.org/ooxml/…`) as well as
+  the transitional one; a Strict workbook had no sheets.
+- `src/import/worksheets.rs`: a sheet the workbook lists but whose relationship
+  is missing is an error, not a panic (`rels[…]`).
+- `src/import/styles.rs`: a `cellStyle` without `name` is read (the name is
+  optional); a font or a `dxf` inside `mc:AlternateContent` (Hancom Office) is
+  the one in `mc:Fallback`, in the same place.
+- `src/functions/lookup_and_reference/mod.rs` (ironcalc_base): VLOOKUP and
+  HLOOKUP read a table of more than 4096 rows or columns (`$D:$E`) only as far
+  as the sheet's last cell, not to the millionth row; 300 such lookups took 13 s
+  and a workbook with a few thousand over 90 s. A sorted lookup also ignores
+  blank cells at the end of its table: `VLOOKUP(25,A:B,2)` over 10, 20, 30 read
+  0 instead of the value for 20.

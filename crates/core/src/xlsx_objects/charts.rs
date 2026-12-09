@@ -7,7 +7,7 @@
 //! silently, as the import has no report.
 
 use ironcalc_base::cell::CellValue;
-use roxmltree::{Document, Node};
+use roxmltree::Node;
 use serde_json::{json, Value};
 
 use super::{child, deep_text, escape, rect_of, text, Zip, DECLARATION, REL};
@@ -163,7 +163,7 @@ pub(super) fn read(zip: &mut Zip, part: &str, book: &Doc, sheet: SheetId) -> Res
         .and_then(|idx| book.model().workbook.worksheet(idx).ok().map(|ws| ws.name.clone()))
         .ok_or("no sheet")?;
     let xml = text(zip, part).ok_or("an unreadable part")?;
-    let parsed = Document::parse(&xml).map_err(|_| "an unreadable part")?;
+    let parsed = super::parse_shallow(&xml).ok_or("an unreadable part")?;
     let chart = child(parsed.root_element(), "chart").ok_or("no chart")?;
     let plot = child(chart, "plotArea").ok_or("no plot area")?;
     let groups: Vec<Node> = plot.children().filter(|n| n.is_element() && n.tag_name().name().ends_with("Chart")).collect();

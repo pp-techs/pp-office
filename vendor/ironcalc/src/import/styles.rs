@@ -10,7 +10,7 @@ use super::xml::XmlNode;
 
 use crate::error::XlsxError;
 
-use super::util::{get_attribute, get_bool, get_bool_false, get_color_indexed, get_number};
+use super::util::{get_bool, get_bool_false, get_color_indexed, get_number};
 
 /// Reads the workbook's `<colors><indexedColors>` palette override (OOXML §18.8.27) from the
 /// styleSheet root as `#RRGGBB` strings positioned by index. Returns `None` when the file
@@ -137,7 +137,18 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     // pp-office: a font without a size or a name has the workbook's default
     // font's (the first one), as Google Sheets writes them.
     let mut unsaid: Vec<(bool, bool)> = Vec::new();
-    for font in font_nodes.iter().flat_map(|n| n.children()) {
+    // pp-office: Hancom Office wraps some fonts in `mc:AlternateContent`; the
+    // font that stands in for the extended one (`Fallback`) is the font.
+    let font_elements = font_nodes.iter().flat_map(|n| n.children()).filter_map(|n| {
+        if n.has_tag_name("AlternateContent") {
+            n.children()
+                .find(|c| c.has_tag_name("Fallback"))
+                .and_then(|f| f.children().find(|c| c.has_tag_name("font")))
+        } else {
+            Some(n)
+        }
+    });
+    for font in font_elements {
         let has = |tag: &str| font.children().any(|f| f.tag_name() == tag);
         unsaid.push((!has("sz"), !has("name")));
         let mut sz = 11;
@@ -335,7 +346,8 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     // pp-office: every part of styles.xml is optional (ECMA-376).
     let cell_style_nodes = style_sheet.children().find(|n| n.has_tag_name("cellStyles"));
     for cell_style in cell_style_nodes.iter().flat_map(|n| n.children()) {
-        let name = get_attribute(cell_style, "name")?.to_string();
+        // pp-office: `name` is optional in the schema; some writers leave it out.
+        let name = cell_style.attribute("name").unwrap_or("").to_string();
         let xf_id = get_number(cell_style, "xfId");
         let builtin_id = get_number(cell_style, "builtinId");
         // NB: A builtin style could be hidden (this is removed in the UI)
@@ -486,6 +498,20 @@ fn load_dxfs(
         return Ok(dxfs);
     }
     for dxf_node in dxfs_nodes[0].children() {
+        // pp-office: Hancom Office wraps some in `mc:AlternateContent`; the
+        // `Fallback` one is the plain format, and takes the same place.
+        let dxf_node = if dxf_node.has_tag_name("AlternateContent") {
+            match dxf_node
+                .children()
+                .find(|c| c.has_tag_name("Fallback"))
+                .and_then(|f| f.children().find(|c| c.has_tag_name("dxf")))
+            {
+                Some(plain) => plain,
+                None => dxf_node,
+            }
+        } else {
+            dxf_node
+        };
         dxfs.push(parse_dxf(dxf_node, theme, indexed)?);
     }
     Ok(dxfs)

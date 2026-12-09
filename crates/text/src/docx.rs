@@ -819,7 +819,7 @@ struct ThemeFonts {
 
 impl ThemeFonts {
     fn read(xml: &str) -> ThemeFonts {
-        let Ok(doc) = roxmltree::Document::parse(xml) else { return ThemeFonts::default() };
+        let Some(doc) = parse_shallow(xml) else { return ThemeFonts::default() };
         let latin = |name: &str| {
             doc.descendants()
                 .find(|n| n.tag_name().name() == name)
@@ -1801,9 +1801,75 @@ fn same_kind(a: ListKind, b: ListKind) -> bool {
     matches!((a, b), (ListKind::Bullet, ListKind::Bullet) | (ListKind::Task, ListKind::Task) | (ListKind::Ordered(_), ListKind::Ordered(_)))
 }
 
+/// How deep elements may nest in a part we read. Word and Excel nest a table
+/// or a group a few levels, never a hundred. `roxmltree` recurses once per
+/// level, so a file nesting thousands runs a server thread out of stack, which
+/// aborts the whole process; a part nested deeper than this is not read.
+const MAX_DEPTH: usize = 128;
+
+/// The deepest nesting of start tags in `xml`, counted without building a tree.
+fn nesting(xml: &str) -> usize {
+    let b = xml.as_bytes();
+    let (mut i, mut depth, mut deepest) = (0, 0usize, 0usize);
+    while i < b.len() {
+        if b[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        let rest = &xml[i..];
+        // Comments, CDATA and instructions may hold a `<` or `>`; skip them whole.
+        let skip = if rest.starts_with("<!--") {
+            rest.find("-->").map(|n| n + 3)
+        } else if rest.starts_with("<![CDATA[") {
+            rest.find("]]>").map(|n| n + 3)
+        } else if rest.starts_with("<?") {
+            rest.find("?>").map(|n| n + 2)
+        } else {
+            None
+        };
+        if let Some(n) = skip {
+            i += n;
+            continue;
+        }
+        // A tag ends at the first `>` outside the quotes of its attributes.
+        let mut quote = 0u8;
+        let mut j = i + 1;
+        while j < b.len() {
+            match (quote, b[j]) {
+                (0, b'"' | b'\'') => quote = b[j],
+                (0, b'>') => break,
+                (q, c) if q != 0 && c == q => quote = 0,
+                _ => {}
+            }
+            j += 1;
+        }
+        if rest.starts_with("</") {
+            depth = depth.saturating_sub(1);
+        } else if !rest.starts_with("<!") && !(j > 0 && b.get(j - 1) == Some(&b'/')) {
+            depth += 1;
+            deepest = deepest.max(depth);
+        }
+        i = j + 1;
+    }
+    deepest
+}
+
+/// `Document::parse`, refusing a part nested too deeply to read safely.
+pub(crate) fn parse_shallow(xml: &str) -> Option<Document<'_>> {
+    if nesting(xml) > MAX_DEPTH {
+        return None;
+    }
+    Document::parse(xml).ok()
+}
+
 fn parse_xml(text: &str) -> Result<Document<'_>, String> {
+    let depth = nesting(text);
+    if depth > MAX_DEPTH {
+        return Err(format!("bad XML: elements nested too deeply ({depth} levels, at most {MAX_DEPTH})"));
+    }
     roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: false, nodes_limit: 20_000_000 }).map_err(|e| format!("bad XML: {e}"))
 }
+
 
 /// A relationships file: id -> (type, target).
 fn read_rels(text: &str) -> Result<HashMap<String, (String, String)>, String> {
@@ -1979,4 +2045,20 @@ pub fn import_with_comments(bytes: &[u8], store: &mut dyn FnMut(Vec<u8>) -> Resu
     let mut blocks = normalize(assemble(pieces, &numbering));
     fit_tables(&mut blocks, (page.width - page.left - page.right) * 96.0 / 25.4);
     Ok((blocks, page, threads, report))
+}
+
+#[cfg(test)]
+mod nesting_tests {
+    use super::nesting;
+
+    #[test]
+    fn counts_start_tags_only() {
+        assert_eq!(nesting("<a><b/><c></c></a>"), 2);
+        assert_eq!(nesting("<?xml version=\"1.0\"?><a><b><c/></b></a>"), 2);
+        // A `>` in an attribute, a `<` in a comment or CDATA, and a DOCTYPE do not count.
+        assert_eq!(nesting("<a x=\"1>2\" y='<b>'><!-- <c><d> --><![CDATA[<e><f>]]></a>"), 1);
+        assert_eq!(nesting("<!DOCTYPE a><a/>"), 0);
+        assert_eq!(nesting(""), 0);
+        assert_eq!(nesting("<a><b>"), 2);
+    }
 }

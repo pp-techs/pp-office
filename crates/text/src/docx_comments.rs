@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 
-use roxmltree::Document;
 
 use crate::edit::{Message, Thread};
 
@@ -128,10 +127,10 @@ pub struct Read {
 
 pub fn read(comments: &str, extended: Option<&str>, new_id: impl Fn(usize) -> String) -> Read {
     let mut out = Read::default();
-    let Ok(doc) = Document::parse(comments) else { return out };
+    let Some(doc) = crate::docx::parse_shallow(comments) else { return out };
     // paraId -> (parent's paraId, done)
     let mut ex: HashMap<String, (Option<String>, bool)> = HashMap::new();
-    if let Some(parsed) = extended.and_then(|x| Document::parse(x).ok()) {
+    if let Some(parsed) = extended.and_then(crate::docx::parse_shallow) {
         for n in parsed.descendants().filter(|n| n.tag_name().name() == "commentEx") {
             if let Some(para) = n.attribute((W15, "paraId")) {
                 ex.insert(para.to_string(), (n.attribute((W15, "paraIdParent")).map(str::to_string), n.attribute((W15, "done")) == Some("1")));

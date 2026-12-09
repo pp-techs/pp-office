@@ -151,9 +151,18 @@ fn looks_like_docx(name: &str, body: &[u8]) -> bool {
     lower.ends_with(".docx") || (!lower.ends_with(".xlsx") && body.starts_with(b"PK") && body.windows(17).any(|w| w == b"word/document.xml"))
 }
 
+/// The signature of an OLE compound file: Office 97-2003 files (`.doc`, `.xls`)
+/// and every Office file protected by a password.
+fn is_ole(body: &[u8]) -> bool {
+    body.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])
+}
+
 pub async fn import(State(app): State<App>, headers: HeaderMap, Query(q): Q, body: Bytes) -> ApiResult<Json<Value>> {
     app.admin(&headers, &q)?;
     let given = q.get("name").cloned().unwrap_or_default();
+    if is_ole(&body) {
+        return Err(bad("cannot read this file: it is protected by a password, or saved in the old Office format (.doc, .xls). Remove the password or save it as .docx or .xlsx, then import it again"));
+    }
     if looks_like_docx(&given, &body) {
         return import_docx(app, &given, body).await;
     }
@@ -576,4 +585,16 @@ pub async fn version_copy(State(app): State<App>, headers: HeaderMap, Path((id, 
         app.store().copy_assets(&from, to).map_err(internal)?;
     }
     Ok(Json(made))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_ole;
+
+    #[test]
+    fn old_and_protected_office_files_are_told_apart() {
+        assert!(is_ole(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0]));
+        assert!(!is_ole(b"PK\x03\x04"));
+        assert!(!is_ole(b""));
+    }
 }

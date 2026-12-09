@@ -83,16 +83,46 @@ impl LookupTable {
         }
     }
 
+    /// pp-office: a whole-column reference (`$D:$E`) is a million rows, nearly all
+    /// of them empty, and a lookup would read every one. Past the last cell the
+    /// sheet holds nothing, so the table is read only as far as that.
+    fn used_rows(&self, model: &Model) -> i32 {
+        const WHOLE_SHEET_SCAN: i32 = 4096;
+        match self {
+            LookupTable::Range { left, .. } if self.rows() > WHOLE_SHEET_SCAN => model
+                .workbook
+                .worksheet(left.sheet)
+                .map_or(self.rows(), |ws| {
+                    (ws.dimension().max_row - left.row + 1).clamp(0, self.rows())
+                }),
+            _ => self.rows(),
+        }
+    }
+
+    /// Same for columns (`$1:$2`).
+    fn used_columns(&self, model: &Model) -> i32 {
+        const WHOLE_SHEET_SCAN: i32 = 4096;
+        match self {
+            LookupTable::Range { left, .. } if self.columns() > WHOLE_SHEET_SCAN => model
+                .workbook
+                .worksheet(left.sheet)
+                .map_or(self.columns(), |ws| {
+                    (ws.dimension().max_column - left.column + 1).clamp(0, self.columns())
+                }),
+            _ => self.columns(),
+        }
+    }
+
     /// Materializes the first row of the table (the search vector for HLOOKUP).
     fn first_row(&self, model: &mut Model, cell: CellReferenceIndex) -> Vec<CalcResult> {
-        (0..self.columns())
+        (0..self.used_columns(model))
             .map(|column| self.get(model, 0, column, cell))
             .collect()
     }
 
     /// Materializes the first column of the table (the search vector for VLOOKUP).
     fn first_column(&self, model: &mut Model, cell: CellReferenceIndex) -> Vec<CalcResult> {
-        (0..self.rows())
+        (0..self.used_rows(model))
             .map(|row| self.get(model, row, 0, cell))
             .collect()
     }
@@ -109,7 +139,13 @@ fn lookup_index(
     is_sorted: bool,
 ) -> Option<usize> {
     if is_sorted {
-        match binary_search_on_array(lookup_value, search_vector) {
+        // pp-office: blank cells at the end (a whole column's) are not part of
+        // the table; the binary search would otherwise land among them.
+        let end = search_vector
+            .iter()
+            .rposition(|v| !matches!(v, CalcResult::EmptyCell))
+            .map_or(0, |last| last + 1);
+        match binary_search_on_array(lookup_value, &search_vector[..end]) {
             -2 => None,
             l => Some(l as usize),
         }

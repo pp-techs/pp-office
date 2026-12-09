@@ -100,6 +100,8 @@ Import is `POST /docs/import` with a `.docx` name (or a zip holding `word/docume
 
 Comment threads go both ways (`docx_comments.rs`): each message is a Word comment, replies and resolved state are in `commentsExtended.xml`, and authors are plain names from the file. Where two threads cover the same text only one keeps its mark (reported). Comments in headers and footers are dropped. A comment on a point (an empty range, or one over spaces only) takes the word before it, or else the one after (on an empty line, the first word of the next line with text), so it has text to mark and to go back out with.
 
+A part whose elements nest more than 128 deep (Word's tables in tables stay far below) is refused: `cannot read this file as .docx: bad XML: elements nested too deeply`. The parser recurses once per level, and a file nesting thousands would abort the server.
+
 Reported and left out: footnotes, endnotes, section page counts (kept as their text), column breaks, equations, text boxes, shapes, tracked deletions, EMF/WMF/TIFF images. On export: comments whose text is gone, WebP images and images from other sites (written as links). A Word list that continues its numbering across other paragraphs imports as separate lists each counting from their own start.
 
 Export writes styles Word knows (`Heading1`…, `Quote`, `Code`, `ListParagraph`, `Hyperlink`, `TableGrid`) with Google Docs' defaults, one numbering instance per list, the document's paper and margins, and images at their stored size (else their pixel size) capped at the text width. Checked with `officecli validate` and `pandoc`; not yet opened in Word or LibreOffice.

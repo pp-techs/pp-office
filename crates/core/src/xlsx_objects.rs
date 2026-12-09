@@ -19,6 +19,68 @@ use crate::a1::{cell_name, col_name, parse_rect};
 use crate::doc::Doc;
 use crate::ops::{Rect, SheetId, MAX_COL, MAX_ROW};
 
+/// How deep elements may nest in a part we read. Word and Excel nest a table
+/// or a group a few levels, never a hundred. `roxmltree` recurses once per
+/// level, so a file nesting thousands runs a server thread out of stack, which
+/// aborts the whole process; a part nested deeper than this is not read.
+const MAX_DEPTH: usize = 128;
+
+/// The deepest nesting of start tags in `xml`, counted without building a tree.
+fn nesting(xml: &str) -> usize {
+    let b = xml.as_bytes();
+    let (mut i, mut depth, mut deepest) = (0, 0usize, 0usize);
+    while i < b.len() {
+        if b[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        let rest = &xml[i..];
+        // Comments, CDATA and instructions may hold a `<` or `>`; skip them whole.
+        let skip = if rest.starts_with("<!--") {
+            rest.find("-->").map(|n| n + 3)
+        } else if rest.starts_with("<![CDATA[") {
+            rest.find("]]>").map(|n| n + 3)
+        } else if rest.starts_with("<?") {
+            rest.find("?>").map(|n| n + 2)
+        } else {
+            None
+        };
+        if let Some(n) = skip {
+            i += n;
+            continue;
+        }
+        // A tag ends at the first `>` outside the quotes of its attributes.
+        let mut quote = 0u8;
+        let mut j = i + 1;
+        while j < b.len() {
+            match (quote, b[j]) {
+                (0, b'"' | b'\'') => quote = b[j],
+                (0, b'>') => break,
+                (q, c) if q != 0 && c == q => quote = 0,
+                _ => {}
+            }
+            j += 1;
+        }
+        if rest.starts_with("</") {
+            depth = depth.saturating_sub(1);
+        } else if !rest.starts_with("<!") && !(j > 0 && b.get(j - 1) == Some(&b'/')) {
+            depth += 1;
+            deepest = deepest.max(depth);
+        }
+        i = j + 1;
+    }
+    deepest
+}
+
+/// `Document::parse`, refusing a part nested too deeply to read safely.
+pub(crate) fn parse_shallow(xml: &str) -> Option<Document<'_>> {
+    if nesting(xml) > MAX_DEPTH {
+        return None;
+    }
+    Document::parse(xml).ok()
+}
+
+
 /// English Metric Units per screen pixel at 96 dpi.
 const EMU: f64 = 9525.0;
 /// Pictures are kept inside the workbook, so each one and their sum are bounded.
@@ -69,7 +131,7 @@ fn resolve(part: &str, target: &str) -> String {
 fn relationships(zip: &mut Zip, part: &str) -> HashMap<String, (String, String)> {
     let (dir, name) = part.rsplit_once('/').unwrap_or(("", part));
     let Some(xml) = text(zip, &format!("{dir}/_rels/{name}.rels")) else { return HashMap::new() };
-    let Ok(doc) = Document::parse(&xml) else { return HashMap::new() };
+    let Some(doc) = parse_shallow(&xml) else { return HashMap::new() };
     doc.descendants()
         .filter(|n| n.tag_name().name() == "Relationship")
         .filter(|n| n.attribute("TargetMode") != Some("External"))
@@ -125,7 +187,7 @@ fn mime(path: &str, bytes: &[u8]) -> Option<&'static str> {
 fn sheets(zip: &mut Zip) -> Vec<(String, String)> {
     let rels = relationships(zip, "xl/workbook.xml");
     let Some(xml) = text(zip, "xl/workbook.xml") else { return Vec::new() };
-    let Ok(doc) = Document::parse(&xml) else { return Vec::new() };
+    let Some(doc) = parse_shallow(&xml) else { return Vec::new() };
     doc.descendants()
         .filter(|n| n.tag_name().name() == "sheet")
         .filter_map(|n| {
@@ -176,7 +238,7 @@ pub(crate) fn import(bytes: &[u8], book: &mut Doc) {
         if !xml.contains("dataValidation") && !xml.contains("autoFilter") {
             continue;
         }
-        let Ok(parsed) = Document::parse(&xml) else { continue };
+        let Some(parsed) = parse_shallow(&xml) else { continue };
         import_validations(&parsed, book, sheet, &mut found);
         import_filter(&parsed, book, sheet, &mut found);
     }
@@ -202,7 +264,7 @@ impl Found {
 fn import_drawing(zip: &mut Zip, drawing: &str, book: &mut Doc, sheet: u32, found: &mut Found) {
     let links = relationships(zip, drawing);
     let Some(xml) = text(zip, drawing) else { return };
-    let Ok(parsed) = Document::parse(&xml) else { return };
+    let Some(parsed) = parse_shallow(&xml) else { return };
     for anchor in parsed.root_element().children() {
         if !matches!(anchor.tag_name().name(), "oneCellAnchor" | "twoCellAnchor" | "absoluteAnchor") {
             continue;
@@ -306,7 +368,7 @@ fn persons(zip: &mut Zip) -> HashMap<String, String> {
     let parts: Vec<String> = relationships(zip, "xl/workbook.xml").into_values().filter(|(kind, _)| kind.ends_with("/person")).map(|(_, t)| t).collect();
     for part in parts {
         let Some(xml) = text(zip, &part) else { continue };
-        let Ok(parsed) = Document::parse(&xml) else { continue };
+        let Some(parsed) = parse_shallow(&xml) else { continue };
         for p in parsed.descendants().filter(|n| n.tag_name().name() == "person") {
             if let (Some(id), Some(name)) = (p.attribute("id"), p.attribute("displayName")) {
                 out.insert(id.to_string(), name.to_string());
@@ -318,7 +380,7 @@ fn persons(zip: &mut Zip) -> HashMap<String, String> {
 
 /// Threaded comments: a message without `parentId` starts a thread.
 fn import_threads(xml: &str, persons: &HashMap<String, String>, book: &mut Doc, sheet: SheetId, found: &mut Found, cells: &mut BTreeSet<(i32, i32)>) {
-    let Ok(parsed) = Document::parse(xml) else { return };
+    let Some(parsed) = parse_shallow(xml) else { return };
     // `(id, cell, messages, resolved)` in the order the threads start.
     let mut threads: Vec<(&str, (i32, i32), Vec<Value>, bool)> = Vec::new();
     for c in parsed.descendants().filter(|n| n.tag_name().name() == "threadedComment").take(MAX_OBJECTS) {
@@ -363,7 +425,7 @@ fn date_time(ms: i64) -> String {
 }
 
 fn import_comments(xml: &str, book: &mut Doc, sheet: SheetId, found: &mut Found, threaded: &BTreeSet<(i32, i32)>) {
-    let Ok(parsed) = Document::parse(xml) else { return };
+    let Some(parsed) = parse_shallow(xml) else { return };
     let authors: Vec<String> = parsed.descendants().filter(|n| n.tag_name().name() == "author").map(deep_text).collect();
     for comment in parsed.descendants().filter(|n| n.tag_name().name() == "comment") {
         let Some(at) = comment.attribute("ref").and_then(parse_rect) else { continue };
@@ -427,7 +489,7 @@ fn rich_strings(zip: &mut Zip) -> HashMap<usize, Vec<Run>> {
     if !xml.contains("rPr") {
         return HashMap::new();
     }
-    let Ok(parsed) = Document::parse(&xml) else { return HashMap::new() };
+    let Some(parsed) = parse_shallow(&xml) else { return HashMap::new() };
     parsed
         .root_element()
         .children()
@@ -454,7 +516,7 @@ fn import_rich(xml: &str, strings: &HashMap<usize, Vec<Run>>, book: &mut Doc, sh
     if strings.is_empty() && !(xml.contains("inlineStr") && xml.contains("rPr")) {
         return;
     }
-    let Ok(parsed) = Document::parse(xml) else { return };
+    let Some(parsed) = parse_shallow(xml) else { return };
     let Some(idx) = book.sheet_index(sheet) else { return };
     for cell in parsed.descendants().filter(|n| n.tag_name().name() == "c") {
         let inline;
@@ -517,7 +579,7 @@ fn write_rich(book: &Doc, sheet: SheetId, xml: &mut String, strings: &mut Rich) 
     if cells.is_empty() {
         return;
     }
-    let Ok(parsed) = Document::parse(xml) else { return };
+    let Some(parsed) = parse_shallow(xml) else { return };
     let mut edits = Vec::new();
     for node in parsed.descendants().filter(|n| n.tag_name().name() == "c") {
         let Some((name, (rect, runs))) = node.attribute("r").and_then(|r| Some((r, cells.get(r)?))) else { continue };
@@ -688,7 +750,7 @@ fn import_validations(parsed: &Document, book: &mut Doc, sheet: SheetId, found: 
 /// A table as an object, so that it moves with its cells. The library also
 /// reads tables, for formulas, but its copy does not follow edits.
 fn import_table(xml: &str, book: &mut Doc, sheet: SheetId, found: &mut Found) {
-    let Ok(parsed) = Document::parse(xml) else { return };
+    let Some(parsed) = parse_shallow(xml) else { return };
     let table = parsed.root_element();
     let Some(rect) = table.attribute("ref").and_then(parse_rect) else { return };
     let Some(name) = table.attribute("displayName").or_else(|| table.attribute("name")) else { return };
@@ -837,8 +899,7 @@ const ORDER: [&str; 12] = [
 /// Puts `element`, a `name`, where a worksheet may have it.
 fn insert(xml: &mut String, name: &str, element: &str) {
     let rank = |n: &str| ORDER.iter().position(|o| *o == n);
-    let at = Document::parse(xml)
-        .ok()
+    let at = parse_shallow(xml)
         .and_then(|doc| doc.root_element().children().find(|c| c.is_element() && rank(c.tag_name().name()) > rank(name)).map(|c| c.range().start))
         .or_else(|| xml.rfind("</worksheet>"));
     if let Some(at) = at {
@@ -1475,4 +1536,20 @@ pub(crate) fn export(book: &Doc, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         put(&mut out, name, data)?;
     }
     Ok(out.finish().map_err(fail)?.into_inner())
+}
+
+#[cfg(test)]
+mod nesting_tests {
+    use super::nesting;
+
+    #[test]
+    fn counts_start_tags_only() {
+        assert_eq!(nesting("<a><b/><c></c></a>"), 2);
+        assert_eq!(nesting("<?xml version=\"1.0\"?><a><b><c/></b></a>"), 2);
+        // A `>` in an attribute, a `<` in a comment or CDATA, and a DOCTYPE do not count.
+        assert_eq!(nesting("<a x=\"1>2\" y='<b>'><!-- <c><d> --><![CDATA[<e><f>]]></a>"), 1);
+        assert_eq!(nesting("<!DOCTYPE a><a/>"), 0);
+        assert_eq!(nesting(""), 0);
+        assert_eq!(nesting("<a><b>"), 2);
+    }
 }

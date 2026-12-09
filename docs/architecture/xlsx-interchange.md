@@ -5,6 +5,7 @@
 - Import: IronCalc reads cells, formulas, styles, tables and conditional formatting into the model; `crates/core/src/xlsx_objects.rs` then reads what the library does not and turns it into sheet objects.
   - Conditional formatting is read from the main list and from Excel's `x14` extension, where OnlyOffice and WPS write every rule (text, cell value, blanks, errors, duplicates, formulas, icon sets, data bars).
   - Formulas written before dynamic arrays get the automatic `@` in scalar positions, except inside an argument that Excel evaluated as an array (SUMPRODUCT, SUMX2MY2, SUMX2PY2, SUMXMY2, MMULT, MDETERM, MINVERSE, LOOKUP's vectors): `SUMPRODUCT(--ISNUMBER(SEARCH("S",C9:AF9)))` counts the cells, as in Excel.
+  - A cell or a row may leave out `r` (it is the one after the last); ISO Strict workbooks (`purl.oclc.org/ooxml` namespaces) are read; fonts and differential formats inside `mc:AlternateContent` (Hancom Office) are read from their `Fallback`; a cell style may have no name.
   - Every part of `styles.xml` is optional: a file without `<cellStyleXfs>`, `<cellStyles>` or the others opens with the defaults.
   - A font that does not say its size or name has the first font's; when no font names itself, the theme's body or heading typeface (its `scheme`), else Calibri.
   - Border lines keep their style, the finest (`hair`) included; `dashed`, `dashDot` and `dashDotDot` become thin lines.
@@ -60,6 +61,7 @@ A row whose wrapped or multi-line text needs more room than the file's height is
 
 - Charts the page cannot draw as Excel did: combo charts and charts with a second axis (several chart groups), radar, bubble, stock, surface, bar-of-pie and Excel 2016 charts (waterfall, funnel, sunburst...), chart sheets, series on another sheet or not side by side in one range, series of several areas, multi-level labels, labels or values typed into the chart, a scatter without x values. Series names typed into the chart are read as no names. "100% stacked" becomes stacked.
 - Macros.
+- Files protected by a password and Office 97-2003 files (`.doc`, `.xls`, the same OLE container): import refuses them and says so; they are not converted.
 - A resolved thread on a cell that also has an open one (export). Programs that know only notes show resolved threads as notes.
 - Input prompts without a rule, custom-formula and time validations, bounds that are not constants.
 - Filter conditions that are not value lists (custom, colour, top-N, date groups), sort state.
@@ -69,7 +71,7 @@ Anything not carried is dropped **silently**; there is no import or export repor
 
 ## Limits
 
-Import accepts at most 64 MB per request, 8 MB per image, 40 MB of images, and 5000 sheet objects (charts included) per workbook.
+Import accepts at most 64 MB per request, 8 MB per image, 40 MB of images, and 5000 sheet objects (charts included) per workbook. A part of the workbook (drawing, chart, comments, table) whose elements nest more than 128 deep is skipped, as if it were unreadable: the parser recurses once per level, and a file nesting thousands would abort the server.
 
 ## Verification status
 

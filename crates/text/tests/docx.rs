@@ -210,6 +210,33 @@ fn not_a_docx() {
     assert!(docx::import(&package(&[("a.txt", "x")], &[]), &mut store()).is_err());
 }
 
+/// A file that nests tables (or anything else) thousands deep must be refused,
+/// not run the server out of stack.
+#[test]
+fn deeply_nested_content_is_refused() {
+    let n = 5000;
+    let tables = format!("{}<w:p/>{}", "<w:tbl><w:tr><w:tc>".repeat(n), "</w:tc></w:tr></w:tbl><w:p/>".repeat(n));
+    let sdts = format!("{}<w:p/>{}", "<w:sdt><w:sdtContent>".repeat(n), "</w:sdtContent></w:sdt>".repeat(n));
+    for (name, body) in [("tables", tables), ("sdt", sdts)] {
+        let document = format!(r#"<?xml version="1.0" encoding="UTF-8"?><w:document {NS}><w:body>{body}</w:body></w:document>"#);
+        let bytes = package(&[("word/document.xml", &document)], &[]);
+        // Run on a thread as small as a server worker's, so a regression fails here and not only in production.
+        let result = std::thread::Builder::new().stack_size(2 * 1024 * 1024).spawn(move || docx::import(&bytes, &mut store()).map(|_| ())).unwrap().join().unwrap();
+        let err = result.expect_err(name);
+        assert!(err.contains("nested too deeply"), "{name}: {err}");
+    }
+}
+
+/// Real documents nest tables a few levels; they still import.
+#[test]
+fn ordinary_nesting_still_imports() {
+    let n = 12;
+    let body = format!("{}<w:p><w:r><w:t>x</w:t></w:r></w:p>{}", "<w:tbl><w:tr><w:tc>".repeat(n), "</w:tc></w:tr></w:tbl><w:p/>".repeat(n));
+    let document = format!(r#"<?xml version="1.0" encoding="UTF-8"?><w:document {NS}><w:body>{body}</w:body></w:document>"#);
+    let (blocks, _, _) = docx::import(&package(&[("word/document.xml", &document)], &[]), &mut store()).unwrap();
+    assert!(blocks.iter().any(|b| matches!(b, Block::Table { .. })));
+}
+
 /// Writes the sample out for checking with other tools:
 /// `PP_DOCX_OUT=/some/dir cargo test -p pp-office-text --features docx --test docx`.
 #[test]

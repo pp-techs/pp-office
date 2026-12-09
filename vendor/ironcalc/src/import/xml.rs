@@ -98,6 +98,17 @@ impl XmlNode {
             .map(|a| a.value.as_str())
     }
 
+    /// pp-office: the `r:id` attribute, in the namespace of a transitional file
+    /// (Excel's default) or of a strict one (ISO 29500 Strict, which Excel can
+    /// also write).
+    pub(crate) fn relationship_id(&self) -> Option<&str> {
+        const NAMESPACES: [&str; 2] = [
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+            "http://purl.oclc.org/ooxml/officeDocument/relationships",
+        ];
+        NAMESPACES.iter().find_map(|ns| self.attribute_ns(ns, "id"))
+    }
+
     pub(crate) fn has_attribute(&self, name: &str) -> bool {
         self.attribute(name).is_some()
     }

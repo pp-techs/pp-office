@@ -314,3 +314,119 @@ fn tables_round_trip_and_move_with_their_cells() {
         std::fs::write(path, xlsx::export(&back).unwrap()).unwrap();
     }
 }
+
+/// A part nested thousands deep must be skipped, not run a server thread out of
+/// stack (which aborts the whole process); the rest of the workbook still loads.
+#[test]
+fn a_deeply_nested_part_is_skipped() {
+    let (mut doc, sheet) = sales();
+    add(&mut doc, sheet, "chart", &[chart(1, "column", (1, 1, 4, 4), "Doanh số", true, true, false)]);
+    add(&mut doc, sheet, "image", &[json!({"anchor": {"r": 3, "c": 6}, "dx": 0.0, "dy": 0.0, "w": 20.0, "h": 10.0, "src": PIXEL})]);
+    let mut list = parts(&xlsx::export(&doc).unwrap());
+    let deep = format!("<?xml version=\"1.0\"?><a>{}{}</a>", "<b>".repeat(5000), "</b>".repeat(5000));
+    let names: Vec<String> = list.keys().filter(|k| k.starts_with("xl/drawings/drawing") || k.starts_with("xl/charts/chart") || k.starts_with("xl/comments") || k.starts_with("xl/tables/")).cloned().collect();
+    assert!(!names.is_empty());
+    for name in names {
+        list.insert(name, deep.clone());
+    }
+    let bytes = package(&list);
+    // On a thread as small as a server worker's.
+    let result = std::thread::Builder::new().stack_size(2 * 1024 * 1024).spawn(move || xlsx::import(&bytes, "deep").map(|d| d.sheet_ids().len())).unwrap().join().unwrap();
+    assert!(result.is_ok(), "{:?}", result.err());
+}
+
+/// A workbook as other writers make it. `edit` changes its parts before it is read.
+fn read_after(edit: impl FnOnce(&mut BTreeMap<String, String>)) -> Result<(Doc, u32), String> {
+    let (doc, _) = sales();
+    let mut list = parts(&xlsx::export(&doc).unwrap());
+    edit(&mut list);
+    let back = xlsx::import(&package(&list), "t")?;
+    let sheet = back.sheet_ids()[0];
+    Ok((back, sheet))
+}
+
+#[test]
+fn cells_and_rows_may_leave_out_their_position() {
+    // The spec makes `r` optional: a cell is the one after the last in its row, a row the one after the last.
+    let mut doc = Doc::new("t").unwrap();
+    let sheet = doc.sheet_ids()[0];
+    let cells = json!({"t": "input", "sheet": sheet, "cells": [[1, 1, "a"], [1, 2, "b"], [1, 3, "7"], [2, 1, "c"], [2, 2, "d"], [2, 3, "=C1*2"]]});
+    doc.apply(&[serde_json::from_value(cells).unwrap()]).unwrap();
+    let mut list = parts(&xlsx::export(&doc).unwrap());
+    let bare = regex_lite_strip_r(&list["xl/worksheets/sheet1.xml"]);
+    assert!(!bare.contains("<c r=\"") && !bare.contains("<row r=\""), "{bare}");
+    list.insert("xl/worksheets/sheet1.xml".into(), bare);
+    let back = xlsx::import(&package(&list), "t").unwrap();
+    assert_eq!(back.csv(back.sheet_ids()[0]), doc.csv(sheet));
+    assert_eq!(doc.csv(sheet), "a,b,7\nc,d,14\n");
+}
+
+/// Drops `r="…"` from `<row>` and `<c>` start tags.
+fn regex_lite_strip_r(xml: &str) -> String {
+    let mut out = String::new();
+    let mut rest = xml;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        let end = rest[i..].find('>').map_or(rest.len(), |e| i + e + 1);
+        let mut tag = rest[i..end].to_string();
+        if tag.starts_with("<row ") || tag.starts_with("<c ") {
+            if let Some(at) = tag.find(" r=\"") {
+                let close = at + 4 + tag[at + 4..].find('"').unwrap() + 1;
+                tag.replace_range(at..close, "");
+            }
+        }
+        out.push_str(&tag);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn a_strict_workbook_is_read() {
+    let (doc, sheet) = sales();
+    let want = doc.csv(sheet);
+    let (back, sheet) = read_after(|list| {
+        for part in ["xl/workbook.xml", "xl/worksheets/sheet1.xml"] {
+            let x = list[part].replace("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "http://purl.oclc.org/ooxml/officeDocument/relationships");
+            list.insert(part.into(), x);
+        }
+    })
+    .unwrap();
+    assert_eq!(back.csv(sheet), want);
+}
+
+#[test]
+fn a_sheet_without_its_relationship_is_an_error_not_a_panic() {
+    let err = read_after(|list| {
+        let rels = list["xl/_rels/workbook.xml.rels"].clone();
+        // Keep every relationship except the one that points at the sheet.
+        let kept: Vec<&str> = rels.split("<Relationship ").enumerate().filter(|(i, r)| *i == 0 || !r.contains("worksheets/sheet1.xml")).map(|(_, r)| r).collect();
+        list.insert("xl/_rels/workbook.xml.rels".into(), kept.join("<Relationship "));
+    });
+    let Err(err) = err else { panic!("a sheet that is stored nowhere was read") };
+    assert!(err.contains("not where it is stored"), "{err}");
+}
+
+#[test]
+fn styles_in_alternate_content_and_without_names_are_read() {
+    let (doc, sheet) = sales();
+    let want = doc.csv(sheet);
+    let (back, sheet) = read_after(|list| {
+        let mut x = list["xl/styles.xml"].clone();
+        // Hancom Office wraps a font in `mc:AlternateContent`, and a `cellStyle` may have no `name`.
+        let from = x.find("<font>").or_else(|| x.find("<font ")).unwrap();
+        let to = from + x[from..].find("</font>").unwrap() + "</font>".len();
+        let plain = x[from..to].to_string();
+        let wrapped = format!("<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"><mc:Choice Requires=\"hs\">{plain}</mc:Choice><mc:Fallback>{plain}</mc:Fallback></mc:AlternateContent>");
+        x.replace_range(from..to, &wrapped);
+        if let Some(i) = x.find("<cellStyle ") {
+            let j = i + x[i..].find(" name=\"").unwrap();
+            let k = j + 7 + x[j + 7..].find('"').unwrap() + 1;
+            x.replace_range(j..k, "");
+        }
+        list.insert("xl/styles.xml".into(), x);
+    })
+    .unwrap();
+    assert_eq!(back.csv(sheet), want);
+}

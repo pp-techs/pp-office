@@ -772,10 +772,7 @@ fn load_hyperlinks(
         let (row_start, column_start, row_end, column_end) =
             parse_range(cell_ref).map_err(XlsxError::Xml)?;
         let tooltip = node.attribute("tooltip").map(str::to_string);
-        let rel_id = node.attribute_ns(
-            "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
-            "id",
-        );
+        let rel_id = node.relationship_id();
         let link = match rel_id {
             Some(rel_id) => {
                 let target = match hyperlink_rels.get(rel_id) {
@@ -1005,6 +1002,12 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
     })
 }
 
+/// pp-office: a sheet the workbook lists but whose relationship is not in
+/// `workbook.xml.rels` (a damaged file) is an error, not a panic.
+fn missing_part(sheet: &str) -> XlsxError {
+    XlsxError::Xml(format!("The workbook lists the sheet \"{sheet}\" but not where it is stored"))
+}
+
 pub(super) fn load_sheets<R: Read + std::io::Seek>(
     archive: &mut zip::read::ZipArchive<R>,
     rels: &HashMap<String, Relationship>,
@@ -1017,7 +1020,7 @@ pub(super) fn load_sheets<R: Read + std::io::Seek>(
     // load comments, tables and hyperlink relationships
     let mut sheet_rels = HashMap::new();
     for sheet in &workbook.worksheets {
-        let rel = &rels[&sheet.id];
+        let rel = rels.get(&sheet.id).ok_or_else(|| missing_part(&sheet.name))?;
         if rel.rel_type.ends_with("worksheet") {
             let path = &rel.target;
             let path = if let Some(p) = path.strip_prefix('/') {
@@ -1042,7 +1045,7 @@ pub(super) fn load_sheets<R: Read + std::io::Seek>(
         let sheet_name = &sheet.name;
         let rel_id = &sheet.id;
         let state = &sheet.state;
-        let rel = &rels[rel_id];
+        let rel = rels.get(rel_id).ok_or_else(|| missing_part(sheet_name))?;
         if rel.rel_type.ends_with("worksheet") {
             let path = &rel.target;
             let path = if let Some(p) = path.strip_prefix('/') {

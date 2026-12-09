@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::io::BufRead;
 
 use ironcalc_base::expressions::parser::Parser;
+use ironcalc_base::expressions::utils::number_to_column;
 use ironcalc_base::types::{Cell, Row, SheetData};
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 
@@ -154,6 +155,11 @@ struct SheetDataReader<'a, 'p> {
     row_buffer: Vec<(i32, Cell)>,
     reference_buffer: String,
     value_buffer: String,
+
+    /// pp-office: a row or a cell may leave out `r` (the spec makes it
+    /// optional, and some writers do); it is then the one after the last.
+    last_row: i32,
+    next_column: i32,
 }
 
 /// The `t` attribute of a cell. The types there are need no string of their own.
@@ -320,6 +326,7 @@ impl SheetDataReader<'_, '_> {
                 });
             }
         }
+        self.next_column = 1;
         self.row = Some(RowXml {
             index,
             cells: std::mem::take(&mut self.row_buffer),
@@ -331,16 +338,12 @@ impl SheetDataReader<'_, '_> {
         let Some(mut row) = self.row.take() else {
             return Ok(());
         };
-        match row.index {
-            Some(index) => {
-                self.sheet_data.set_row(index, row.cells.drain(..));
-                self.row_buffer = row.cells;
-                Ok(())
-            }
-            None => Err(XlsxError::Xml(
-                "Row without a row index (r attribute)".to_string(),
-            )),
-        }
+        // A row with no `r` and no cells (nothing to take its place from) is the one after the last.
+        let index = row.index.unwrap_or(self.last_row + 1);
+        self.last_row = index;
+        self.sheet_data.set_row(index, row.cells.drain(..));
+        self.row_buffer = row.cells;
+        Ok(())
     }
 
     fn start_cell(&mut self, element: &BytesStart) -> Result<(), XlsxError> {
@@ -379,7 +382,15 @@ impl SheetDataReader<'_, '_> {
             }
         }
         if !has_reference {
-            return Err(XlsxError::Xml("Missing \"r\" XML attribute".to_string()));
+            let row = self
+                .row
+                .as_ref()
+                .and_then(|r| r.index)
+                .unwrap_or(self.last_row + 1);
+            let column = number_to_column(self.next_column)
+                .ok_or_else(|| XlsxError::Xml("Cell beyond the last column".to_string()))?;
+            cell.reference.push_str(&column);
+            cell.reference.push_str(&row.to_string());
         }
         self.cell = Some(cell);
         Ok(())
@@ -398,6 +409,7 @@ impl SheetDataReader<'_, '_> {
         if row.index.is_none() {
             row.index = Some(r_index);
         }
+        self.next_column = column_index + 1;
 
         // type, the default type being "n" for number
         // If the cell does not have a value is an empty cell
@@ -642,6 +654,8 @@ pub(super) fn read_sheet_data<R: BufRead>(
         cell: None,
         row_buffer: Vec::new(),
         reference_buffer: String::new(),
+        last_row: 0,
+        next_column: 1,
         value_buffer: String::new(),
     };
     loop {
