@@ -1175,7 +1175,7 @@ dependencies = [
 
 [[package]]
 name = "pp-office-core"
-version = "0.2.18"
+version = "0.2.19"
 dependencies = [
  "base64 0.23.1",
  "ironcalc",
@@ -1190,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "pp-office-server"
-version = "0.2.18"
+version = "0.2.19"
 dependencies = [
  "anyhow",
  "axum",
@@ -1213,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "pp-office-text"
-version = "0.2.18"
+version = "0.2.19"
 dependencies = [
  "base64 0.23.1",
  "pulldown-cmark",
@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "pp-office-thumb"
-version = "0.2.18"
+version = "0.2.19"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -1241,7 +1241,7 @@ dependencies = [
 
 [[package]]
 name = "pp-office-wasm"
-version = "0.2.18"
+version = "0.2.19"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
