@@ -36,10 +36,10 @@ const MAX_PICTURE_MEMORY: u64 = 160 << 20;
 const KEPT_SIDE: u32 = 512;
 
 /// A decoded picture: its own size, and its pixels shrunk.
-struct Picture {
+pub(crate) struct Picture {
     width: f32,
     height: f32,
-    pixels: DynamicImage,
+    pub(crate) pixels: DynamicImage,
 }
 
 /// How text looks before its own marks.
@@ -595,7 +595,7 @@ impl Page<'_> {
     }
 }
 
-fn decode(bytes: Vec<u8>) -> Option<Picture> {
+pub(crate) fn decode(bytes: Vec<u8>) -> Option<Picture> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_PICTURE_SIDE);

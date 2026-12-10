@@ -11,12 +11,12 @@ A host that lists documents (PP Hub) shows a small picture of each. PP Office ma
 | The editor captures the page and uploads it | documents made or changed only by imports, agents or MCP have no picture, or an old one, until somebody opens them; needs an upload route that trusts a browser's picture, and screen capture of a text document is fragile |
 | The host exports `.docx`/`.xlsx`, converts to PDF and rasterises | depends on an office converter, two conversions lose formatting, and the host still cannot tell when to do it again |
 
-At 256 pixels the shape of a page matters more than exact layout, so a small renderer is enough: no browser, no external program, a few milliseconds per document.
+At 640 pixels the shape of a page matters more than exact layout, so a small renderer is enough: no browser, no external program, a few milliseconds per document.
 
 ## What is drawn
 
-- **Text document**: the first page in its paper's proportions (A4 is 181×256): page colour, margins, header and footer, headings, paragraphs with their formatting, lists, tables, quotes, code, pictures, table of contents. Sizes follow the editor's stylesheet; line breaking is simpler than a browser's.
-- **Workbook**: the top left 512×384 pixels of the first visible sheet at half size (256×192), without row and column headers: widths, heights, merges, fills, borders, fonts, number formats, conditional formatting, checkboxes. Which sheet somebody has open is a matter for their browser and is not stored.
+- **Text document**: the first page in its paper's proportions (A4 is 453×640): page colour, margins, header and footer, headings, paragraphs with their formatting, lists, tables, quotes, code, pictures, table of contents. Sizes follow the editor's stylesheet; line breaking is simpler than a browser's.
+- **Workbook**: a 16:9 picture (640×360), the shape of a card in a file list, of the first visible sheet without row and column headers. It starts at the first row and column with text or a picture (looked for in the first 100 rows and 50 columns) and shows 440 to 1120 CSS pixels across, depending on how wide the first 20 rows of content are. Charts are not drawn. Drawn: pictures, widths, heights, merges, fills, borders, fonts, number formats, conditional formatting, checkboxes. Which sheet somebody has open is a matter for their browser and is not stored.
 
 Text uses the bundled Arimo, Tinos and Cousine (the widths of Arial, Times New Roman and Courier New), with the Vietnamese subsets; every other family is drawn with the one of its kind. The fonts are built into the server, so the machine needs none. `web/scripts/thumb-fonts.ts` writes them from the editor's `@fontsource` packages.
 

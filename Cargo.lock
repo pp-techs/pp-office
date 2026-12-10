@@ -1229,6 +1229,7 @@ dependencies = [
 name = "pp-office-thumb"
 version = "0.2.18"
 dependencies = [
+ "base64 0.23.1",
  "image",
  "pp-office-core",
  "pp-office-text",

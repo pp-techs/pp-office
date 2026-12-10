@@ -38,7 +38,7 @@ Access ([levels](../architecture/host-integration.md#access-levels)): `ops`, `ed
 
 | Answer | When |
 | ------ | ---- |
-| `200`, `image/png` | long edge 256 px: a text document's first page in its paper's proportions (A4: 181×256), a workbook's top left corner (256×192) |
+| `200`, `image/png` | long edge 640 px: a text document's first page in its paper's proportions (A4: 453×640), the start of a workbook's content (640×360) |
 | `304` | `If-None-Match` has the current `ETag` |
 | `404` | no such document, deleted, or it could not be drawn. There is no placeholder picture; show an icon |
 | `401`, `403` | as other routes |

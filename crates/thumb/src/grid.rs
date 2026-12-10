@@ -1,9 +1,10 @@
-//! The top left corner of a workbook's first visible sheet, drawn the way the
-//! editor's grid draws it (`web/src/grid/render.ts`), without row and column
-//! headers.
+//! Where the content of a workbook's first visible sheet begins, drawn the way
+//! the editor's grid draws it (`web/src/grid/render.ts`), without row and
+//! column headers.
 
 use std::collections::{HashMap, HashSet};
 
+use base64::Engine;
 use pp_office_core::view::{DEFAULT_COL_WIDTH, DEFAULT_FONT, DEFAULT_FONT_SIZE, DEFAULT_ROW_HEIGHT};
 use pp_office_core::{Doc, Rect};
 use serde_json::Value;
@@ -11,11 +12,22 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::canvas::{color, Canvas, Rgb, WHITE};
 use crate::fonts::{self, Family, Font};
+use crate::page;
 
-/// How much of the sheet is shown, in CSS pixels: about five columns and
-/// eighteen rows, at half size.
-const WIDTH: f32 = 512.0;
-const HEIGHT: f32 = 384.0;
+/// The shape of the picture: that of a card in a file list.
+const ASPECT: f32 = 16.0 / 9.0;
+/// How much of the sheet is shown across, in CSS pixels. As much as the content
+/// needs, but no less, so that a small table is not blown up, and no more, so
+/// that text can still be read.
+const MIN_WIDTH: f32 = 440.0;
+const MAX_WIDTH: f32 = 1120.0;
+/// Left clear before content that does not start at the sheet's edge.
+const MARGIN: f32 = 12.0;
+/// Where content is looked for.
+const SCAN_ROWS: i32 = 100;
+const SCAN_COLS: i32 = 50;
+/// Rows from the first one whose width decides how far out to zoom.
+const WIDTH_ROWS: i32 = 20;
 const GRID: Rgb = Rgb(0xe1, 0xe3, 0xe6);
 const TEXT: Rgb = Rgb(0x1f, 0x1f, 0x1f);
 const LINK: Rgb = Rgb(0x11, 0x55, 0xcc);
@@ -25,17 +37,21 @@ const LINE_HEIGHT: f32 = 1.2;
 const MAX_LINES: i32 = 2000;
 /// A cell holds up to 32 thousand characters; the view fits a few hundred.
 const MAX_TEXT: usize = 600;
+/// Pictures drawn over the cells, and how long the text of each may be.
+const MAX_PICTURES: usize = 12;
+const MAX_PICTURE_URL: usize = 14 << 20;
 
 /// Where the rows or the columns in view start, and how large each is.
 struct Axis {
-    /// `(start, size)` of lines 1, 2, …
+    /// `(start, size)` of lines 1, 2, … Those before the view start below zero.
     lines: Vec<(f32, f32)>,
 }
 
 impl Axis {
-    fn new(extent: f32, size: impl Fn(i32) -> f32) -> Axis {
+    /// The lines of a view that starts `offset` into the sheet.
+    fn new(offset: f32, extent: f32, size: impl Fn(i32) -> f32) -> Axis {
         let mut lines = Vec::new();
-        let mut at = 0.0;
+        let mut at = -offset;
         for n in 1..=MAX_LINES {
             if at >= extent {
                 break;
@@ -49,12 +65,18 @@ impl Axis {
     fn last(&self) -> i32 {
         self.lines.len() as i32
     }
-    /// Start and size of the lines `from..=to`; those past the view add nothing.
+    /// Start and size of the lines `from..=to`; those past the view add
+    /// nothing, and `None` when all of them are outside it.
     fn span(&self, from: i32, to: i32) -> Option<(f32, f32)> {
         let start = self.lines.get(usize::try_from(from - 1).ok()?)?.0;
         let end = self.lines[(to.min(self.last()) - 1).max(0) as usize];
-        Some((start, end.0 + end.1 - start))
+        (end.0 + end.1 > 0.0).then_some((start, end.0 + end.1 - start))
     }
+}
+
+/// How far into a line's axis line `n` starts.
+fn before(n: i32, size: impl Fn(i32) -> f32) -> f32 {
+    (1..n).map(|i| size(i).clamp(0.0, 4000.0)).sum()
 }
 
 struct Cell<'a> {
@@ -76,6 +98,42 @@ fn list(v: &Value) -> &[Value] {
 
 fn paint(v: &Value) -> Option<Rgb> {
     v.as_str().and_then(color)
+}
+
+/// A picture floating over the sheet: the cell its corner is in, how far into
+/// it, and its size.
+struct Floating<'a> {
+    r: i32,
+    c: i32,
+    dx: f32,
+    dy: f32,
+    w: f32,
+    h: f32,
+    src: &'a str,
+}
+
+fn floating(extras: &[Value]) -> Vec<Floating<'_>> {
+    let n = |v: &Value| v.as_f64().unwrap_or(0.0).clamp(0.0, 20_000.0) as f32;
+    extras
+        .iter()
+        .filter(|e| e["kind"] == "image")
+        .filter_map(|e| {
+            let v = &e["value"];
+            let (r, c) = (int(&v["anchor"]["r"]), int(&v["anchor"]["c"]));
+            let src = v["src"].as_str()?;
+            (r >= 1 && c >= 1).then_some(Floating { r, c, dx: n(&v["dx"]), dy: n(&v["dy"]), w: n(&v["w"]), h: n(&v["h"]), src })
+        })
+        .take(MAX_PICTURES)
+        .collect()
+}
+
+/// The bytes of a picture kept in the workbook itself, as a `data:` URL.
+fn data_url(src: &str) -> Option<Vec<u8>> {
+    let (kind, data) = src.strip_prefix("data:")?.split_once(',')?;
+    if !kind.ends_with(";base64") || data.len() > MAX_PICTURE_URL {
+        return None;
+    }
+    base64::engine::general_purpose::STANDARD.decode(data).ok()
 }
 
 fn font_of(st: &Value) -> (Font, f32) {
@@ -123,7 +181,6 @@ fn wrap(text: &str, font: Font, px: f32, width: f32, most: usize) -> Vec<String>
 }
 
 pub fn draw(doc: &Doc) -> Result<Canvas, String> {
-    let mut canvas = Canvas::new(WIDTH, HEIGHT)?;
     let sheets = doc.sheets_json();
     let sheets = list(&sheets["sheets"]);
     let sheet = sheets.iter().find(|s| s["hidden"] != true).or(sheets.first()).ok_or("the workbook has no sheet")?;
@@ -131,16 +188,39 @@ pub fn draw(doc: &Doc) -> Result<Canvas, String> {
     let layout = doc.layout_json(id);
 
     let col_runs = list(&layout["cols"]);
-    let cols = Axis::new(WIDTH, |c| match col_runs.iter().find(|r| int(&r[0]) <= c && c <= int(&r[1])) {
+    let col_size = |c: i32| match col_runs.iter().find(|r| int(&r[0]) <= c && c <= int(&r[1])) {
         Some(r) if r[3] == true => 0.0,
         Some(r) => r[2].as_f64().unwrap_or(DEFAULT_COL_WIDTH) as f32,
         None => DEFAULT_COL_WIDTH as f32,
-    });
+    };
     let row_sizes: HashMap<i32, f32> = list(&layout["rows"])
         .iter()
         .map(|r| (int(&r[0]), if r[2] == true { 0.0 } else { r[1].as_f64().unwrap_or(DEFAULT_ROW_HEIGHT) as f32 }))
         .collect();
-    let rows = Axis::new(HEIGHT, |r| row_sizes.get(&r).copied().unwrap_or(DEFAULT_ROW_HEIGHT as f32));
+    let row_size = |r: i32| row_sizes.get(&r).copied().unwrap_or(DEFAULT_ROW_HEIGHT as f32);
+
+    let extras = doc.extras_json(Some(id));
+    let pictures = floating(list(&extras));
+
+    // The view starts at the first row and column with something in them.
+    let scan = doc.viewport_json(id, &Rect { r1: 1, c1: 1, r2: SCAN_ROWS, c2: SCAN_COLS });
+    let written: Vec<(i32, i32)> = list(&scan["cells"]).iter().filter(|v| v[2].as_str().is_some_and(|t| !t.is_empty())).map(|v| (int(&v[0]), int(&v[1]))).collect();
+    let corners = || written.iter().copied().chain(pictures.iter().map(|p| (p.r, p.c)).filter(|p| p.0 <= SCAN_ROWS && p.1 <= SCAN_COLS));
+    let first_row = corners().map(|w| w.0).min().unwrap_or(1).max(1);
+    let first_col = corners().map(|w| w.1).min().unwrap_or(1).max(1);
+    // A merged cell is as wide as all it covers.
+    let merged_to: HashMap<(i32, i32), i32> = list(&layout["merges"]).iter().map(|m| ((int(&m[0]), int(&m[1])), int(&m[3]).min(SCAN_COLS))).collect();
+    let end_col = written.iter().filter(|w| w.0 < first_row + WIDTH_ROWS).map(|w| merged_to.get(w).copied().unwrap_or(w.1)).max().unwrap_or(first_col);
+    let left = (before(first_col, col_size) - MARGIN).max(0.0);
+    let top = (before(first_row, row_size) - MARGIN).max(0.0);
+    let pictures_end = pictures.iter().filter(|p| p.r < first_row + WIDTH_ROWS && p.c <= SCAN_COLS).map(|p| before(p.c, col_size) + p.dx + p.w).fold(0.0, f32::max);
+    let content = before(end_col + 1, col_size).max(pictures_end) - left + MARGIN;
+    let width = content.clamp(MIN_WIDTH, MAX_WIDTH);
+    let height = width / ASPECT;
+
+    let mut canvas = Canvas::new(width, height)?;
+    let cols = Axis::new(left, width, col_size);
+    let rows = Axis::new(top, height, row_size);
     let (last_row, last_col) = (rows.last(), cols.last());
 
     let view = doc.viewport_json(id, &Rect { r1: 1, c1: 1, r2: last_row, c2: last_col });
@@ -179,21 +259,21 @@ pub fn draw(doc: &Doc) -> Result<Canvas, String> {
     // Fills of whole columns and rows.
     for run in list(&view["colStyles"]) {
         if let (Some(bg), Some((x, w))) = (paint(&style(&run[2])["bg"]), cols.span(int(&run[0]).max(1), int(&run[1]))) {
-            canvas.rect(x, 0.0, w, HEIGHT, bg);
+            canvas.rect(x, 0.0, w, height, bg);
         }
     }
     for run in list(&view["rowStyles"]) {
         if let (Some(bg), Some((y, h))) = (paint(&style(&run[1])["bg"]), rows.span(int(&run[0]), int(&run[0]))) {
-            canvas.rect(0.0, y, WIDTH, h, bg);
+            canvas.rect(0.0, y, width, h, bg);
         }
     }
     let gridlines = layout["gridlines"] != false;
     if gridlines {
-        for (x, w) in cols.lines.iter().filter(|l| l.1 > 0.0) {
-            canvas.rule((x + w, 0.0), (x + w, HEIGHT), 1.0, GRID);
+        for (x, w) in cols.lines.iter().filter(|l| l.1 > 0.0 && l.0 + l.1 > 0.0) {
+            canvas.rule((x + w, 0.0), (x + w, height), 1.0, GRID);
         }
-        for (y, h) in rows.lines.iter().filter(|l| l.1 > 0.0) {
-            canvas.rule((0.0, y + h), (WIDTH, y + h), 1.0, GRID);
+        for (y, h) in rows.lines.iter().filter(|l| l.1 > 0.0 && l.0 + l.1 > 0.0) {
+            canvas.rule((0.0, y + h), (width, y + h), 1.0, GRID);
         }
     }
     for m in &merges {
@@ -207,7 +287,7 @@ pub fn draw(doc: &Doc) -> Result<Canvas, String> {
         }
     }
 
-    let checkboxes: Vec<[i32; 4]> = list(&doc.extras_json(Some(id)))
+    let checkboxes: Vec<[i32; 4]> = list(&extras)
         .iter()
         .filter(|e| e["kind"] == "validation" && e["value"]["type"] == "checkbox")
         .map(|e| {
@@ -367,6 +447,17 @@ pub fn draw(doc: &Doc) -> Result<Canvas, String> {
                 _ => 1.0,
             };
             canvas.rule(from, to, weight, paint(&spec[1]).unwrap_or(Rgb(0, 0, 0)));
+        }
+    }
+
+    // Pictures float over everything.
+    for p in &pictures {
+        let (Some(col), Some(row)) = (cols.lines.get((p.c - 1) as usize), rows.lines.get((p.r - 1) as usize)) else { continue };
+        if p.w < 1.0 || p.h < 1.0 {
+            continue;
+        }
+        if let Some(picture) = data_url(p.src).and_then(page::decode) {
+            canvas.image(&picture.pixels, col.0 + p.dx, row.0 + p.dy, p.w, p.h);
         }
     }
     Ok(canvas)

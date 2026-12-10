@@ -80,7 +80,7 @@ Tests: `sync.rs`, `convert.rs`, `docx.rs`, `schema.rs` (against `fixtures/schema
 | File | Responsibility |
 | ---- | -------------- |
 | `src/lib.rs` | `text_document` and `workbook` to PNG; `VERSION`, raised when the same document would look different |
-| `src/page.rs`, `src/grid.rs` | the first page of a text document; the top left of a sheet |
+| `src/page.rs`, `src/grid.rs` | the first page of a text document; the start of a sheet's content |
 | `src/canvas.rs`, `src/fonts.rs` | drawing with `tiny-skia`; the bundled fonts in `fonts/` |
 
 Tests: `tests/render.rs`; `THUMB_OUT=<dir>` also writes the pictures there.
