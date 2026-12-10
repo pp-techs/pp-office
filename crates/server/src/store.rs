@@ -64,6 +64,14 @@ pub struct LogEntry {
     pub bin: Option<Vec<u8>>,
 }
 
+/// The picture of a document as it was at `rev`, drawn by version `renderer`.
+#[derive(Clone, Debug)]
+pub struct Thumbnail {
+    pub rev: u64,
+    pub renderer: u32,
+    pub png: Vec<u8>,
+}
+
 const META_COLS: &str = "id, kind, name, rev, created_at, updated_at";
 
 fn meta_row(r: &rusqlite::Row) -> rusqlite::Result<DocMeta> {
@@ -172,6 +180,12 @@ impl Store {
                 bytes BLOB NOT NULL,
                 PRIMARY KEY (doc_id, hash)
             ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS thumbnails (
+                doc_id TEXT PRIMARY KEY,
+                rev INTEGER NOT NULL,
+                renderer INTEGER NOT NULL,
+                png BLOB NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS revoked (
                 user TEXT NOT NULL,
                 doc TEXT NOT NULL,
@@ -238,9 +252,41 @@ impl Store {
         })
     }
 
+    /// Hides a document. Its content stays; its thumbnail, which can be drawn
+    /// again from that, does not.
     pub fn delete(&self, id: &str) -> Res<bool> {
         let now = now_ms();
-        self.with(|c| c.execute("UPDATE docs SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL", params![id, now])).map(|n| n > 0)
+        self.with(|c| {
+            let t = c.transaction()?;
+            let n = t.execute("UPDATE docs SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL", params![id, now])?;
+            t.execute("DELETE FROM thumbnails WHERE doc_id = ?1", params![id])?;
+            t.commit()?;
+            Ok(n > 0)
+        })
+    }
+
+    pub fn thumbnail(&self, id: &str) -> Res<Option<Thumbnail>> {
+        self.with(|c| {
+            c.query_row("SELECT rev, renderer, png FROM thumbnails WHERE doc_id = ?1", params![id], |r| {
+                Ok(Thumbnail { rev: r.get::<_, i64>(0)? as u64, renderer: r.get(1)?, png: r.get(2)? })
+            })
+            .optional()
+        })
+    }
+
+    /// Keeps a thumbnail, unless one of a later revision is already there or
+    /// the document was deleted while it was being drawn.
+    pub fn put_thumbnail(&self, id: &str, t: &Thumbnail) -> Res<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO thumbnails (doc_id, rev, renderer, png)
+                 SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM docs WHERE id = ?1 AND deleted_at IS NULL)
+                 ON CONFLICT (doc_id) DO UPDATE SET rev = excluded.rev, renderer = excluded.renderer, png = excluded.png
+                 WHERE excluded.rev >= thumbnails.rev",
+                params![id, t.rev as i64, t.renderer, t.png],
+            )
+        })
+        .map(|_| ())
     }
 
     pub fn rename(&self, id: &str, name: &str) -> Res<()> {

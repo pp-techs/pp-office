@@ -3,6 +3,7 @@
 ```
 crates/core     workbook model, operations, sync — native and wasm32
 crates/text     text document (Yrs), server-side ordering — native only
+crates/thumb    thumbnails: draws a document as a small PNG — native only
 crates/server   HTTP + WebSocket + MCP server, SQLite
 crates/wasm     browser binding of core
 web             Vite + React + TypeScript client
@@ -34,7 +35,8 @@ Tests (`crates/core/tests`): `converge.rs` random concurrent replicas, `trace.rs
 | `api.rs` | HTTP: translates requests into `documents` operations; exports and history |
 | `ws.rs` | live editing socket |
 | `rooms.rs` | one thread per open document; `Content` is a workbook `Room` or a `TextRoom`; `edit_ops`/`edit_update` are the only ways to change one and check access |
-| `store.rs` | SQLite: `docs` (with `kind`), `ops` (`tx` JSON or `bin` bytes), `snapshots`, `assets` |
+| `store.rs` | SQLite: `docs` (with `kind`), `ops` (`tx` JSON or `bin` bytes), `snapshots`, `assets`, `thumbnails` |
+| `thumbnails.rs` | when a thumbnail is drawn again, and what is sent meanwhile |
 | `auth.rs` | JWT, API key, open mode |
 | `mcp.rs` | MCP tool schemas, translated into the same `documents` operations |
 | `comments.rs` | what a comment-only author may change in a workbook |
@@ -72,6 +74,16 @@ Largest files, first candidates to split: `grid/grid-view.ts` (~1800 lines), `co
 | `docx.rs` | `.docx` import/export with a report (feature `docx`, native only) |
 
 Tests: `sync.rs`, `convert.rs`, `docx.rs`, `schema.rs` (against `fixtures/schema.json` and `report.json`); `tests/fixtures/yjs.json` comes from `web/scripts/text-fixture.ts`.
+
+## `crates/thumb`
+
+| File | Responsibility |
+| ---- | -------------- |
+| `src/lib.rs` | `text_document` and `workbook` to PNG; `VERSION`, raised when the same document would look different |
+| `src/page.rs`, `src/grid.rs` | the first page of a text document; the top left of a sheet |
+| `src/canvas.rs`, `src/fonts.rs` | drawing with `tiny-skia`; the bundled fonts in `fonts/` |
+
+Tests: `tests/render.rs`; `THUMB_OUT=<dir>` also writes the pictures there.
 
 ## Text editor in `web/src`
 

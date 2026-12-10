@@ -1,0 +1,15 @@
+[package]
+name = "pp-office-thumb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pp-office-core = { path = "../core" }
+pp-office-text = { path = "../text" }
+serde_json.workspace = true
+# Drawing, reading the bundled fonts, and decoding a document's pictures. All Rust.
+tiny-skia = "0.12.0"
+ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+unicode-normalization = "0.1"

@@ -8,6 +8,7 @@ mod mcp;
 mod origin;
 mod rooms;
 mod store;
+mod thumbnails;
 mod ws;
 
 use std::net::SocketAddr;
@@ -62,7 +63,7 @@ async fn main() -> anyhow::Result<()> {
     let store = store::Store::open(&data.join("pp-office.db"), env("PP_OFFICE_FULLFSYNC").is_some()).map_err(anyhow::Error::msg)?;
     let rooms = rooms::Rooms::new(store);
     let auth_open = auth.is_open();
-    let app = api::App { rooms: rooms.clone(), auth };
+    let app = api::App { rooms: rooms.clone(), auth, thumbnails: Default::default() };
 
     let api = Router::new()
         .route("/health", get(api::health))
@@ -76,6 +77,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/docs/{id}/assets/{hash}", get(api::get_asset))
         .route("/docs/{id}/content", get(api::content))
         .route("/docs/{id}/edit", post(api::edit_text))
+        .route("/docs/{id}/thumbnail.png", get(api::thumbnail))
         .route("/docs/{id}/export.md", get(api::export_md))
         .route("/docs/{id}/export.html", get(api::export_html))
         .route("/docs/{id}/export.docx", get(api::export_docx))

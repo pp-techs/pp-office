@@ -9,6 +9,7 @@ PP Office is meant to run alone or inside a host application (the first one plan
 - A token without `admin` sees no menus for new, import, copy or the document list. `GET /api/me` says what the caller may do.
 - `POST /api/docs/{id}/copy` `{name?}` (admin): a new document with the same content and images, without history.
 - A static API key for server-side callers, with `X-User` naming the author.
+- Thumbnails for a file list: `GET /api/docs/{id}/thumbnail.png`, which the host fetches with the key after checking that its user may see the file ([contract](../codebase/http-and-agent-api.md#thumbnails)).
 - Credentials arrive as `Authorization: Bearer` or `?token=`.
 - Embedding: frame `/d/{id}?embed=<host origin>`. The editor posts `{type: "pp-office:ready"}`; the host answers `{type: "pp-office:token", token}` and posts a newer one before the old expires. The token stays out of the frame's address, but the editor's own API and socket requests still carry `?token=`.
 - A socket closes when its token expires and reopens with the newest one. To take access away, stop issuing tokens: it ends within one token lifetime, so keep it short (minutes). There is no immediate revocation.

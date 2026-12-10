@@ -27,6 +27,8 @@ cd web && bun run test                               # web unit tests (web/unit)
 cd web && bun scripts/schema.ts --write              # after changing the editor's schema
 cd web && bun scripts/text-fixture.ts                # regenerate the Yjs fixture after a yjs upgrade
 cargo test -p pp-office-text --features docx         # .docx tests (included in --workspace via the server)
+THUMB_OUT=/tmp/thumbs cargo test -p pp-office-thumb --release   # also write the sample thumbnails, to look at
+cd web && bun scripts/thumb-fonts.ts                 # rewrite the thumbnail fonts after a @fontsource upgrade
 ```
 
 Browser tests (Playwright) run against the release server and `web/dist`, on port 8797 with a temporary data directory:

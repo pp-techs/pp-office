@@ -60,6 +60,14 @@ Imported sheets look larger than in Google Sheets (seen 2026-12-04: columns abou
 - Character styles' fonts in `.docx` and exact line spacing ("at least"/"exactly") are not read; font sizes are whole points. Indents inside lists come from the list level.
 - No suggesting mode yet. The table of contents lists top-level headings only (none inside tables or quotes) and links them all; its `.docx` export lists levels 1–3. Find looks within a paragraph (not across paragraphs or inside images' text).
 
+## Thumbnails
+
+- Layout is approximate: line and page breaks can differ from the editor's.
+- Only Latin and Vietnamese letters are drawn; other scripts and emoji show as boxes. Other fonts are drawn as Arial, Times New Roman or Courier New.
+- A workbook's charts, floating images and rich text within a cell are not drawn; a sheet that holds only charts looks empty.
+- Drawing a closed workbook loads it whole; a very large one takes as long as opening it.
+- A document that cannot be drawn is tried again on every request.
+
 ## Not verified
 
 - Real Vietnamese IME input (only simulated), in Sheets and in Docs while another person edits the same paragraph.

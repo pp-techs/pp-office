@@ -28,6 +28,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 COPY --from=rust /src/target/release/pp-office-server /usr/local/bin/
 COPY --from=web /src/web/dist /srv/web
 COPY LICENSE vendor/README.md /usr/share/doc/pp-office/
+# The fonts built into the server, for thumbnails.
+COPY crates/thumb/fonts/LICENSE.txt /usr/share/doc/pp-office/thumbnail-fonts.txt
 COPY deploy/backup.sh /usr/local/bin/pp-office-backup
 ENV PP_OFFICE_ADDR=0.0.0.0:8787 PP_OFFICE_DATA=/data PP_OFFICE_WEB_DIR=/srv/web
 USER pp

@@ -17,11 +17,13 @@ use crate::auth::{Access, AuthConfig, Identity};
 use crate::documents::{self, Failure};
 use crate::rooms::{Content, Refusal, Rooms};
 use crate::store::{Kind, Store};
+use crate::thumbnails::{self, Thumbnails};
 
 #[derive(Clone)]
 pub struct App {
     pub rooms: Arc<Rooms>,
     pub auth: AuthConfig,
+    pub thumbnails: Thumbnails,
 }
 
 pub struct ApiError(pub StatusCode, pub String);
@@ -455,6 +457,39 @@ pub async fn get_asset(State(app): State<App>, headers: HeaderMap, Path((id, has
         bytes,
     )
         .into_response())
+}
+
+// ---- thumbnails ----
+
+/// Whether the caller's copy, named in `If-None-Match`, is this one.
+fn has_it(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .any(|v| v == "*" || v.strip_prefix("W/").unwrap_or(v) == etag)
+}
+
+/// The picture a host shows for a document: PNG, long edge 256 pixels. Anyone
+/// who may read the document may have it. 404 when there is none to give.
+pub async fn thumbnail(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Q) -> ApiResult<Response> {
+    app.on(&headers, &q, &id, Access::Read)?;
+    let picture = thumbnails::get(&app, &id).await?.ok_or(ApiError(StatusCode::NOT_FOUND, "no thumbnail".into()))?;
+    let etag = format!("\"{}-{}\"", picture.rev, picture.renderer);
+    // The address stays the same when the document changes, so a cache asks
+    // every time and is mostly told nothing is new.
+    let cached = has_it(&headers, &etag);
+    let common = [
+        (header::ETAG, etag),
+        (header::CACHE_CONTROL, "private, no-cache".to_string()),
+        (header::HeaderName::from_static("x-rev"), picture.rev.to_string()),
+    ];
+    if cached {
+        return Ok((StatusCode::NOT_MODIFIED, common).into_response());
+    }
+    Ok((common, [(header::CONTENT_TYPE, "image/png"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], picture.png).into_response())
 }
 
 // ---- reading ----

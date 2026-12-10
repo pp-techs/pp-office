@@ -335,7 +335,7 @@ mod tests {
 
     fn app() -> App {
         let dir = std::env::temp_dir().join(format!("pp-office-docs-{}", uuid::Uuid::new_v4().simple()));
-        App { rooms: Rooms::new(Store::open(&dir.join("t.db"), false).unwrap()), auth: Default::default() }
+        App { rooms: Rooms::new(Store::open(&dir.join("t.db"), false).unwrap()), auth: Default::default(), thumbnails: Default::default() }
     }
 
     fn who(access: Access, admin: bool) -> Identity {

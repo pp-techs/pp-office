@@ -12,6 +12,7 @@ futures-util = "0.3.34"
 hmac = "0.13.0"
 pp-office-core = { path = "../core", features = ["xlsx"] }
 pp-office-text = { path = "../text", features = ["docx"] }
+pp-office-thumb = { path = "../thumb" }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true

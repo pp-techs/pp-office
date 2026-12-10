@@ -17,6 +17,7 @@ System design, component interactions, data flows, deployment, and external inte
 | [text-documents.md](architecture/text-documents.md) | Docs: Yjs documents, ordering and storage, editor, comments, agent edits, Markdown/HTML/`.docx` |
 | [xlsx-interchange.md](architecture/xlsx-interchange.md) | What `.xlsx` import/export carries and how |
 | [host-integration.md](architecture/host-integration.md) | Auth today, and the proposed contract with a host app such as a drive |
+| [thumbnails.md](architecture/thumbnails.md) | Pictures of documents for a host's file list: drawn on the server, when, and what they show |
 
 ## Codebase
 

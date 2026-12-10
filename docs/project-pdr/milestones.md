@@ -36,6 +36,7 @@ Dates and order of planned milestones are not committed. "Done" means implemente
 - [x] Read, comment and write enforced from the token (2026-12-03)
 - [x] Comment threads through `.docx` and `.xlsx` threaded comments (2026-12-03); not opened in Word or Excel
 - [x] Session revocation (`POST /api/revoke`, 2026-12-04); PP Hub does not call it yet
+- [x] Thumbnails drawn on the server, `GET /api/docs/{id}/thumbnail.png` (2026-12-10); PP Hub does not show them yet
 - [ ] Webhooks, embedding, management API
 - [ ] Protected ranges and sheets
 - [ ] `@` mentions

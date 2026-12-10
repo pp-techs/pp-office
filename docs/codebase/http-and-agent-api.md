@@ -8,6 +8,7 @@ Routes are defined in `crates/server/src/main.rs`. All paths below are under `/a
 | `GET /docs`, `POST /docs` | list (each with `kind`), create (`{"name","kind"?,"markdown"?}`; `kind` is `sheet`, the default, or `text`) |
 | `POST /docs/import?name=` | body is `.xlsx` or `.docx` bytes (by name, or a zip holding `word/document.xml`); a text document's answer has `report` |
 | `GET /docs/{id}`, `PATCH /docs/{id}`, `DELETE /docs/{id}` | metadata, rename (`{"name"}`), soft delete |
+| `GET /docs/{id}/thumbnail.png` | picture of either kind for a file list; see [Thumbnails](#thumbnails) |
 | `GET /docs/{id}/snapshot` | binary state for a replica (`x-kind` header; for text, one Yjs v1 update) |
 | `GET /docs/{id}/ws` | live editing |
 | `GET /docs/{id}/range?ref=Sheet1!A1:C10` | values and formulas; `format=` adds displayed text |
@@ -30,6 +31,23 @@ Formulas and parsed input are always English (`=SUM(A1,B1)`, `3.5`). Displayed t
 Access ([levels](../architecture/host-integration.md#access-levels)): `ops`, `edit`, `apply_ops` and `edit_document` also accept `comment` callers for comment-only changes, otherwise `422`. `snapshot` answers `x-access`.
 
 `409` means the `base` revision is too old; `422` an invalid operation or text edit (the message names the failing edit).
+
+## Thumbnails
+
+`GET /api/docs/{id}/thumbnail.png`, since 0.2.18. Credentials as for any read (the API key, or a token that may read the document, also with `download: false`). How it is made: [thumbnails.md](../architecture/thumbnails.md).
+
+| Answer | When |
+| ------ | ---- |
+| `200`, `image/png` | long edge 256 px: a text document's first page in its paper's proportions (A4: 181×256), a workbook's top left corner (256×192) |
+| `304` | `If-None-Match` has the current `ETag` |
+| `404` | no such document, deleted, or it could not be drawn. There is no placeholder picture; show an icon |
+| `401`, `403` | as other routes |
+
+`200` and `304` carry `ETag`, `x-rev` (the revision pictured) and `Cache-Control: private, no-cache`.
+
+**Knowing that it changed**: keep the picture with its `ETag` and ask again with `If-None-Match`; an unchanged document answers `304` without being loaded. The address has no version in it, so do not cache it as immutable. The `ETag` is an opaque value; it changes with the revision pictured and with a new renderer.
+
+It is drawn on request, so it exists for documents nobody has opened (new, imported, copied, written by agents). After a change the request draws the new one; if that takes more than 2 seconds it answers with the previous picture and finishes in the background, so a document that had a thumbnail never answers `404` in between.
 
 ## WebSocket frames
 

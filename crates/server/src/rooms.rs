@@ -682,6 +682,20 @@ impl Rooms {
         rx.await.map_err(|_| "room closed".to_string())?
     }
 
+    /// Like [`Rooms::with`], but only for a document that is already open:
+    /// `None` otherwise, and nothing is loaded.
+    pub async fn with_open<T: Send + 'static>(&self, id: &str, f: impl FnOnce(&mut RoomState) -> T + Send + 'static) -> Option<T> {
+        let room = self.open.lock().ok()?.get(id).cloned()?;
+        let (tx, rx) = oneshot::channel();
+        let job: Job = Box::new(move |state| {
+            if let Ok(state) = state {
+                let _ = tx.send(f(state));
+            }
+        });
+        room.send(Msg::Job(job)).ok()?;
+        rx.await.ok()
+    }
+
     /// Saves and closes every open room: the server is stopping.
     pub fn close_all(&self) {
         {

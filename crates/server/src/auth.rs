@@ -172,10 +172,10 @@ impl AuthConfig {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn sign(secret: &str, claims: serde_json::Value) -> String {
+    pub(crate) fn sign(secret: &str, claims: serde_json::Value) -> String {
         let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
         let h = b64.encode(br#"{"alg":"HS256","typ":"JWT"}"#);
         let p = b64.encode(claims.to_string());
