@@ -122,6 +122,12 @@ export class TextSession {
     return this.line.peers;
   }
 
+  /** Where that person's cursor is, as their editor last said; null if it has not. */
+  cursorOf(peer: string): unknown {
+    const client = this.peerClient.get(peer);
+    return (client == null ? null : this.awareness.getStates().get(client)?.cursor?.head) ?? null;
+  }
+
   static async open(id: string): Promise<TextSession> {
     const s = new TextSession(id, false);
     await s.load(`/docs/${id}/snapshot`);

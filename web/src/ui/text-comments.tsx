@@ -1,14 +1,11 @@
 import { Button } from "@/components/ui/button";
-import { locale, t } from "../i18n";
+import { t } from "../i18n";
 import type { Editor } from "@tiptap/react";
-import { Check, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useReducer, useState } from "react";
-import { reportMentions } from "../embed";
 import { commentsOf, readThreads, removeThread, reply, setResolved, type Thread } from "../text/comments";
 import type { TextSession } from "../text-sync";
-import { initials } from "./editor";
+import { ThreadCard } from "./comment-thread";
 import { Panel } from "./kit";
-import { MentionField } from "./mention-field";
 
 /** Where each thread's text starts, so threads list in reading order. */
 function positions(editor: Editor): Map<string, number> {
@@ -70,6 +67,22 @@ export function CommentsPanel({
     }
   };
 
+  const card = (thread: Thread) => (
+    <ThreadCard
+      key={thread.id}
+      quote={!pos.has(thread.id) ? <em>{t("Đoạn văn đã bị xoá")}</em> : thread.quote.length > 120 ? thread.quote.slice(0, 120) + "…" : thread.quote}
+      messages={thread.messages}
+      resolved={thread.resolved}
+      active={thread.id === active}
+      canComment={session.canComment}
+      canDelete={session.canWrite}
+      onFocus={() => goTo(thread)}
+      onReply={(text) => reply(session.doc, thread.id, me, text)}
+      onResolve={(resolved) => setResolved(session.doc, thread.id, resolved)}
+      onDelete={() => (editor.commands.unsetComment(thread.id), removeThread(session.doc, thread.id))}
+    />
+  );
+
   return (
     <Panel title={t("Nhận xét")} onClose={onClose}>
       {session.canComment && (
@@ -78,65 +91,13 @@ export function CommentsPanel({
         </Button>
       )}
       {open.length === 0 && <p className="muted">{t("Chưa có nhận xét nào đang mở. Chọn văn bản rồi bấm Ctrl+Alt+M để nhận xét.")}</p>}
-      {open.map((t) => (
-        <ThreadCard key={t.id} thread={t} session={session} me={me} active={t.id === active} orphan={!pos.has(t.id)} onFocus={() => goTo(t)} onDelete={() => (editor.commands.unsetComment(t.id), removeThread(session.doc, t.id))} />
-      ))}
+      {open.map(card)}
       {done.length > 0 && (
         <button type="button" className="linklike" onClick={() => setShowResolved(!showResolved)}>
-          {showResolved ? "Ẩn" : t("Hiện")} {done.length}{" "}{t("nhận xét đã giải quyết")}
+          {showResolved ? t("Ẩn") : t("Hiện")} {done.length}{" "}{t("nhận xét đã giải quyết")}
         </button>
       )}
-      {showResolved &&
-        done.map((t) => (
-          <ThreadCard key={t.id} thread={t} session={session} me={me} active={t.id === active} orphan={!pos.has(t.id)} onFocus={() => goTo(t)} onDelete={() => (editor.commands.unsetComment(t.id), removeThread(session.doc, t.id))} />
-        ))}
+      {showResolved && done.map(card)}
     </Panel>
-  );
-}
-
-function ThreadCard({ thread, session, me, active, orphan, onFocus, onDelete }: { thread: Thread; session: TextSession; me: string; active: boolean; orphan: boolean; onFocus: () => void; onDelete: () => void }) {
-  const [text, setText] = useState("");
-  const when = (ts: number) => new Date(ts).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
-  const send = () => {
-    if (!text.trim()) return;
-    reply(session.doc, thread.id, me, text.trim());
-    reportMentions(text.trim());
-    setText("");
-  };
-  return (
-    <div className={`thread${active ? " active" : ""}${thread.resolved ? " resolved" : ""}`} onClick={onFocus}>
-      <blockquote className="comment-quote">{orphan ? <em>{t("Đoạn văn đã bị xoá")}</em> : thread.quote.length > 120 ? thread.quote.slice(0, 120) + "…" : thread.quote}</blockquote>
-      {thread.messages.map((m) => (
-        <div key={m.id} className="thread-msg">
-          <div className="thread-who">
-            <span className="avatar small">{initials(m.author)}</span>
-            <strong>{m.author}</strong>
-            <span className="muted small">{when(m.ts)}</span>
-          </div>
-          <p>{m.text}</p>
-        </div>
-      ))}
-      {session.canComment && (
-        <div className="thread-actions" onClick={(e) => e.stopPropagation()}>
-          {!thread.resolved && (
-            <MentionField
-              value={text}
-              placeholder={t("Trả lời…")}
-              aria-label={t("Trả lời")}
-              onValue={setText}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) send();
-              }}
-            />
-          )}
-          <Button variant="ghost" size="icon" className="icon-btn" title={thread.resolved ? t("Mở lại") : t("Đánh dấu đã giải quyết")} aria-label={thread.resolved ? t("Mở lại") : t("Đánh dấu đã giải quyết")} onClick={() => setResolved(session.doc, thread.id, !thread.resolved)}>
-            {thread.resolved ? <RotateCcw size={15} /> : <Check size={15} />}
-          </Button>
-          {session.canWrite && <Button variant="ghost" size="icon" className="icon-btn" title={t("Xoá nhận xét")} aria-label={t("Xoá nhận xét")} onClick={() => window.confirm(t("Xoá cả chuỗi nhận xét này?")) && onDelete()}>
-            <Trash2 size={15} />
-          </Button>}
-        </div>
-      )}
-    </div>
   );
 }

@@ -2,9 +2,7 @@ import { Button } from "@/components/ui/button";
 import { DEFAULT_SHEET_FONT } from "../fonts";
 import { locale, t } from "../i18n";
 import { caps } from "../caps";
-import { askToShare, useCanShare, useReportName, useReportSaveState } from "../embed";
-import { SaveState } from "./save-state";
-import { FileSpreadsheet, History, LoaderCircle, Lock } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import * as cmd from "../commands";
 import type { Ctx } from "../commands";
@@ -20,12 +18,14 @@ import { FilterMenu } from "./filter-menu";
 import { FindBox } from "./find-box";
 import { FormulaBar } from "./formula-bar";
 import { HistoryPanel } from "./history-panel";
-import { AppMenubar, Dialog, Menu, Prompt, keepFocus, type Anchor, type MenuItem } from "./kit";
+import { AppMenubar, Dialog, Menu, Prompt, type Anchor, type MenuItem } from "./kit";
 import { PivotDialog } from "./pivot";
 import { PrintDialog } from "./print-dialog";
 import { menuBar, contextItems, print } from "./menus";
 import { Objects, readImage } from "./objects";
+import { SheetCommentsPanel } from "./sheet-comments";
 import { SheetTabs } from "./sheet-tabs";
+import { TitleBar, type SharedPanel } from "./title-bar";
 import { Toolbar } from "./toolbar";
 
 export type DialogState =
@@ -43,7 +43,7 @@ export type DialogState =
   | { kind: "nameVersion" }
   | { kind: "confirm"; text: string; run: () => void };
 
-export type PanelState = null | "cf" | "history";
+export type PanelState = null | "cf" | SharedPanel;
 
 export interface UiActions {
   dialog(d: DialogState): void;
@@ -344,11 +344,6 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
   }, [grid]);
 
   const info = session.info();
-  const peers = [...session.peers.values()];
-  useReportName(session.id, session.frozen ? null : info.name);
-  const canShare = useCanShare();
-  const status = session.frozen ? null : session.status === "online" ? (session.pending > 0 ? "saving" : "saved") : session.status;
-  useReportSaveState(session.id, status, session.frozen ? 0 : session.pending);
   const bar = ctx ? menuBar(ctx) : [];
   const p = grid?.usedRanges()[grid.sel.ranges.length - 1];
   const stats = grid && p && (p.r1 !== p.r2 || p.c1 !== p.c2) ? session.stats(grid.sheet, p.r1, p.c1, p.r2, p.c2) : null;
@@ -356,57 +351,25 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
 
   return (
     <div className="app">
-      <header className="titlebar">
-        <button type="button" className="logo" onClick={onHome} disabled={!caps.admin} title={t("Danh sách bảng tính")} aria-label={t("Danh sách bảng tính")}>
-          <FileSpreadsheet size={22} />
-        </button>
-        <div className="title-col">
-          <div className="title-row">
-            <TitleInput name={info.name} disabled={!session.canWrite} onRename={(n) => session.apply([{ t: "workbookName", name: n }])} onDone={() => grid?.focus()} />
-            {status && <SaveState status={status} pending={session.pending} />}
-            {!session.granted && !session.frozen && (
-              <span className="save-state">
-                <Lock size={13} /> {session.canComment ? t("Chỉ nhận xét") : t("Chỉ xem")}
-              </span>
-            )}
-          </div>
-          <AppMenubar label={t("Trình đơn")} menus={bar.map((m) => ({ label: m.label, items: () => m.items }))} />
-        </div>
-        <div className="title-side">
-          {canShare && (
-            <Button onMouseDown={keepFocus} onClick={askToShare}>
-              {t("Chia sẻ")}
-            </Button>
-          )}
-          <div className="peers" aria-label={t("Người đang xem")}>
-            {peers.slice(0, 6).map((peer) => (
-              <button
-                key={peer.id}
-                type="button"
-                className="avatar"
-                style={{ background: peer.color }}
-                title={t("{} — bấm để tới ô họ đang chọn", peer.name)}
-                onMouseDown={keepFocus}
-                onClick={() => {
-                  const sel = session.presence.get(peer.id);
-                  if (sel && grid) {
-                    grid.setSheet(sel.sheet);
-                    grid.selectCell(sel.ar, sel.ac);
-                  }
-                }}
-              >
-                {initials(peer.name)}
-              </button>
-            ))}
-            {peers.length > 6 && <span className="avatar more">+{peers.length - 6}</span>}
-          </div>
-          {!session.frozen && (
-            <Button variant="ghost" size="icon-lg" title={t("Lịch sử")} aria-label={t("Lịch sử")} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
-              <History />
-            </Button>
-          )}
-        </div>
-      </header>
+      <TitleBar
+        kind="sheet"
+        session={session}
+        name={info.name}
+        renamable={session.canWrite}
+        onRename={(n) => session.apply([{ t: "workbookName", name: n }])}
+        onRenameDone={() => grid?.focus()}
+        menu={<AppMenubar label={t("Trình đơn")} menus={bar.map((m) => ({ label: m.label, items: () => m.items }))} />}
+        onHome={onHome}
+        onPeer={(id) => {
+          const sel = session.presence.get(id);
+          if (sel && grid) {
+            grid.setSheet(sel.sheet);
+            grid.selectCell(sel.ar, sel.ac);
+          }
+        }}
+        panel={panel}
+        onPanel={setPanel}
+      />
       {session.frozen && (
         <div className="banner">
           {t("Bạn đang xem phiên bản")}{" "}{revision}{t(". Bản này chỉ để xem.")}
@@ -440,6 +403,7 @@ function Workbench({ session, onHome, onOpen, revision, viewRevision }: { sessio
         </div>
         {ctx && panel === "cf" && <CondFormatPanel ctx={ctx} onClose={() => setPanel(null)} />}
         {ctx && panel === "history" && <HistoryPanel ctx={ctx} onClose={() => setPanel(null)} />}
+        {ctx && panel === "comments" && <SheetCommentsPanel ctx={ctx} onClose={() => setPanel(null)} />}
       </div>
       <footer className="footer">
         {ctx && <SheetTabs ctx={ctx} />}
@@ -621,47 +585,6 @@ function addImage(ctx: EditorCtx, img: { src: string; w: number; h: number }) {
       value: { anchor: { r: grid.sel.ar, c: grid.sel.ac }, dx: 0, dy: 0, w: Math.round(img.w * scale), h: Math.round(img.h * scale), src: img.src },
     },
   ]);
-}
-
-export function TitleInput({ name, disabled, onRename, onDone, label = t("Tên bảng tính") }: { name: string; disabled: boolean; onRename: (name: string) => void; onDone: () => void; label?: string }) {
-  const [value, setValue] = useState<string | null>(null);
-  const cancelled = useRef(false);
-  const commit = () => {
-    const v = (value ?? "").trim();
-    setValue(null);
-    if (!cancelled.current && v && v !== name) onRename(v);
-    cancelled.current = false;
-  };
-  return (
-    // As wide as its text, so what follows sits right after the name.
-    <span className="title-box" data-value={value ?? name}>
-    <input
-      className="title-input"
-      aria-label={label}
-      value={value ?? name}
-      disabled={disabled}
-      size={1}
-      onFocus={() => setValue(name)}
-      onChange={(e) => setValue(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.currentTarget.blur();
-          onDone();
-        } else if (e.key === "Escape") {
-          cancelled.current = true;
-          e.currentTarget.blur();
-          onDone();
-        }
-      }}
-    />
-    </span>
-  );
-}
-
-export function initials(name: string | undefined): string {
-  const parts = (name ?? "?").trim().split(/\s+/);
-  return ((parts[0]?.[0] ?? "?") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
 }
 
 export function exportUrl(session: Session, kind: "xlsx" | "csv", sheet?: number): string {

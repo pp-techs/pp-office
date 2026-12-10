@@ -139,13 +139,22 @@ body {
   height: 38px;
   border: 0;
   border-radius: 8px;
-  background: var(--brand);
   color: #fff;
   flex: none;
 }
 
-.logo:hover {
-  background: var(--brand-ink);
+/* Each kind keeps its own colour, whatever the host's theme. */
+.sheet-logo {
+  background: #0f7b55;
+}
+
+.sheet-logo:hover:not(:disabled) {
+  background: #0a5c3f;
+}
+
+/* With nowhere to go it is still the document's icon, not a greyed button. */
+.logo:disabled {
+  opacity: 1;
 }
 
 .title-col {
@@ -1385,7 +1394,7 @@ kbd {
   background: var(--doc);
 }
 
-.doc-logo:hover {
+.doc-logo:hover:not(:disabled) {
   background: var(--doc-ink);
 }
 
@@ -2100,10 +2109,6 @@ kbd {
   white-space: nowrap;
 }
 
-.doc-app .titlebar {
-  align-items: flex-start;
-}
-
 .page-setup {
   display: grid;
   gap: 10px;
@@ -2774,11 +2779,6 @@ kbd {
   --select: #1a73e8;
   --hover: #edf0ee;
   color: var(--text);
-}
-
-:root[data-theme="dark"] .logo:hover {
-  background: var(--brand);
-  filter: brightness(1.12);
 }
 
 :root[data-theme="dark"] .banner {

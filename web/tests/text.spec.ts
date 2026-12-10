@@ -19,6 +19,10 @@ test("two people edit one document and see each other", async ({ browser, page }
   await expect(body(a).locator("h1")).toContainText("Kế hoạch quý 2027");
   await expect(a.locator(".collaboration-carets__label")).toHaveText("Bình");
   await expect(a.locator(".peers .avatar")).toHaveCount(1);
+  // Their avatar takes you to their cursor: what is typed next lands there.
+  await a.locator(".peers .avatar").click();
+  await a.keyboard.type("!");
+  await expect(body(b).locator("h1")).toContainText("2027!");
 
   // What both see is what the server keeps.
   await saved(a);

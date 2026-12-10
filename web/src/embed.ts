@@ -6,9 +6,10 @@
 // When the document's name changes this page says
 // `{type: "pp-office:renamed", id, name}`.
 // It may also say `{type: "pp-office:theme", theme}` (theme.ts), at any time,
-// and `{type: "pp-office:host", share?, people?: [{id, name}]}`: whether it has
-// a sharing dialog and who can be mentioned. This page then says
-// `{type: "pp-office:share", id}` when its Share button is pressed, and
+// and `{type: "pp-office:host", share?, home?, people?: [{id, name}]}`: whether
+// it has a sharing dialog, whether it has somewhere to go back to, and who can
+// be mentioned. This page then says `{type: "pp-office:share", id}` when its
+// Share button is pressed, `{type: "pp-office:home", id}` when its logo is, and
 // `{type: "pp-office:mention", id, people: [id], text}` when a comment names
 // people. Who may do what, and who is told, stays the host's decision.
 //
@@ -37,18 +38,20 @@ export interface Person {
   name: string;
 }
 
-let offered: { share: boolean; people: Person[] } = { share: false, people: [] };
+let offered: { share: boolean; home: boolean; people: Person[] } = { share: false, home: false, people: [] };
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => (listeners.add(listener), () => void listeners.delete(listener));
 
-function takeOffer(data: { share?: unknown; people?: unknown }) {
+function takeOffer(data: { share?: unknown; home?: unknown; people?: unknown }) {
   const people = Array.isArray(data.people) ? data.people.filter((p): p is Person => typeof p?.id === "string" && typeof p?.name === "string" && p.name !== "") : offered.people;
-  offered = { share: typeof data.share === "boolean" ? data.share : offered.share, people };
+  const flag = (value: unknown, old: boolean) => (typeof value === "boolean" ? value : old);
+  offered = { share: flag(data.share, offered.share), home: flag(data.home, offered.home), people };
   listeners.forEach((l) => l());
 }
 
 export const usePeople = () => useSyncExternalStore(subscribe, () => offered.people);
 export const useCanShare = () => useSyncExternalStore(subscribe, () => offered.share);
+export const useCanGoHome = () => useSyncExternalStore(subscribe, () => offered.home);
 
 /** The document this page shows: `/d/{id}`. */
 const documentId = () => decodeURIComponent(location.pathname.split("/").pop() ?? "");
@@ -100,6 +103,8 @@ function askBeforeExpiry(token: string) {
 }
 
 export const askToShare = () => tellHost({ type: "pp-office:share", id: documentId() });
+
+export const askToGoHome = () => tellHost({ type: "pp-office:home", id: documentId() });
 
 /** Tells the host whom a comment just written names. */
 export function reportMentions(text: string) {

@@ -3,9 +3,10 @@ import { Button } from "@/components/ui/button";
 import { t } from "../i18n";
 import { caps } from "../caps";
 import { EditorContent, useEditor, useEditorState, type Editor as Tiptap } from "@tiptap/react";
-import { askToShare, reportMentions, useCanShare, useReportName, useReportSaveState } from "../embed";
-import { SaveState } from "./save-state";
-import { FileText, History, List, LoaderCircle, Lock, MessageSquareText } from "lucide-react";
+import { reportMentions } from "../embed";
+import { List, LoaderCircle } from "lucide-react";
+import { relativePositionToAbsolutePosition, ySyncPluginKey } from "@tiptap/y-tiptap";
+import * as Y from "yjs";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, apiFetch, apiUrl, credentials } from "../sync";
 import { allowed, COMMANDS, pressed, type Access } from "../text/commands";
@@ -14,8 +15,8 @@ import { extensions } from "../text/extensions";
 import { DEFAULT_PAGE, px, watchPage, writePage, type PageSetup } from "../text/page";
 import { describeReport, takeReport, type Report } from "../text/report";
 import { TextSession, uploadImage } from "../text-sync";
-import { initials, TitleInput } from "./editor";
 import { CommentsPanel } from "./text-comments";
+import { TitleBar } from "./title-bar";
 import { MentionField } from "./mention-field";
 import { TextHistory } from "./text-history";
 import { ModeMenu } from "./mode-menu";
@@ -34,6 +35,18 @@ interface Meta {
   id: string;
   name: string;
   kind: string;
+}
+
+/** Puts the cursor where that person's is, and shows it. */
+function goToPeer(editor: Tiptap, session: TextSession, peer: string) {
+  const cursor = session.cursorOf(peer);
+  const sync = ySyncPluginKey.getState(editor.state);
+  if (!cursor || !sync?.binding) return;
+  const pos = relativePositionToAbsolutePosition(sync.doc, sync.type, Y.createRelativePositionFromJSON(cursor), sync.binding.mapping);
+  if (pos == null) return;
+  editor.chain().focus().setTextSelection(pos).run();
+  const at = editor.view.domAtPos(pos).node;
+  (at instanceof Element ? at : at.parentElement)?.scrollIntoView({ block: "center" });
 }
 
 /** Marks the text of open comment threads; resolved and deleted ones show as plain text. */
@@ -161,7 +174,6 @@ function Writer({
   const [, bump] = useReducer((x: number) => x + 1, 0);
   const [name, setName] = useState(initialName);
   const [panel, setPanel] = useState<null | "comments" | "history">(null);
-  const canShare = useCanShare();
   const [dialog, setDialog] = useState<TextDialog | null>(null);
   const [toast, setToast] = useState<{ text: string; n: number } | null>(null);
   const [activeComment, setActiveComment] = useState<string | null>(null);
@@ -465,55 +477,21 @@ function Writer({
     return () => document.removeEventListener("keydown", key, true);
   });
 
-  const peers = [...session.peers.values()];
-  useReportName(session.id, session.frozen ? null : name);
-  const status = session.frozen ? null : session.status === "online" ? (session.pending > 0 ? "saving" : "saved") : session.status;
-  useReportSaveState(session.id, status, session.frozen ? 0 : session.pending);
-
   return (
     <div className="app doc-app">
-      <header className="titlebar">
-        <button type="button" className="logo doc-logo" onClick={onHome} disabled={!caps.admin} title={t("Danh sách tài liệu")} aria-label={t("Danh sách tài liệu")}>
-          <FileText size={22} />
-        </button>
-        <div className="title-col">
-          <div className="title-row">
-            <TitleInput name={name} label={t("Tên tài liệu")} disabled={!editable} onRename={(n) => void rename(n)} onDone={() => editor?.commands.focus()} />
-            {status && <SaveState status={status} pending={session.pending} />}
-            {!session.granted && !session.frozen && (
-              <span className="save-state">
-                <Lock size={13} /> {session.canComment ? t("Chỉ nhận xét") : t("Chỉ xem")}
-              </span>
-            )}
-          </div>
-          {actions && !session.frozen && <DocMenuBar actions={actions} onSpacing={() => setDialog({ kind: "spacing" })} />}
-        </div>
-        <div className="title-side">
-          <div className="peers" aria-label={t("Người đang xem")}>
-            {peers.slice(0, 6).map((peer) => (
-              <span key={peer.id} className="avatar" style={{ background: peer.color }} title={peer.name}>
-                {initials(peer.name)}
-              </span>
-            ))}
-            {peers.length > 6 && <span className="avatar more">+{peers.length - 6}</span>}
-          </div>
-          {canShare && (
-            <Button onMouseDown={keepFocus} onClick={askToShare}>
-              {t("Chia sẻ")}
-            </Button>
-          )}
-          {!session.frozen && (
-            <>
-              <Button variant="ghost" size="icon-lg" title={t("Lịch sử")} aria-label={t("Lịch sử")} aria-pressed={panel === "history"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "history" ? null : "history")}>
-                <History />
-              </Button>
-              <Button variant="ghost" size="icon-lg" title={t("Nhận xét")} aria-label={t("Nhận xét")} aria-pressed={panel === "comments"} onMouseDown={keepFocus} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
-                <MessageSquareText />
-              </Button>
-            </>
-          )}
-        </div>
-      </header>
+      <TitleBar
+        kind="text"
+        session={session}
+        name={name}
+        renamable={editable}
+        onRename={(n) => void rename(n)}
+        onRenameDone={() => editor?.commands.focus()}
+        menu={actions && !session.frozen && <DocMenuBar actions={actions} onSpacing={() => setDialog({ kind: "spacing" })} />}
+        onHome={onHome}
+        onPeer={(id) => editor && goToPeer(editor, session, id)}
+        panel={panel}
+        onPanel={setPanel}
+      />
       {note && (
         <div className="banner" role="status">
           {note}

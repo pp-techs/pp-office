@@ -41,22 +41,22 @@ test("the address chooses the language and the theme", async ({ page, request })
 });
 
 /** Frames a document as a host that shares it and knows who can be mentioned. */
-async function framed(page: Page, baseURL: string, id: string) {
+async function framed(page: Page, baseURL: string, id: string, offer: { home?: boolean } = {}) {
   await page.goto("/");
   await page.evaluate(
-    ([id, origin]) => {
+    ([id, origin, offer]) => {
       const frame = document.createElement("iframe");
       frame.style.cssText = "position:fixed;inset:0;width:100%;height:100%";
       (window as unknown as { heard: unknown[] }).heard = [];
       window.addEventListener("message", (ev) => {
         if (ev.data?.type !== "pp-office:ready") return void (window as unknown as { heard: unknown[] }).heard.push(ev.data);
-        frame.contentWindow!.postMessage({ type: "pp-office:host", share: true, people: [{ id: "u1", name: "Nguyễn An" }, { id: "u2", name: "Trần Bình" }] }, origin);
+        frame.contentWindow!.postMessage({ type: "pp-office:host", share: true, ...JSON.parse(offer), people: [{ id: "u1", name: "Nguyễn An" }, { id: "u2", name: "Trần Bình" }] }, origin);
         frame.contentWindow!.postMessage({ type: "pp-office:token", token: "t" }, origin);
       });
       frame.src = `/d/${id}?embed=${encodeURIComponent(origin)}`;
       document.body.replaceChildren(frame);
     },
-    [id, new URL(baseURL).origin],
+    [id, new URL(baseURL).origin, JSON.stringify(offer)],
   );
   return page.frameLocator("iframe");
 }
@@ -134,4 +134,42 @@ test("the page setup says cm and lines its choices up", async ({ page, request, 
   // The radio and its label sit on one line.
   const [radio, label] = await Promise.all([dialog.getByRole("radio", { name: "Dọc" }).boundingBox(), dialog.getByText("Dọc", { exact: true }).boundingBox()]);
   expect(Math.abs(radio!.y + radio!.height / 2 - (label!.y + label!.height / 2))).toBeLessThan(4);
+});
+
+for (const [kind, colour] of [["sheet", "rgb(15, 123, 85)"], ["text", "rgb(47, 111, 214)"]]) {
+  test(`the logo of a ${kind} keeps its colour and takes the person back to the host`, async ({ page, request, baseURL }) => {
+    const { id } = await (await request.post("/api/docs", { data: { kind } })).json();
+    const editor = await framed(page, baseURL!, id, { home: true });
+    const logo = editor.getByRole("button", { name: "Về thư mục chứa tệp" });
+    await expect(logo).toHaveCSS("background-color", colour);
+    await expect(logo).toHaveCSS("opacity", "1");
+    await logo.click();
+    await expect.poll(heard(page)).toContainEqual({ type: "pp-office:home", id });
+  });
+}
+
+test("a workbook's comments are listed beside it, and answered there", async ({ page, request, baseURL }) => {
+  const { id } = await (await request.post("/api/docs", { data: { kind: "sheet" } })).json();
+  const editor = await framed(page, baseURL!, id);
+  await expect(editor.locator(".save-state")).toContainText("Đã lưu");
+  await page.keyboard.press("ControlOrMeta+Alt+m");
+  const box = editor.getByPlaceholder("Viết nhận xét…");
+  await box.fill("Kiểm tra số này");
+  await box.press("ControlOrMeta+Enter");
+  await expect(editor.locator(".card .comment")).toHaveCount(1);
+  // A click outside closes the card.
+  await page.mouse.click(700, 20);
+  await expect(editor.locator(".card")).toHaveCount(0);
+  await editor.locator(".titlebar").getByRole("button", { name: "Nhận xét", exact: true }).click();
+  const thread = editor.locator(".panel .thread");
+  await expect(thread).toContainText("A1");
+  await expect(thread).toContainText("Kiểm tra số này");
+  const answer = thread.getByRole("textbox", { name: "Trả lời" });
+  await answer.fill("Đã xem");
+  await answer.press("Enter");
+  await expect(thread.locator(".thread-msg")).toHaveCount(2);
+  await thread.getByRole("button", { name: "Đánh dấu đã giải quyết" }).click();
+  await expect(thread).toHaveCount(0);
+  await editor.getByRole("button", { name: /Hiện 1 nhận xét đã giải quyết/ }).click();
+  await expect(thread).toHaveCount(1);
 });
