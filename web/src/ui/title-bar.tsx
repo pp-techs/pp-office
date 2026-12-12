@@ -3,10 +3,10 @@
 // works the same in each.
 
 import { Button } from "@/components/ui/button";
-import { FileSpreadsheet, FileText, History, Lock, MessageSquareText } from "lucide-react";
+import { Bell, FileSpreadsheet, FileText, History, Lock, MessageSquareText } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { caps } from "../caps";
-import { askToGoHome, askToShare, useCanGoHome, useCanShare, useReportName, useReportSaveState } from "../embed";
+import { askForInbox, askToGoHome, askToShare, useCanGoHome, useCanShare, useInbox, useReportName, useReportSaveState } from "../embed";
 import { t } from "../i18n";
 import type { Peer } from "../types";
 import { initials, keepFocus } from "./kit";
@@ -55,6 +55,7 @@ export function TitleBar({
   const sheet = kind === "sheet";
   const canShare = useCanShare();
   const hostHome = useCanGoHome();
+  const unread = useInbox();
   const peers = [...session.peers.values()];
   useReportName(session.id, session.frozen ? null : name);
   const status = session.frozen ? null : session.status === "online" ? (session.pending > 0 ? "saving" : "saved") : session.status;
@@ -97,6 +98,12 @@ export function TitleBar({
               <MessageSquareText />
             </Button>
           </>
+        )}
+        {unread !== null && (
+          <Button variant="ghost" size="icon-lg" className="inbox" title={t("Thông báo")} aria-label={t("Thông báo")} onMouseDown={keepFocus} onClick={(e) => askForInbox(e.currentTarget.getBoundingClientRect())}>
+            <Bell />
+            {unread > 0 && <span className="inbox-count">{unread > 99 ? "99+" : unread}</span>}
+          </Button>
         )}
         {canShare && (
           <Button onMouseDown={keepFocus} onClick={askToShare}>

@@ -264,6 +264,7 @@ export const en: Record<string, string> = {
   "Chưa có nhận xét nào đang mở. Chọn một ô rồi bấm Ctrl+Alt+M để nhận xét.": "No open comments. Select a cell and press Ctrl+Alt+M to comment.",
   "Ẩn": "Hide",
   "Lịch sử": "History",
+  "Thông báo": "Notifications",
   "Bạn đang xem phiên bản": "You are viewing version",
   ". Bản này chỉ để xem.": ". This version is read-only.",
   "Tạo bản sao từ phiên bản này": "Make a copy of this version",

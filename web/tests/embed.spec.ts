@@ -41,7 +41,7 @@ test("the address chooses the language and the theme", async ({ page, request })
 });
 
 /** Frames a document as a host that shares it and knows who can be mentioned. */
-async function framed(page: Page, baseURL: string, id: string, offer: { home?: boolean } = {}) {
+async function framed(page: Page, baseURL: string, id: string, offer: { home?: boolean; inbox?: number } = {}) {
   await page.goto("/");
   await page.evaluate(
     ([id, origin, offer]) => {
@@ -172,4 +172,18 @@ test("a workbook's comments are listed beside it, and answered there", async ({ 
   await expect(thread).toHaveCount(0);
   await editor.getByRole("button", { name: /Hiện 1 nhận xét đã giải quyết/ }).click();
   await expect(thread).toHaveCount(1);
+});
+
+test("a host with an inbox gets a bell that says where to open it", async ({ page, request, baseURL }) => {
+  const { id } = await (await request.post("/api/docs", { data: { kind: "text" } })).json();
+  const bell = page.frameLocator("iframe").getByRole("button", { name: "Thông báo" });
+  await framed(page, baseURL!, id);
+  await expect(page.frameLocator("iframe").getByRole("button", { name: "Chia sẻ" })).toBeVisible();
+  await expect(bell).toHaveCount(0);
+
+  await framed(page, baseURL!, id, { inbox: 3 });
+  await expect(bell).toContainText("3");
+  await bell.click();
+  const size = { width: expect.any(Number), height: expect.any(Number) };
+  await expect.poll(heard(page)).toContainEqual({ type: "pp-office:inbox", id, rect: { top: expect.any(Number), left: expect.any(Number), ...size } });
 });
